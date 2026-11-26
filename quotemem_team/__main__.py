@@ -7,7 +7,7 @@ import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from . import journal, verification, workspace
+from . import journal, lessons, verification, workspace
 from .quotemem import read_quote, reconcile
 from .store import Problem, Store, digest, encode, text
 
@@ -52,7 +52,7 @@ def handler(store):
                 route = parts[3:]
                 with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history"}) as db:
                     actor = store.authenticate(db, parts[2], self.headers.get("Authorization"))
-                    if route in (["evidence"], ["memories"], ["tasks"], ["proposals"]) or route[-1] in {"claim", "contribute", "adopt"}:
+                    if route in (["evidence"], ["memories"], ["tasks"], ["proposals"]) or route[-1] in {"claim", "contribute", "adopt", "feedback"}:
                         result = self.publish_once(db, actor, route, body)
                     else:
                         result = dispatch(store, db, actor, route, body)
@@ -109,6 +109,10 @@ def dispatch(store, db, actor, route, body):
             return workspace.propose(db, actor, body, store)
         case ["proposals", ref, "adopt"]:
             return workspace.adopt(db, actor, ref, store)
+        case ["lessons", revision, "feedback"]:
+            return lessons.publish_feedback(db, actor, revision, body, store, workspace.get_task)
+        case ["lessons", revision, "feedback", "read"]:
+            return lessons.feedback(db, actor, revision, workspace.get_task)
         case ["rules", "verification"]:
             return verification.set_rule(db, actor, body)
         case ["tasks", task_id, "verify"]:

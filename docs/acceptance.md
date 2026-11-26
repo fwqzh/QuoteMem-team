@@ -22,7 +22,7 @@ model-behavior results.
 | T14 Combined conflict | Conflicting artifact heads rejected transactionally. Explicit retirement clears dependents and affected task memories. | Verified multi-artifact replacement as one composite operation. |
 | T15 Lost reply | Contribution replay deduplicates by operation ID; failed writes roll back. | Process or machine loss and external artifact orphan cleanup. |
 | T16 Proposal adoption | One task per proposal and authorization over source and replay. | Task discovery and joining across heterogeneous hosts. |
-| T17 Reusable lessons | Versioned evidence and declared dependencies provide primitives. | A first-class lesson/outcome lifecycle and cross-task acceptance fixture. |
+| T17 Reusable lessons | Lesson applicability and limitations appear in context. A second task records feedback for the exact old revision. After the lesson is updated, the context changes while feedback remains versioned and access-controlled. | Broader evaluation of whether consumers correctly apply applicability criteria. |
 | T18 Receipt after restriction | Recorded task result is reauthorized before replay; covered by proposal restriction test. | More granular receipt-field masking and retention testing. |
 | T19 Verification reuse | Unrelated change preserves exact receipt. Request or rule change requires revalidation. | Real artifact resolver/CI attestation and stale input success/failure interleavings. |
 

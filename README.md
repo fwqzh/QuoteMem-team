@@ -216,3 +216,16 @@ retires dependent heads, marks affected tasks for review, and invalidates
 current task memories atomically. Historical artifact records remain; the
 operator can reassign affected tasks for republication. The service never
 removes files from the external artifact store.
+
+## Reusable lessons
+
+A memory can include `lesson: {"applicability": "...", "limitations": "..."}`.
+Matching contexts include these fields as advisory data. A second task can
+record an outcome with `POST /lessons/{revision_id}/feedback` using its
+`task_id`, `evidence_id` and `outcome`. Read feedback using
+`POST /lessons/{revision_id}/feedback/read`. Feedback remains pinned to the
+version it tested and does not publish a correction automatically. Current
+authorization governs reading both the lesson and the feedback's evidence.
+
+See [the acceptance record](docs/acceptance.md) for verified behaviors and
+remaining coverage.

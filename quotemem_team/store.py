@@ -113,6 +113,7 @@ INVALID_REVISIONS = BLOCKED_TASKS + """, invalid(id) AS (
 class Store:
     def __init__(self, path):
         self.path = path
+        from .lessons import SCHEMA as LESSON_SCHEMA
         from .quotemem import SCHEMA as QUOTEMEM_SCHEMA
         from .verification import SCHEMA as VERIFICATION_SCHEMA
         from .workspace import SCHEMA as WORKSPACE_SCHEMA
@@ -120,7 +121,7 @@ class Store:
         db = sqlite3.connect(path, timeout=5)
         try:
             db.executescript("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE;" + SCHEMA + WORKSPACE_SCHEMA + journal.SCHEMA
-                             + QUOTEMEM_SCHEMA + VERIFICATION_SCHEMA + "COMMIT;")
+                             + QUOTEMEM_SCHEMA + VERIFICATION_SCHEMA + LESSON_SCHEMA + "COMMIT;")
         finally:
             db.close()
 
@@ -233,6 +234,11 @@ class Store:
     def publish(db, actor, body):
         key = text(body.get("key"), 120)
         assertion = text(body.get("assertion"), 4000)
+        lesson = body.get("lesson")
+        if lesson is not None:
+            from .lessons import validate
+
+            lesson = validate(lesson)
         evidence_id = text(body.get("evidence_id"), 64)
         scope = body.get("scope", "private")
         if scope not in ("private", "team"):
@@ -291,6 +297,8 @@ class Store:
             "INSERT INTO version_dependencies VALUES (?,?)",
             [(revision, dep) for dep in sorted(dependencies)],
         )
+        if lesson is not None:
+            db.execute("INSERT INTO lesson_specs VALUES (?,?,?)", (revision, *lesson))
         db.execute("UPDATE memories SET current=? WHERE id=?", (revision, memory_id))
         invalid = db.execute(
             INVALID_REVISIONS + "SELECT 1 FROM invalid WHERE id=:revision",
@@ -305,8 +313,9 @@ class Store:
         rows = db.execute(
             INVALID_REVISIONS +
             "SELECT m.id AS memory_id,m.key,v.id AS revision_id,v.assertion,"
-            "e.id AS evidence_id,e.quote,e.source FROM memories m "
+            "e.id AS evidence_id,e.quote,e.source,l.applicability,l.limitations FROM memories m "
             "JOIN versions v ON v.id=m.current JOIN evidence e ON e.id=v.evidence_id "
+            "LEFT JOIN lesson_specs l ON l.revision_id=v.id "
             "WHERE m.workspace=:workspace AND (m.scope='team' OR m.owner=:owner) "
             "AND v.id NOT IN (SELECT id FROM invalid)",
             {"workspace": actor["workspace"], "owner": actor["principal"]},
@@ -316,7 +325,12 @@ class Store:
         for row in rows:
             position = rank(query_terms, row["key"], row["memory_id"], row["assertion"])
             if position is not None:
-                ranked.append((*position, dict(row)))
+                item = dict(row)
+                applicability = item.pop("applicability")
+                limitations = item.pop("limitations")
+                if applicability is not None:
+                    item["lesson"] = {"applicability": applicability, "limitations": limitations}
+                ranked.append((*position, item))
         items = []
         # Count UTF-8 bytes of the canonical serialized items array, including delimiters.
         remaining = budget - 2

@@ -424,6 +424,27 @@ class WorkspaceTest(unittest.TestCase):
         self.post(self.bob, route + "/contribute",
                   {**delivery, "verification_receipt": receipt}, status=409)
 
+    def test_lesson_feedback_tracks_its_exact_version_and_scope(self):
+        binding = self.source(self.alice)
+        lesson = {"applicability": "during an isolated migration", "limitations": "no shared database"}
+        first = self.memory(self.alice, binding, "lesson", "migration checklist", lesson=lesson)
+        task_id, _ = self.task(self.bob, "Check staging")
+        feedback = f"lessons/{first['revision_id']}/feedback"
+        source = self.source(self.bob)
+        self.post(self.bob, feedback,
+                  {"task_id": task_id, "evidence_id": source, "outcome": "counterexample"})
+        view = self.post(self.bob, "contexts", {"query": "migration"})
+        self.assertEqual(view["items"][0]["lesson"], lesson)
+        revised = {**lesson, "limitations": "single-writer staging only"}
+        self.memory(self.alice, binding, "lesson", "migration revised", lesson=revised,
+                    expected_revision_id=first["revision_id"])
+        context = self.post(self.bob, f"contexts/{view['context_id']}/refresh", {"generation": 1})
+        self.assertEqual(context["upsert"][0]["lesson"], revised)
+        self.assertEqual(self.post(self.bob, feedback + "/read", {})["items"][0]["outcome"],
+                         "counterexample")
+        self.post(self.bob, f"evidence/{source}/restrict", {})
+        self.assertEqual(self.post(self.bob, feedback + "/read", {})["items"], [])
+
     def test_wire_budget(self):
         self.memory(self.alice, self.source(self.alice), "migration", "migration 数据")
         item_list = self.post(self.bob, "contexts", {"query": "migration"})["items"]

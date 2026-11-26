@@ -31,7 +31,7 @@ TOOLS = {
                        {"memory_id": STRING}, ["memory_id"]),
     "memory_publish": ("Publish a version of a memory.", "memories",
                        {"key": STRING, "assertion": STRING, "evidence_id": STRING,
-                        "scope": STRING, "expected_revision_id": STRING, "depends_on": ARRAY},
+                        "scope": STRING, "expected_revision_id": STRING, "depends_on": ARRAY, "lesson": {"type": "object"}},
                        ["key", "assertion", "evidence_id"]),
     "task_create": ("Create a workspace task.", "tasks", {"title": STRING, "requires_tasks": ARRAY}, ["title"]),
     "task_claim": ("Claim a task at a known generation.", "tasks/{task_id}/claim",
