@@ -353,6 +353,27 @@ class WorkspaceTest(unittest.TestCase):
                              "valid")
             select.assert_not_called()
 
+    def test_withdrawing_proposal_covers_task_and_contribution_memory(self):
+        admin = self.store.member("project", "operator", "admin")
+        binding = self.source(self.alice)
+        proposal = self.post(self.alice, "proposals", {"title": "Prepare input", "evidence_id": binding})
+        root = self.post(admin, f"proposals/{proposal['proposal_id']}/adopt", {})
+        result = self.post(self.bob, "tasks", {"title": "Consume input", "requires_tasks": [root["id"]]})
+        route = f"tasks/{result['id']}"
+        self.post(self.bob, route + "/claim", {"expected_generation": 1})
+        public = self.source(self.bob)
+        self.post(self.bob, route + "/contribute", {
+            "expected_generation": 2,
+            "memories": [{"key": "release", "assertion": "migration", "evidence_id": public,
+                          "scope": "team"}],
+        })
+        ctx = self.post(self.bob, "contexts", {"query": "migration"})
+        self.assertEqual(len(ctx["items"]), 1)
+        self.post(self.alice, f"evidence/{binding}/withdraw", {})
+        self.post(self.bob, route + "/read", {}, status=404)
+        refresh = self.post(self.bob, f"contexts/{ctx['context_id']}/refresh", {"generation": 1})
+        self.assertEqual(refresh["remove"], [ctx["items"][0]["revision_id"]])
+
     def test_wire_budget(self):
         self.memory(self.alice, self.source(self.alice), "migration", "migration 数据")
         item_list = self.post(self.bob, "contexts", {"query": "migration"})["items"]

@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from . import journal
 from .search import rank, selected_cutoff, terms
+from .visibility import BLOCKED_TASKS
 
 
 class Problem(Exception):
@@ -55,6 +56,10 @@ CREATE TABLE IF NOT EXISTS versions(
     assertion TEXT NOT NULL, evidence_id TEXT NOT NULL REFERENCES evidence(id),
     author TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS version_task_origins(
+    revision_id TEXT PRIMARY KEY REFERENCES versions(id),
+    workspace TEXT NOT NULL, task_id TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS version_dependencies(
     child TEXT NOT NULL REFERENCES versions(id), parent TEXT NOT NULL REFERENCES versions(id),
     PRIMARY KEY(child,parent)
@@ -73,22 +78,26 @@ CREATE TABLE IF NOT EXISTS contexts(
 """
 
 
-INACCESSIBLE_REVISIONS = """
-WITH RECURSIVE invalid(id) AS (
+INACCESSIBLE_REVISIONS = BLOCKED_TASKS + """, invalid(id) AS (
     SELECT v.id FROM versions v JOIN memories m ON m.id=v.memory_id
     JOIN evidence e ON e.id=v.evidence_id
     WHERE m.workspace=:workspace
       AND (e.withdrawn=1 OR (e.scope='private' AND (m.scope='team' OR m.owner<>e.owner)))
     UNION
+    SELECT o.revision_id FROM version_task_origins o JOIN blocked_tasks b ON b.id=o.task_id
+    WHERE o.workspace=:workspace
+    UNION
     SELECT d.child FROM version_dependencies d JOIN invalid i ON d.parent=i.id
 )
 """
-INVALID_REVISIONS = """
-WITH RECURSIVE invalid(id) AS (
+INVALID_REVISIONS = BLOCKED_TASKS + """, invalid(id) AS (
     SELECT v.id FROM versions v JOIN memories m ON m.id=v.memory_id
     JOIN evidence e ON e.id=v.evidence_id
     WHERE m.workspace=:workspace AND (e.withdrawn=1 OR v.id<>m.current
         OR (e.scope='private' AND (m.scope='team' OR m.owner<>e.owner)))
+    UNION
+    SELECT o.revision_id FROM version_task_origins o JOIN blocked_tasks b ON b.id=o.task_id
+    WHERE o.workspace=:workspace
     UNION
     SELECT d.child FROM version_dependencies d JOIN invalid i ON d.parent=i.id
 )

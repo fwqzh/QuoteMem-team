@@ -7,7 +7,9 @@ and update it using a versioned patch.
 
 ## Run the demo
 
-Requires Python 3.11 or later. From the repository root, create a fresh workspace
+Requires Python 3.11 or later. You can run directly from a checkout or install with
+`python3 -m pip install .` for the `quotemem-team` and `quotemem-team-mcp` commands.
+From the repository root, create a fresh workspace
 and start the service in a terminal:
 
 ```sh

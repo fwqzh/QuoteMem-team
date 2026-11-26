@@ -3,3 +3,6 @@ __pycache__/
 .venv/
 *.sqlite*
 .env
+*.egg-info/
+build/
+dist/

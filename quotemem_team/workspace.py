@@ -4,6 +4,7 @@ import re
 from uuid import uuid4
 
 from .store import Problem, text
+from .visibility import BLOCKED_TASKS
 
 
 SCHEMA = """
@@ -43,10 +44,10 @@ CREATE TABLE IF NOT EXISTS context_tasks(
 
 def get_task(db, actor, task_id):
     task = db.execute(
-        "SELECT id,title,generation,assignee,state FROM tasks WHERE workspace=? AND id=? "
-        "AND NOT EXISTS (SELECT 1 FROM problem_proposals p JOIN evidence e ON e.id=p.evidence_id "
-        "WHERE p.workspace=tasks.workspace AND p.task_id=tasks.id AND (e.withdrawn=1 OR e.scope<>'team'))",
-        (actor["workspace"], task_id),
+        BLOCKED_TASKS +
+        "SELECT id,title,generation,assignee,state FROM tasks WHERE workspace=:workspace AND id=:id "
+        "AND id NOT IN (SELECT id FROM blocked_tasks)",
+        {"workspace": actor["workspace"], "id": task_id},
     ).fetchone()
     if task is None:
         raise Problem(404, "not_found")
@@ -230,6 +231,10 @@ def contribution(db, actor, task_id, body, store):
             raise Problem(409, "artifact_dependency_changed")
 
     memory_versions = [store.publish(db, actor, memory) for memory in memories]
+    db.executemany(
+        "INSERT INTO version_task_origins VALUES (?,?,?)",
+        [(memory["revision_id"], workspace, task_id) for memory in memory_versions],
+    )
     db.execute(
         "UPDATE tasks SET state=?,generation=generation+1 WHERE workspace=? AND id=?",
         ("done" if done else "active", workspace, task_id),
