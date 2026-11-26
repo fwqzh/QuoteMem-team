@@ -108,12 +108,13 @@ class Store:
     def __init__(self, path):
         self.path = path
         from .quotemem import SCHEMA as QUOTEMEM_SCHEMA
+        from .verification import SCHEMA as VERIFICATION_SCHEMA
         from .workspace import SCHEMA as WORKSPACE_SCHEMA
 
         db = sqlite3.connect(path, timeout=5)
         try:
             db.executescript("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE;" + SCHEMA + WORKSPACE_SCHEMA + journal.SCHEMA
-                             + QUOTEMEM_SCHEMA + "COMMIT;")
+                             + QUOTEMEM_SCHEMA + VERIFICATION_SCHEMA + "COMMIT;")
         finally:
             db.close()
 

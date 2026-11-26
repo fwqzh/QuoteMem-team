@@ -374,6 +374,33 @@ class WorkspaceTest(unittest.TestCase):
         refresh = self.post(self.bob, f"contexts/{ctx['context_id']}/refresh", {"generation": 1})
         self.assertEqual(refresh["remove"], [ctx["items"][0]["revision_id"]])
 
+    def test_verification_receipt_survives_unrelated_write_but_not_policy_change(self):
+        admin = self.store.member("project", "operator", "admin")
+        policy = self.post(admin, "rules/verification", {"label": "release checks"})
+        task_id, task = self.task(self.bob, "Publish artifact")
+        route = f"tasks/{task_id}"
+        delivery = {"expected_generation": task["generation"],
+                    "artifacts": [self.artifact("delivery")]}
+        self.post(self.bob, route + "/contribute", delivery, status=409)
+        request = {"rule_version": policy["version"], "contribution": delivery}
+        receipt = self.post(admin, route + "/verify", request)["verification_receipt"]
+        self.task(self.alice, "Unrelated")
+        self.post(self.bob, route + "/contribute",
+                  {**delivery, "artifacts": [self.artifact("different")],
+                   "verification_receipt": receipt}, status=409)
+        first = self.post(self.bob, route + "/contribute",
+                          {**delivery, "verification_receipt": receipt})
+
+        delivery = {"expected_generation": first["task"]["generation"],
+                    "artifacts": [self.artifact("another")]}
+        receipt = self.post(admin, route + "/verify", {
+            "rule_version": policy["version"], "contribution": delivery,
+        })["verification_receipt"]
+        self.post(admin, "rules/verification", {"label": "revised",
+                  "expected_version": policy["version"]})
+        self.post(self.bob, route + "/contribute",
+                  {**delivery, "verification_receipt": receipt}, status=409)
+
     def test_wire_budget(self):
         self.memory(self.alice, self.source(self.alice), "migration", "migration 数据")
         item_list = self.post(self.bob, "contexts", {"query": "migration"})["items"]

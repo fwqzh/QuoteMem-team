@@ -194,3 +194,16 @@ Set `QUOTEMEM_LIVE_BIN=/path/to/quotemem` to run the live upstream contract test
 It starts the real executable with a temporary database and local scripted
 providers, checks add, provenance, import and upstream forget, then verifies
 that reconciliation removes the old team context. It uses no cloud API key.
+
+### Verified artifact publication
+
+A workspace administrator can set a verification rule using
+`POST /rules/verification` with a `label` and, when replacing a rule, the
+`expected_version`. Once enabled, an artifact contribution needs a receipt
+issued by a trusted administrator after it verifies the proposed inputs.
+Call `POST /tasks/{id}/verify` with the `rule_version` and full
+`contribution` object, then add the returned `verification_receipt`
+to that exact contribution. The service binds the receipt to the task,
+rule version and proposed request content. It checks declared artifact
+heads again in the commit transaction. The service does not execute a
+verification pipeline or independently hash external bytes.

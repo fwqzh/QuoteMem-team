@@ -7,7 +7,7 @@ import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from . import journal, workspace
+from . import journal, verification, workspace
 from .quotemem import read_quote, reconcile
 from .store import Problem, Store, digest, encode, text
 
@@ -109,6 +109,12 @@ def dispatch(store, db, actor, route, body):
             return workspace.propose(db, actor, body, store)
         case ["proposals", ref, "adopt"]:
             return workspace.adopt(db, actor, ref, store)
+        case ["rules", "verification"]:
+            return verification.set_rule(db, actor, body)
+        case ["tasks", task_id, "verify"]:
+            verification.require_admin(actor)
+            workspace.get_task(db, actor, task_id)
+            return verification.attest(db, actor, task_id, body)
         case ["tasks"]:
             return workspace.create_task(db, actor, body)
         case ["tasks", task_id, "read"]:

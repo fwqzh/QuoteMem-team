@@ -3,6 +3,7 @@
 import re
 from uuid import uuid4
 
+from . import verification
 from .store import Problem, text
 from .visibility import BLOCKED_TASKS
 
@@ -17,11 +18,13 @@ CREATE TABLE IF NOT EXISTS task_dependencies(
     workspace TEXT NOT NULL, task_id TEXT NOT NULL, prerequisite TEXT NOT NULL,
     PRIMARY KEY(workspace,task_id,prerequisite)
 );
+CREATE INDEX IF NOT EXISTS task_dependencies_prereq ON task_dependencies(workspace,prerequisite);
 CREATE TABLE IF NOT EXISTS problem_proposals(
     workspace TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL,
     author TEXT NOT NULL, evidence_id TEXT NOT NULL REFERENCES evidence(id), task_id TEXT,
     PRIMARY KEY(workspace,id)
 );
+CREATE INDEX IF NOT EXISTS proposal_task ON problem_proposals(workspace,task_id);
 CREATE TABLE IF NOT EXISTS artifact_versions(
     workspace TEXT NOT NULL, id TEXT NOT NULL, task_id TEXT NOT NULL,
     name TEXT NOT NULL, locator TEXT NOT NULL, sha256 TEXT NOT NULL,
@@ -36,6 +39,7 @@ CREATE TABLE IF NOT EXISTS artifact_dependencies(
     task_id TEXT NOT NULL, name TEXT NOT NULL, required_version TEXT NOT NULL,
     PRIMARY KEY(workspace,version,task_id,name)
 );
+CREATE INDEX IF NOT EXISTS artifact_dependencies_task ON artifact_dependencies(workspace,task_id,name);
 CREATE TABLE IF NOT EXISTS context_tasks(
     id TEXT PRIMARY KEY REFERENCES contexts(id) ON DELETE CASCADE, task_id TEXT NOT NULL
 );
@@ -173,6 +177,7 @@ def contribution(db, actor, task_id, body, store):
         or not all(isinstance(item, dict) for item in proposals + memories + requirements)):
         raise Problem(422, "invalid_contribution")
 
+    verification.verify(db, actor, task_id, body)
     workspace = actor["workspace"]
     if done:
         for dependency in task["requires_tasks"]:

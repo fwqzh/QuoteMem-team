@@ -42,7 +42,8 @@ TOOLS = {
                        {"task_id": STRING}, ["task_id"]),
     "task_contribute": ("Commit a task contribution atomically.", "tasks/{task_id}/contribute",
                         {"task_id": STRING, "expected_generation": INTEGER, "artifacts": ARRAY,
-                         "memories": ARRAY, "requires_artifacts": ARRAY, "complete": BOOLEAN},
+                         "memories": ARRAY, "requires_artifacts": ARRAY, "complete": BOOLEAN,
+                         "verification_receipt": STRING},
                         ["task_id", "expected_generation"]),
 }
 WRITES = {"evidence_register", "memory_publish", "task_create", "task_claim", "task_contribute"}
