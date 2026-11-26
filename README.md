@@ -70,7 +70,7 @@ erasure are outside this first release.
 
 ## Implementation status
 
-The service uses lexical ranking and recomputes context from one snapshot when a relevant event arrives. A transactionally recorded event watermark lets it skip selection for unchanged views and views affected only by private writes from other principals or unrelated task events.
+The service uses lexical ranking and recomputes context from one snapshot when a relevant event arrives. A transactionally recorded event watermark lets it skip selection for unchanged views and views affected only by private writes from other principals or unrelated task events. It also skips shared memory changes when neither revision matches the query and no declared dependents could be affected.
 Shared current versions use compare-and-swap. Evidence withdrawal or replacement
 of a prerequisite invalidates dependent revisions recursively. It does not recall
 data a client already received. The client is responsible for replacing its

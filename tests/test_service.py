@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import subprocess
 import sys
 import tempfile
@@ -251,6 +252,49 @@ class WorkspaceTest(unittest.TestCase):
         refreshed = self.post(self.bob, f"contexts/{view['context_id']}/refresh", {"generation": 1})
         self.assertEqual(refreshed["remove"], [second["revision_id"]])
         self.assertEqual(self.post(self.alice, f"evidence/{source}/read", {})["scope"], "private")
+
+    def test_term_filter_tracks_both_heads_and_declared_dependents(self):
+        e = self.source(self.alice)
+        upstream = self.memory(self.alice, e, "config", "dry run")
+        view = self.post(self.bob, "contexts", {"query": "migration"})
+        route = f"contexts/{view['context_id']}"
+        upstream = self.memory(self.alice, e, "config", "live run",
+                               expected_revision_id=upstream["revision_id"])
+        with patch.object(Store, "select", wraps=Store.select) as select:
+            self.assertEqual(self.post(self.bob, route + "/validate", {"generation": 1})["status"],
+                             "valid")
+            select.assert_not_called()
+        self.memory(self.alice, e, "rollout", "migration",
+                    depends_on=[upstream["revision_id"]])
+        second = self.post(self.bob, "contexts", {"query": "migration"})
+        self.memory(self.alice, e, "config", "changed settings",
+                    expected_revision_id=upstream["revision_id"])
+        reply = self.post(self.bob, f"contexts/{second['context_id']}/refresh", {"generation": 1})
+        self.assertEqual(len(reply["remove"]), 1)
+        self.assertEqual(reply["order"], [])
+
+    def test_delta_matches_full_retrieval_under_mixed_writes(self):
+        generator = random.Random(742)
+        rows = {}
+        view = self.post(self.bob, "contexts", {"query": "migration", "budget_bytes": 800})
+        items = {item["revision_id"]: item for item in view["items"]}
+        for step in range(40):
+            key = str(generator.randrange(8))
+            owner, scope, last = rows.get(key, (self.alice, generator.choice(["private", "team"]), None))
+            source = self.source(owner, scope)
+            assertion = generator.choice(["nonmatching", "migration "+"x"*generator.randrange(400)])
+            result = self.memory(owner, source, key, assertion, scope, expected_revision_id=last)
+            rows[key] = owner, scope, result["revision_id"]
+            if step % 9 == 0:
+                self.post(owner, f"evidence/{source}/withdraw", {})
+            delta = self.post(self.bob, f"contexts/{view['context_id']}/refresh",
+                              {"generation": view["generation"]})
+            for revision in delta["remove"]:
+                items.pop(revision)
+            items.update((item["revision_id"], item) for item in delta["upsert"])
+            view["generation"] = delta["generation"]
+            oracle = self.post(self.bob, "contexts", {"query": "migration", "budget_bytes": 800})
+            self.assertEqual([items[revision] for revision in delta["order"]], oracle["items"])
 
     def test_wire_budget(self):
         self.memory(self.alice, self.source(self.alice), "migration", "migration 数据")

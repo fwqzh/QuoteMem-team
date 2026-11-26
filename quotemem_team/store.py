@@ -1,7 +1,6 @@
 """Transactional workspace storage and deterministic context selection."""
 
 import json
-import re
 import secrets
 import sqlite3
 from contextlib import contextmanager
@@ -9,6 +8,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 from . import journal
+from .search import score, terms
 
 
 class Problem(Exception):
@@ -293,13 +293,12 @@ class Store:
             "AND v.id NOT IN (SELECT id FROM invalid)",
             {"workspace": actor["workspace"], "owner": actor["principal"]},
         )
-        terms = set(re.findall(r"\w+", query.casefold()))
+        query_terms = terms(query)
         ranked = []
         for row in rows:
-            words = set(re.findall(r"\w+", f"{row['key']} {row['assertion']}".casefold()))
-            score = len(terms & words)
-            if score:
-                ranked.append((-score, row["key"], row["memory_id"], dict(row)))
+            relevance = score(query_terms, row["key"], row["assertion"])
+            if relevance:
+                ranked.append((-relevance, row["key"], row["memory_id"], dict(row)))
         items = []
         # Count UTF-8 bytes of the canonical serialized items array, including delimiters.
         remaining = budget - 2
@@ -350,7 +349,7 @@ class Store:
             raise Problem(409, "generation_conflict")
         task = db.execute("SELECT task_id FROM context_tasks WHERE id=?", (ref,)).fetchone()
         task_id = task["task_id"] if task else None
-        if not journal.needs_selection(db, actor, ref, task_id):
+        if not journal.needs_selection(db, actor, ref, task_id, context["query"]):
             if not refresh:
                 return {"context_id": ref, "generation": generation, "status": "valid"}
             journal.record_check(db, ref, journal.watermark(db, actor["workspace"]))

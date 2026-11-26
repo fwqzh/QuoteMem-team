@@ -1,5 +1,8 @@
 """Event-backed conservative context validation."""
 
+from .search import score, terms
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS context_checks(
     context_id TEXT PRIMARY KEY REFERENCES contexts(id) ON DELETE CASCADE,
@@ -11,10 +14,17 @@ CREATE TABLE IF NOT EXISTS workspace_events(
     scope TEXT NOT NULL, owner TEXT NOT NULL, task_id TEXT
 );
 CREATE INDEX IF NOT EXISTS workspace_events_since ON workspace_events(workspace,seq);
-CREATE TRIGGER IF NOT EXISTS journal_memory AFTER UPDATE OF current ON memories
+CREATE TABLE IF NOT EXISTS memory_event_heads(
+    seq INTEGER PRIMARY KEY REFERENCES workspace_events(seq) ON DELETE CASCADE,
+    key TEXT NOT NULL, previous_revision TEXT, next_revision TEXT NOT NULL
+);
+DROP TRIGGER IF EXISTS journal_memory;
+CREATE TRIGGER journal_memory AFTER UPDATE OF current ON memories
 WHEN old.current IS NOT new.current BEGIN
     INSERT INTO workspace_events(workspace,kind,scope,owner)
     VALUES(new.workspace,'memory',new.scope,new.owner);
+    INSERT INTO memory_event_heads(seq,key,previous_revision,next_revision)
+    VALUES(last_insert_rowid(),new.key,old.current,new.current);
 END;
 CREATE TRIGGER IF NOT EXISTS journal_withdrawal AFTER UPDATE OF withdrawn ON evidence
 WHEN old.withdrawn<>new.withdrawn BEGIN
@@ -55,7 +65,7 @@ def record_check(db, context, sequence):
     )
 
 
-def needs_selection(db, actor, context, task_id):
+def needs_selection(db, actor, context, task_id, query):
     check = db.execute(
         "SELECT checked_through FROM context_checks WHERE context_id=?", (context,)
     ).fetchone()
@@ -63,10 +73,30 @@ def needs_selection(db, actor, context, task_id):
         return True
     # Private sources and revisions cannot feed another principal's published
     # revisions. Task and artifact data can only affect their named section.
-    return db.execute(
-        "SELECT 1 FROM workspace_events WHERE workspace=? AND seq>? AND ("
-        "(kind IN ('memory','evidence') AND (scope='team' OR owner=?)) OR "
-        "(kind IN ('task','artifact') AND task_id=?) OR "
-        "kind NOT IN ('memory','evidence','task','artifact')) LIMIT 1",
+    events = db.execute(
+        "SELECT e.kind,h.key,h.previous_revision,h.next_revision,"
+        "before.assertion AS previous_assertion,after.assertion AS next_assertion,"
+        "EXISTS(SELECT 1 FROM version_dependencies WHERE parent=h.previous_revision) AS has_dependents "
+        "FROM workspace_events e LEFT JOIN memory_event_heads h ON h.seq=e.seq "
+        "LEFT JOIN versions before ON before.id=h.previous_revision "
+        "LEFT JOIN versions after ON after.id=h.next_revision "
+        "WHERE e.workspace=? AND e.seq>? AND ("
+        "(e.kind IN ('memory','evidence') AND (e.scope='team' OR e.owner=?)) OR "
+        "(e.kind IN ('task','artifact') AND e.task_id=?) OR "
+        "e.kind NOT IN ('memory','evidence','task','artifact')) ORDER BY e.seq LIMIT 129",
         (actor["workspace"], check["checked_through"], actor["principal"], task_id),
-    ).fetchone() is not None
+    ).fetchall()
+    if len(events) > 128:
+        return True
+    query_terms = terms(query)
+    for event in events:
+        if (event["kind"] != "memory" or not event["key"] or event["has_dependents"]
+            or event["next_assertion"] is None
+            or (event["previous_revision"] is not None and event["previous_assertion"] is None)):
+            return True
+        if any(
+            assertion is not None and score(query_terms, event["key"], assertion)
+            for assertion in (event["previous_assertion"], event["next_assertion"])
+        ):
+            return True
+    return False
