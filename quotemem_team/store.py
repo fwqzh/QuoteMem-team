@@ -56,6 +56,9 @@ CREATE TABLE IF NOT EXISTS versions(
     assertion TEXT NOT NULL, evidence_id TEXT NOT NULL REFERENCES evidence(id),
     author TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS retired_task_memory(
+    revision_id TEXT PRIMARY KEY REFERENCES versions(id)
+);
 CREATE TABLE IF NOT EXISTS version_task_origins(
     revision_id TEXT PRIMARY KEY REFERENCES versions(id),
     workspace TEXT NOT NULL, task_id TEXT NOT NULL
@@ -98,6 +101,9 @@ INVALID_REVISIONS = BLOCKED_TASKS + """, invalid(id) AS (
     UNION
     SELECT o.revision_id FROM version_task_origins o JOIN blocked_tasks b ON b.id=o.task_id
     WHERE o.workspace=:workspace
+    UNION
+    SELECT r.revision_id FROM retired_task_memory r JOIN versions v ON v.id=r.revision_id
+    JOIN memories m ON m.id=v.memory_id WHERE m.workspace=:workspace
     UNION
     SELECT d.child FROM version_dependencies d JOIN invalid i ON d.parent=i.id
 )

@@ -143,9 +143,12 @@ class WorkspaceTest(unittest.TestCase):
         })
         data_version = committed["artifacts"][0]["revision_id"]
         snapshot = self.post(self.alice, "contexts", {"query": "release", "task_id": report_id})
+        report_source = self.source(self.bob)
         report_body = {
             "expected_generation": report["generation"],
             "artifacts": [self.artifact("report")],
+            "memories": [{"key": "report_note", "assertion": "release report checked",
+                          "evidence_id": report_source, "scope": "team"}],
             "requires_artifacts": [{"task_id": dataset_id, "name": "data", "revision_id": data_version}],
             "complete": True,
         }
@@ -164,6 +167,23 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(refreshed["generation"], 2)
         self.assertEqual({item["kind"] for item in refreshed["upsert"]}, {"task", "artifact"})
         self.assertEqual(len(refreshed["remove"]), 1)
+
+        admin = self.store.member("project", "operator", "admin")
+        note_context = self.post(self.alice, "contexts", {"query": "release"})
+        self.assertEqual(len(note_context["items"]), 1)
+        retirement = f"tasks/{dataset_id}/retire-artifact"
+        payload = {"name": "data", "expected_revision_id": data_version}
+        self.post(admin, retirement, payload, status=409)
+        response = self.post(admin, retirement, {**payload, "cascade": True})
+        self.assertEqual({item["name"] for item in response["retired"]}, {"report", "data"})
+        self.assertEqual(self.post(self.bob, f"tasks/{report_id}/artifacts", {})["items"], [])
+        after = self.post(self.bob, f"tasks/{report_id}/read", {})
+        self.assertEqual(after["state"], "needs_review")
+        notes = self.post(self.alice, f"contexts/{note_context['context_id']}/refresh",
+                          {"generation": 1})
+        self.assertEqual(notes["remove"], [note_context["items"][0]["revision_id"]])
+        self.post(self.bob, report_path, {"expected_generation": result["task"]["generation"],
+                                        "complete": True}, status=409)
 
     def test_independent_contributions_progress_in_parallel(self):
         first, a = self.task(self.alice, "First")

@@ -55,6 +55,10 @@ CREATE TRIGGER IF NOT EXISTS journal_artifact_updated AFTER UPDATE ON artifact_h
     INSERT INTO workspace_events(workspace,kind,scope,owner,task_id)
     VALUES(new.workspace,'artifact','team','',new.task_id);
 END;
+CREATE TRIGGER IF NOT EXISTS journal_artifact_retired AFTER DELETE ON artifact_heads BEGIN
+    INSERT INTO workspace_events(workspace,kind,scope,owner,task_id)
+    VALUES(old.workspace,'artifact','team','',old.task_id);
+END;
 """
 
 

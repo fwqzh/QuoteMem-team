@@ -123,6 +123,8 @@ def dispatch(store, db, actor, route, body):
             return workspace.claim(db, actor, task_id, body)
         case ["tasks", task_id, "artifacts"]:
             return {"items": workspace.artifacts(db, actor, task_id)}
+        case ["tasks", task_id, "retire-artifact"]:
+            return workspace.retire_artifact(db, actor, task_id, body)
         case ["tasks", task_id, "contribute"]:
             return workspace.contribution(db, actor, task_id, body, store)
         case ["contexts"]:

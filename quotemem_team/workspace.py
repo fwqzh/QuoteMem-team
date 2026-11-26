@@ -251,3 +251,55 @@ def task_context(db, actor, task_id):
     task = get_task(db, actor, task_id)
     task_view = {"kind": "task", "revision_id": f"task:{task_id}:{task['generation']}", **task}
     return [task_view, *({"kind": "artifact", **row} for row in artifacts(db, actor, task_id))]
+
+
+def retire_artifact(db, actor, task_id, body):
+    """Retire current pointers without deleting immutable artifact records."""
+    if actor["role"] != "admin":
+        raise Problem(403, "artifact_retirement_denied")
+    get_task(db, actor, task_id)
+    name = text(body.get("name"), 120)
+    expected = text(body.get("expected_revision_id"), 64)
+    cascade = body.get("cascade", False)
+    if type(cascade) is not bool:
+        raise Problem(422, "invalid_input")
+    workspace = actor["workspace"]
+    if head(db, workspace, task_id, name) != expected:
+        raise Problem(409, "artifact_conflict")
+    rows = db.execute(
+        "WITH RECURSIVE outdated(version) AS (SELECT :revision UNION "
+        "SELECT d.version FROM artifact_dependencies d JOIN outdated o ON o.version=d.required_version "
+        "JOIN artifact_heads h ON h.workspace=d.workspace AND h.version=d.version "
+        "WHERE d.workspace=:workspace) "
+        "SELECT h.task_id,h.name,h.version FROM artifact_heads h JOIN outdated o ON o.version=h.version "
+        "WHERE h.workspace=:workspace ORDER BY h.task_id,h.name",
+        {"revision": expected, "workspace": workspace},
+    ).fetchall()
+    if len(rows) > 1 and not cascade:
+        raise Problem(409, "artifact_has_dependents")
+    task_ids = sorted({row["task_id"] for row in rows})
+    markers = ",".join("?" for _ in task_ids)
+    task_ids = [row["id"] for row in db.execute(
+        f"WITH RECURSIVE affected(id) AS (SELECT id FROM tasks WHERE workspace=? AND id IN ({markers}) "
+        "UNION SELECT d.task_id FROM task_dependencies d JOIN affected a ON a.id=d.prerequisite "
+        "JOIN tasks t ON t.workspace=d.workspace AND t.id=d.task_id "
+        "WHERE d.workspace=? AND t.state='done') SELECT id FROM affected ORDER BY id",
+        (workspace, *task_ids, workspace),
+    )]
+    for affected in task_ids:
+        get_task(db, actor, affected)
+    db.executemany("DELETE FROM artifact_heads WHERE workspace=? AND task_id=? AND name=?",
+                   [(workspace, row["task_id"], row["name"]) for row in rows])
+    db.executemany(
+        "UPDATE tasks SET state='needs_review',generation=generation+1 WHERE workspace=? AND id=?",
+        [(workspace, affected) for affected in task_ids],
+    )
+    retired_memories = db.executemany(
+        "INSERT OR IGNORE INTO retired_task_memory SELECT revision_id FROM version_task_origins "
+        "WHERE workspace=? AND task_id=?",
+        [(workspace, affected) for affected in task_ids],
+    ).rowcount
+    if retired_memories:
+        db.execute("INSERT INTO workspace_events(workspace,kind,scope,owner) VALUES (?,?,'team','')",
+                   (workspace, "task_memory_retired"))
+    return {"retired": [dict(row) for row in rows]}

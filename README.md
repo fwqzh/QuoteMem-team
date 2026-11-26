@@ -207,3 +207,12 @@ to that exact contribution. The service binds the receipt to the task,
 rule version and proposed request content. It checks declared artifact
 heads again in the commit transaction. The service does not execute a
 verification pipeline or independently hash external bytes.
+
+If a published artifact needs replacing while other artifacts still use its
+revision, an administrator can call `POST /tasks/{id}/retire-artifact` with
+`name` and `expected_revision_id`. The default rejects retirement when
+current dependents exist. With an explicit `cascade: true`, the service
+retires dependent heads, marks affected tasks for review, and invalidates
+current task memories atomically. Historical artifact records remain; the
+operator can reassign affected tasks for republication. The service never
+removes files from the external artifact store.
