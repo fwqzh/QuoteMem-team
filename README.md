@@ -67,15 +67,52 @@ erasure are outside this first release.
 
 ## Implementation status
 
-The initial slice uses lexical ranking and recomputes a context from one snapshot.
+The service uses lexical ranking and recomputes context from one snapshot when a relevant event arrives. A transactionally recorded event watermark lets it skip selection for unchanged views and views affected only by private writes from other principals or unrelated task events.
 Shared current versions use compare-and-swap. Evidence withdrawal or replacement
 of a prerequisite invalidates dependent revisions recursively. It does not recall
 data a client already received. The client is responsible for replacing its
 managed prompt block. Live QuoteMem interoperability, native harness adapters,
-task and artifact transactions, and incremental query acceleration are follow-up work.
+upstream withdrawal propagation, and incremental query acceleration are follow-up work.
 
 Run the test suite with:
 
 ```sh
 python3 -m unittest discover -s tests -v
 ```
+
+## Workspace contributions
+
+Workspace members can create a task with `POST /tasks` and a `title`. Read it
+with `POST /tasks/{id}/read`. Claim an open task with
+`POST /tasks/{id}/claim` and its `expected_generation`. An administrator can
+reassign an active task using the same route and an explicit `assignee`.
+
+The assigned member can submit `POST /tasks/{id}/contribute` with:
+
+```json
+{
+  "expected_generation": 2,
+  "artifacts": [
+    {
+      "name": "report",
+      "locator": "urn:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "memories": [],
+  "complete": true
+}
+```
+
+A contribution atomically stores artifact revisions, publishes any supplied
+memories using the existing memory request shape, and advances the task
+generation. Use an `Idempotency-Key` to retry after a lost response. Artifact
+replacements require the expected head revision. Optional `requires_artifacts`
+entries name a task ID, artifact name and required revision. The service rejects
+a change that would leave any currently published artifact pointing to a
+different dependency head. Artifact bytes are stored and verified by the
+client or its artifact store. Locator and digest are declarations in this version.
+
+List heads with `POST /tasks/{id}/artifacts`, or include `task_id` when building
+a context to make the task summary and its artifact heads mandatory items.
+Task and artifact records currently use workspace-wide visibility.

@@ -1,0 +1,180 @@
+"""Workspace tasks, immutable artifact references, and atomic contributions."""
+
+import re
+from uuid import uuid4
+
+from .store import Problem, text
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS tasks(
+    workspace TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL,
+    generation INTEGER NOT NULL, assignee TEXT, state TEXT NOT NULL,
+    PRIMARY KEY(workspace,id)
+);
+CREATE TABLE IF NOT EXISTS artifact_versions(
+    workspace TEXT NOT NULL, id TEXT NOT NULL, task_id TEXT NOT NULL,
+    name TEXT NOT NULL, locator TEXT NOT NULL, sha256 TEXT NOT NULL,
+    PRIMARY KEY(workspace,id)
+);
+CREATE TABLE IF NOT EXISTS artifact_heads(
+    workspace TEXT NOT NULL, task_id TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL,
+    PRIMARY KEY(workspace,task_id,name)
+);
+CREATE TABLE IF NOT EXISTS artifact_dependencies(
+    workspace TEXT NOT NULL, version TEXT NOT NULL,
+    task_id TEXT NOT NULL, name TEXT NOT NULL, required_version TEXT NOT NULL,
+    PRIMARY KEY(workspace,version,task_id,name)
+);
+CREATE TABLE IF NOT EXISTS context_tasks(
+    id TEXT PRIMARY KEY REFERENCES contexts(id) ON DELETE CASCADE, task_id TEXT NOT NULL
+);
+"""
+
+
+def get_task(db, actor, task_id):
+    task = db.execute(
+        "SELECT id,title,generation,assignee,state FROM tasks WHERE workspace=? AND id=?",
+        (actor["workspace"], task_id),
+    ).fetchone()
+    if task is None:
+        raise Problem(404, "not_found")
+    return dict(task)
+
+
+def create_task(db, actor, body):
+    title = text(body.get("title"), 300)
+    task_id = uuid4().hex
+    db.execute(
+        "INSERT INTO tasks VALUES (?,?,?,1,NULL,'open')",
+        (actor["workspace"], task_id, title),
+    )
+    return get_task(db, actor, task_id)
+
+
+def expect_generation(task, body):
+    generation = body.get("expected_generation")
+    if type(generation) is not int or generation != task["generation"]:
+        raise Problem(409, "task_conflict")
+
+
+def claim(db, actor, task_id, body):
+    task = get_task(db, actor, task_id)
+    expect_generation(task, body)
+    assignee = body.get("assignee", actor["principal"])
+    if actor["role"] != "admin" and (task["state"] != "open" or assignee != actor["principal"]):
+        raise Problem(403, "assignment_denied")
+    if task["state"] == "done":
+        raise Problem(409, "task_closed")
+    assignee = text(assignee, 120)
+    member = db.execute(
+        "SELECT 1 FROM members WHERE workspace=? AND principal=?",
+        (actor["workspace"], assignee),
+    ).fetchone()
+    if not member:
+        raise Problem(404, "not_found")
+    db.execute(
+        "UPDATE tasks SET assignee=?,state='active',generation=generation+1 WHERE workspace=? AND id=?",
+        (assignee, actor["workspace"], task_id),
+    )
+    return get_task(db, actor, task_id)
+
+
+def artifacts(db, actor, task_id):
+    get_task(db, actor, task_id)
+    return [dict(row) for row in db.execute(
+        "SELECT v.id AS revision_id,v.name,v.locator,v.sha256 FROM artifact_heads h "
+        "JOIN artifact_versions v ON v.workspace=h.workspace AND v.id=h.version "
+        "WHERE h.workspace=? AND h.task_id=? ORDER BY v.name",
+        (actor["workspace"], task_id),
+    )]
+
+
+def head(db, workspace, task_id, name):
+    row = db.execute(
+        "SELECT version FROM artifact_heads WHERE workspace=? AND task_id=? AND name=?",
+        (workspace, task_id, name),
+    ).fetchone()
+    return row["version"] if row else None
+
+
+def contribution(db, actor, task_id, body, store):
+    task = get_task(db, actor, task_id)
+    expect_generation(task, body)
+    if task["state"] != "active" or task["assignee"] != actor["principal"]:
+        raise Problem(409, "task_not_assigned")
+    proposals = body.get("artifacts", [])
+    memories = body.get("memories", [])
+    done = body.get("complete", False)
+    requirements = body.get("requires_artifacts", [])
+    if (not isinstance(proposals, list) or len(proposals) > 20
+        or not isinstance(memories, list) or len(memories) > 10
+        or not isinstance(requirements, list) or len(requirements) > 32
+        or type(done) is not bool or not (proposals or memories or done)
+        or not all(isinstance(item, dict) for item in proposals + memories + requirements)):
+        raise Problem(422, "invalid_contribution")
+
+    workspace = actor["workspace"]
+    parents = set()
+    for entry in requirements:
+        parent_task = text(entry.get("task_id"), 64)
+        name = text(entry.get("name"), 120)
+        version = text(entry.get("revision_id"), 64)
+        if head(db, workspace, parent_task, name) != version:
+            raise Problem(409, "artifact_dependency_changed")
+        parents.add((parent_task, name, version))
+
+    revisions = []
+    names = set()
+    for proposal in proposals:
+        name = text(proposal.get("name"), 120)
+        locator = text(proposal.get("locator"), 1500)
+        content_digest = text(proposal.get("sha256"), 64)
+        if name in names or not re.fullmatch("[0-9a-f]{64}", content_digest):
+            raise Problem(422, "invalid_artifact")
+        names.add(name)
+        if head(db, workspace, task_id, name) != proposal.get("expected_revision_id"):
+            raise Problem(409, "artifact_conflict")
+        revision_id = uuid4().hex
+        db.execute(
+            "INSERT INTO artifact_versions VALUES (?,?,?,?,?,?)",
+            (workspace, revision_id, task_id, name, locator, content_digest),
+        )
+        db.execute(
+            "INSERT INTO artifact_heads VALUES (?,?,?,?) "
+            "ON CONFLICT(workspace,task_id,name) DO UPDATE SET version=excluded.version",
+            (workspace, task_id, name, revision_id),
+        )
+        db.executemany(
+            "INSERT INTO artifact_dependencies VALUES (?,?,?,?,?)",
+            [(workspace, revision_id, parent_task, parent_name, version)
+             for parent_task, parent_name, version in sorted(parents)],
+        )
+        revisions.append({"name": name, "revision_id": revision_id})
+
+    inconsistent = db.execute(
+        "SELECT 1 FROM artifact_heads h JOIN artifact_dependencies d "
+        "ON h.workspace=d.workspace AND h.version=d.version "
+        "LEFT JOIN artifact_heads dependency ON dependency.workspace=d.workspace "
+        "AND dependency.task_id=d.task_id AND dependency.name=d.name "
+        "WHERE h.workspace=? AND (dependency.version IS NULL OR dependency.version<>d.required_version) LIMIT 1",
+        (workspace,),
+    ).fetchone()
+    if inconsistent:
+        raise Problem(409, "artifact_revalidation_required")
+    for parent_task, name, version in parents:
+        if head(db, workspace, parent_task, name) != version:
+            raise Problem(409, "artifact_dependency_changed")
+
+    memory_versions = [store.publish(db, actor, memory) for memory in memories]
+    db.execute(
+        "UPDATE tasks SET state=?,generation=generation+1 WHERE workspace=? AND id=?",
+        ("done" if done else "active", workspace, task_id),
+    )
+    return {"task": get_task(db, actor, task_id), "artifacts": revisions, "memories": memory_versions}
+
+
+def task_context(db, actor, task_id):
+    task = get_task(db, actor, task_id)
+    task_view = {"kind": "task", "revision_id": f"task:{task_id}:{task['generation']}", **task}
+    return [task_view, *({"kind": "artifact", **row} for row in artifacts(db, actor, task_id))]

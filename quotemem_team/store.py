@@ -8,6 +8,8 @@ from contextlib import contextmanager
 from hashlib import sha256
 from uuid import uuid4
 
+from . import journal
+
 
 class Problem(Exception):
     def __init__(self, status, code):
@@ -85,9 +87,11 @@ WITH RECURSIVE invalid(id) AS (
 class Store:
     def __init__(self, path):
         self.path = path
+        from .workspace import SCHEMA as WORKSPACE_SCHEMA
+
         db = sqlite3.connect(path, timeout=5)
         try:
-            db.executescript("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE;" + SCHEMA + "COMMIT;")
+            db.executescript("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE;" + SCHEMA + WORKSPACE_SCHEMA + journal.SCHEMA + "COMMIT;")
         finally:
             db.close()
 
@@ -229,7 +233,7 @@ class Store:
         return {"memory_id": memory_id, "revision_id": revision}
 
     @staticmethod
-    def select(db, actor, query, budget):
+    def select(db, actor, query, budget, task_id=None):
         rows = db.execute(
             INVALID_REVISIONS +
             "SELECT m.id AS memory_id,m.key,v.id AS revision_id,v.assertion,"
@@ -249,6 +253,12 @@ class Store:
         items = []
         # Count UTF-8 bytes of the canonical serialized items array, including delimiters.
         remaining = budget - 2
+        if task_id is not None:
+            from .workspace import task_context
+            items = task_context(db, actor, task_id)
+            remaining = budget - len(encode(items).encode())
+            if remaining < 0:
+                raise Problem(422, "task_context_exceeds_budget")
         for _, _, _, item in sorted(ranked):
             size = len(encode(item).encode()) + bool(items)
             if size <= remaining:
@@ -263,12 +273,18 @@ class Store:
         if type(budget) is not int or not 2 <= budget <= 65536:
             raise Problem(422, "invalid_budget")
         ref = uuid4().hex
-        items = cls.select(db, actor, query, budget)
+        task_id = body.get("task_id")
+        if task_id is not None:
+            task_id = text(task_id, 64)
+        items = cls.select(db, actor, query, budget, task_id)
         db.execute(
             "INSERT INTO contexts VALUES (?,?,?,?,?,?,?,?)",
             (ref, actor["workspace"], actor["principal"], query, budget, 1, digest(items),
              encode([item["revision_id"] for item in items])),
         )
+        if task_id is not None:
+            db.execute("INSERT INTO context_tasks VALUES (?,?)", (ref, task_id))
+        journal.record_check(db, ref, journal.watermark(db, actor["workspace"]))
         return {"context_id": ref, "generation": 1, "items": items}
 
     @classmethod
@@ -282,7 +298,15 @@ class Store:
         generation = body.get("generation")
         if type(generation) is not int or generation != context["generation"]:
             raise Problem(409, "generation_conflict")
-        items = cls.select(db, actor, context["query"], context["budget"])
+        task = db.execute("SELECT task_id FROM context_tasks WHERE id=?", (ref,)).fetchone()
+        task_id = task["task_id"] if task else None
+        if not journal.needs_selection(db, actor, ref, task_id):
+            if not refresh:
+                return {"context_id": ref, "generation": generation, "status": "valid"}
+            journal.record_check(db, ref, journal.watermark(db, actor["workspace"]))
+            return {"context_id": ref, "base_generation": generation, "generation": generation,
+                    "remove": [], "upsert": [], "order": json.loads(context["revision_ids"])}
+        items = cls.select(db, actor, context["query"], context["budget"], task_id)
         fingerprint = digest(items)
         changed = fingerprint != context["fingerprint"]
         if not refresh:
@@ -295,6 +319,7 @@ class Store:
                 "UPDATE contexts SET generation=?,fingerprint=?,revision_ids=? WHERE id=?",
                 (generation + 1, fingerprint, encode(revisions), ref),
             )
+        journal.record_check(db, ref, journal.watermark(db, actor["workspace"]))
         return {"context_id": ref, "base_generation": generation,
                 "generation": generation + int(changed),
                 "remove": sorted(previous - set(revisions)),

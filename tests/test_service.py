@@ -118,6 +118,100 @@ class WorkspaceTest(unittest.TestCase):
         current = self.post(self.alice, "contexts", {"query": "migration"})["items"][0]
         self.assertEqual({r["revision_id"] for r in results if "revision_id" in r}, {current["revision_id"]})
 
+    def task(self, actor, title):
+        task = self.post(actor, "tasks", {"title": title})
+        route = f"tasks/{task['id']}"
+        claimed = self.post(actor, route + "/claim", {"expected_generation": 1})
+        return task["id"], claimed
+
+    @staticmethod
+    def artifact(name, expected=None):
+        return {"name": name, "locator": f"urn:sha256:{'a' * 64}", "sha256": "a" * 64,
+                "expected_revision_id": expected}
+
+    def test_shared_tasks_cross_artifact_conflict(self):
+        dataset_id, dataset = self.task(self.alice, "Prepare dataset")
+        report_id, report = self.task(self.bob, "Write report")
+        dataset_path = f"tasks/{dataset_id}/contribute"
+        report_path = f"tasks/{report_id}/contribute"
+        committed = self.post(self.alice, dataset_path, {
+            "expected_generation": dataset["generation"], "artifacts": [self.artifact("data")],
+        })
+        data_version = committed["artifacts"][0]["revision_id"]
+        snapshot = self.post(self.alice, "contexts", {"query": "release", "task_id": report_id})
+        report_body = {
+            "expected_generation": report["generation"],
+            "artifacts": [self.artifact("report")],
+            "requires_artifacts": [{"task_id": dataset_id, "name": "data", "revision_id": data_version}],
+            "complete": True,
+        }
+        result = self.post(self.bob, report_path, report_body, operation="report-final")
+        self.assertEqual(self.post(self.bob, report_path, report_body, operation="report-final"),
+                         result)
+        conflict = self.post(self.alice, dataset_path, {
+            "expected_generation": committed["task"]["generation"],
+            "artifacts": [self.artifact("data", data_version)],
+        }, status=409)
+        self.assertEqual(conflict["error"], "artifact_revalidation_required")
+        data = self.post(self.alice, f"tasks/{dataset_id}/artifacts", {})["items"]
+        self.assertEqual(data[0]["revision_id"], data_version)
+        context_route = f"contexts/{snapshot['context_id']}"
+        refreshed = self.post(self.alice, context_route + "/refresh", {"generation": 1})
+        self.assertEqual(refreshed["generation"], 2)
+        self.assertEqual({item["kind"] for item in refreshed["upsert"]}, {"task", "artifact"})
+        self.assertEqual(len(refreshed["remove"]), 1)
+
+    def test_independent_contributions_progress_in_parallel(self):
+        first, a = self.task(self.alice, "First")
+        second, b = self.task(self.bob, "Second")
+
+        def publish(item):
+            token, task_id, task = item
+            return self.post(token, f"tasks/{task_id}/contribute", {
+                "expected_generation": task["generation"],
+                "artifacts": [self.artifact("output")],
+            })
+
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(publish, [(self.alice, first, a), (self.bob, second, b)]))
+        self.assertEqual({result["task"]["id"] for result in results}, {first, second})
+
+    def test_assignment_fence_and_atomic_rollback(self):
+        task_id, task = self.task(self.alice, "Handoff")
+        admin = self.store.member("project", "operator", "admin")
+        route = f"tasks/{task_id}"
+        reassigned = self.post(admin, route + "/claim", {
+            "expected_generation": task["generation"], "assignee": "bob",
+        })
+        self.post(self.alice, route + "/contribute", {
+            "expected_generation": task["generation"], "complete": True,
+        }, status=409)
+        self.post(self.bob, route + "/contribute", {
+            "expected_generation": reassigned["generation"],
+            "artifacts": [self.artifact("delivery")],
+            "memories": [{"key": "bad", "assertion": "bad", "evidence_id": "missing"}],
+        }, status=404)
+        self.assertEqual(self.post(self.bob, route + "/artifacts", {})["items"], [])
+        self.assertEqual(self.post(self.bob, route + "/read", {}), reassigned)
+
+    def test_private_and_unrelated_task_events_skip_retrieval(self):
+        task_id, _ = self.task(self.bob, "My work")
+        ctx = self.post(self.bob, "contexts", {"task_id": task_id, "query": "migration"})
+        private = self.source(self.alice, "private")
+        self.memory(self.alice, private, "secret", "migration", scope="private")
+        self.task(self.alice, "Unrelated")
+        route = f"contexts/{ctx['context_id']}"
+        with patch.object(Store, "select", wraps=Store.select) as select:
+            reply = self.post(self.bob, route + "/refresh", {"generation": 1})
+            self.assertEqual(reply["generation"], 1)
+            select.assert_not_called()
+        shared = self.source(self.alice)
+        self.memory(self.alice, shared, "team", "migration")
+        with patch.object(Store, "select", wraps=Store.select) as select:
+            reply = self.post(self.bob, route + "/validate", {"generation": 1})
+            self.assertEqual(reply["status"], "refresh_required")
+            select.assert_called_once()
+
     def test_wire_budget(self):
         self.memory(self.alice, self.source(self.alice), "migration", "migration 数据")
         item_list = self.post(self.bob, "contexts", {"query": "migration"})["items"]

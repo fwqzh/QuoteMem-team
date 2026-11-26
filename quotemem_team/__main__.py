@@ -7,6 +7,7 @@ import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+from . import workspace
 from .quotemem import read_quote
 from .store import Problem, Store, digest, encode, text
 
@@ -49,9 +50,9 @@ def handler(store):
                 except (ValueError, UnicodeError):
                     raise Problem(400, "invalid_json") from None
                 route = parts[3:]
-                with store.transaction(write=route[-1] != "validate") as db:
+                with store.transaction(write=route[-1] not in {"validate", "read", "artifacts"}) as db:
                     actor = store.authenticate(db, parts[2], self.headers.get("Authorization"))
-                    if route in (["evidence"], ["memories"]):
+                    if route in (["evidence"], ["memories"], ["tasks"]) or route[-1] in {"claim", "contribute"}:
                         result = self.publish_once(db, actor, route, body)
                     else:
                         result = dispatch(store, db, actor, route, body)
@@ -67,7 +68,7 @@ def handler(store):
             operation_id = self.headers.get("Idempotency-Key")
             if operation_id is None:
                 return dispatch(store, db, actor, route, body)
-            key = (actor["workspace"], actor["principal"], route[0], text(operation_id, 128))
+            key = (actor["workspace"], actor["principal"], "/".join(route), text(operation_id, 128))
             fingerprint = digest(body)
             existing = db.execute(
                 "SELECT fingerprint,result FROM operations WHERE workspace=? AND owner=? AND route=? AND id=?",
@@ -94,6 +95,16 @@ def dispatch(store, db, actor, route, body):
             return store.withdraw(db, actor, ref)
         case ["memories"]:
             return store.publish(db, actor, body)
+        case ["tasks"]:
+            return workspace.create_task(db, actor, body)
+        case ["tasks", task_id, "read"]:
+            return workspace.get_task(db, actor, task_id)
+        case ["tasks", task_id, "claim"]:
+            return workspace.claim(db, actor, task_id, body)
+        case ["tasks", task_id, "artifacts"]:
+            return {"items": workspace.artifacts(db, actor, task_id)}
+        case ["tasks", task_id, "contribute"]:
+            return workspace.contribution(db, actor, task_id, body, store)
         case ["contexts"]:
             return store.build(db, actor, body)
         case ["contexts", ref, "validate" | "refresh" as action]:
