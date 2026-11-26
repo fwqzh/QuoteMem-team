@@ -41,6 +41,9 @@ Send `Authorization: Bearer <member-token>` and JSON to
 | `/contexts` | `query` and optional `budget_bytes`. Returns items and a context generation. The budget covers the canonical JSON items array. |
 | `/contexts/{id}/validate` | `generation`. Reports whether recomputing the same authorized view changes its output. |
 | `/contexts/{id}/refresh` | `generation`. Returns `base_generation`, new `generation`, `remove`, `upsert` and `order`. Apply removals and upserts by revision ID, then use the returned order. If the base generation is stale, rebuild the context. |
+| `/evidence/{id}/read` | Empty JSON object. Returns a currently readable source binding. |
+| `/evidence/{id}/restrict` | Empty JSON object. The owner or a team administrator can restrict previously shared evidence to its owner. Dependent assertions then stop appearing in current and historical reads. |
+| `/memories/{id}/history` | Empty JSON object. Returns up to 100 readable versions, newest first. Superseded versions remain readable while their sources are authorized. |
 | `/evidence/{id}/withdraw` | Empty JSON object. The owner or a team administrator can make an eligible source unavailable. |
 
 Private is the default scope. Shared memories require shared evidence and

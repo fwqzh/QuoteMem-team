@@ -73,11 +73,22 @@ CREATE TABLE IF NOT EXISTS contexts(
 """
 
 
+INACCESSIBLE_REVISIONS = """
+WITH RECURSIVE invalid(id) AS (
+    SELECT v.id FROM versions v JOIN memories m ON m.id=v.memory_id
+    JOIN evidence e ON e.id=v.evidence_id
+    WHERE m.workspace=:workspace
+      AND (e.withdrawn=1 OR (e.scope='private' AND (m.scope='team' OR m.owner<>e.owner)))
+    UNION
+    SELECT d.child FROM version_dependencies d JOIN invalid i ON d.parent=i.id
+)
+"""
 INVALID_REVISIONS = """
 WITH RECURSIVE invalid(id) AS (
     SELECT v.id FROM versions v JOIN memories m ON m.id=v.memory_id
     JOIN evidence e ON e.id=v.evidence_id
-    WHERE m.workspace=:workspace AND (e.withdrawn=1 OR v.id<>m.current)
+    WHERE m.workspace=:workspace AND (e.withdrawn=1 OR v.id<>m.current
+        OR (e.scope='private' AND (m.scope='team' OR m.owner<>e.owner)))
     UNION
     SELECT d.child FROM version_dependencies d JOIN invalid i ON d.parent=i.id
 )
@@ -148,7 +159,43 @@ class Store:
         return {"evidence_id": ref}
 
     @staticmethod
-    def withdraw(db, actor, evidence_id):
+    def read_evidence(db, actor, evidence_id):
+        row = db.execute(
+            "SELECT id AS evidence_id,scope,quote,source FROM evidence "
+            "WHERE workspace=? AND id=? AND withdrawn=0 AND (scope='team' OR owner=?)",
+            (actor["workspace"], evidence_id, actor["principal"]),
+        ).fetchone()
+        if row is None:
+            raise Problem(404, "not_found")
+        return dict(row)
+
+    @staticmethod
+    def history(db, actor, memory_id):
+        parent = db.execute(
+            "SELECT key,current FROM memories WHERE workspace=? AND id=? AND (scope='team' OR owner=?)",
+            (actor["workspace"], memory_id, actor["principal"]),
+        ).fetchone()
+        if parent is None:
+            raise Problem(404, "not_found")
+        versions = [dict(row) for row in db.execute(
+            INACCESSIBLE_REVISIONS +
+            "SELECT v.id AS revision_id,v.assertion,v.author,v.evidence_id "
+            "FROM versions v WHERE v.memory_id=:memory_id AND v.id NOT IN (SELECT id FROM invalid) "
+            "ORDER BY v.rowid DESC LIMIT 100",
+            {"workspace": actor["workspace"], "memory_id": memory_id},
+        )]
+        if not versions:
+            raise Problem(404, "not_found")
+        return {"memory_id": memory_id, "key": parent["key"], "versions": versions}
+
+    @classmethod
+    def restrict_evidence(cls, db, actor, evidence_id):
+        cls.require_evidence_owner(db, actor, evidence_id)
+        db.execute("UPDATE evidence SET scope='private' WHERE id=?", (evidence_id,))
+        return {"evidence_id": evidence_id, "scope": "private"}
+
+    @staticmethod
+    def require_evidence_owner(db, actor, evidence_id):
         row = db.execute(
             "SELECT owner,scope FROM evidence WHERE workspace=? AND id=?",
             (actor["workspace"], evidence_id),
@@ -158,6 +205,9 @@ class Store:
             or (row["scope"] == "team" and actor["role"] == "admin")
         ):
             raise Problem(404, "not_found")
+    @classmethod
+    def withdraw(cls, db, actor, evidence_id):
+        cls.require_evidence_owner(db, actor, evidence_id)
         db.execute("UPDATE evidence SET withdrawn=1 WHERE id=?", (evidence_id,))
         return {"evidence_id": evidence_id, "withdrawn": True}
 

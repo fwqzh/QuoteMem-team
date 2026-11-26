@@ -50,7 +50,7 @@ def handler(store):
                 except (ValueError, UnicodeError):
                     raise Problem(400, "invalid_json") from None
                 route = parts[3:]
-                with store.transaction(write=route[-1] not in {"validate", "read", "artifacts"}) as db:
+                with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history"}) as db:
                     actor = store.authenticate(db, parts[2], self.headers.get("Authorization"))
                     if route in (["evidence"], ["memories"], ["tasks"]) or route[-1] in {"claim", "contribute"}:
                         result = self.publish_once(db, actor, route, body)
@@ -91,6 +91,12 @@ def dispatch(store, db, actor, route, body):
     match route:
         case ["evidence"]:
             return store.evidence(db, actor, body)
+        case ["evidence", ref, "read"]:
+            return store.read_evidence(db, actor, ref)
+        case ["evidence", ref, "restrict"]:
+            return store.restrict_evidence(db, actor, ref)
+        case ["memories", ref, "history"]:
+            return store.history(db, actor, ref)
         case ["evidence", ref, "withdraw"]:
             return store.withdraw(db, actor, ref)
         case ["memories"]:

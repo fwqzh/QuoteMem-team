@@ -235,6 +235,23 @@ class WorkspaceTest(unittest.TestCase):
         task = result["result"]["structuredContent"]
         self.assertEqual(self.post(self.bob, f"tasks/{task['id']}/read", {}), task)
 
+    def test_history_and_cache_after_evidence_restriction(self):
+        source = self.source(self.alice)
+        first = self.memory(self.alice, source, "release", "migration old")
+        second = self.memory(self.alice, source, "release", "migration new",
+                             expected_revision_id=first["revision_id"])
+        history = f"memories/{first['memory_id']}/history"
+        rows = self.post(self.bob, history, {})["versions"]
+        self.assertEqual([row["revision_id"] for row in rows],
+                         [second["revision_id"], first["revision_id"]])
+        view = self.post(self.bob, "contexts", {"query": "migration"})
+        self.post(self.alice, f"evidence/{source}/restrict", {})
+        self.post(self.bob, history, {}, status=404)
+        self.post(self.bob, f"evidence/{source}/read", {}, status=404)
+        refreshed = self.post(self.bob, f"contexts/{view['context_id']}/refresh", {"generation": 1})
+        self.assertEqual(refreshed["remove"], [second["revision_id"]])
+        self.assertEqual(self.post(self.alice, f"evidence/{source}/read", {})["scope"], "private")
+
     def test_wire_budget(self):
         self.memory(self.alice, self.source(self.alice), "migration", "migration 数据")
         item_list = self.post(self.bob, "contexts", {"query": "migration"})["items"]

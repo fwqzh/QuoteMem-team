@@ -21,6 +21,11 @@ WHEN old.withdrawn<>new.withdrawn BEGIN
     INSERT INTO workspace_events(workspace,kind,scope,owner)
     VALUES(new.workspace,'evidence',new.scope,new.owner);
 END;
+CREATE TRIGGER IF NOT EXISTS journal_evidence_restricted AFTER UPDATE OF scope ON evidence
+WHEN old.scope<>new.scope BEGIN
+    INSERT INTO workspace_events(workspace,kind,scope,owner)
+    VALUES(new.workspace,'evidence',old.scope,new.owner);
+END;
 CREATE TRIGGER IF NOT EXISTS journal_task AFTER UPDATE ON tasks BEGIN
     INSERT INTO workspace_events(workspace,kind,scope,owner,task_id)
     VALUES(new.workspace,'task','team','',new.id);
