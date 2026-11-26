@@ -8,7 +8,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 from . import journal
-from .search import score, terms
+from .search import rank, selected_cutoff, terms
 
 
 class Problem(Exception):
@@ -283,7 +283,7 @@ class Store:
         return {"memory_id": memory_id, "revision_id": revision}
 
     @staticmethod
-    def select(db, actor, query, budget, task_id=None):
+    def select(db, actor, query, budget, task_id=None, max_items=None):
         rows = db.execute(
             INVALID_REVISIONS +
             "SELECT m.id AS memory_id,m.key,v.id AS revision_id,v.assertion,"
@@ -296,9 +296,9 @@ class Store:
         query_terms = terms(query)
         ranked = []
         for row in rows:
-            relevance = score(query_terms, row["key"], row["assertion"])
-            if relevance:
-                ranked.append((-relevance, row["key"], row["memory_id"], dict(row)))
+            position = rank(query_terms, row["key"], row["memory_id"], row["assertion"])
+            if position is not None:
+                ranked.append((*position, dict(row)))
         items = []
         # Count UTF-8 bytes of the canonical serialized items array, including delimiters.
         remaining = budget - 2
@@ -308,11 +308,15 @@ class Store:
             remaining = budget - len(encode(items).encode())
             if remaining < 0:
                 raise Problem(422, "task_context_exceeds_budget")
+        selected = 0
         for _, _, _, item in sorted(ranked):
             size = len(encode(item).encode()) + bool(items)
             if size <= remaining:
                 items.append(item)
                 remaining -= size
+                selected += 1
+                if selected == max_items:
+                    break
         return items
 
     @classmethod
@@ -325,7 +329,10 @@ class Store:
         task_id = body.get("task_id")
         if task_id is not None:
             task_id = text(task_id, 64)
-        items = cls.select(db, actor, query, budget, task_id)
+        limit = body.get("max_items")
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= 100):
+            raise Problem(422, "invalid_item_limit")
+        items = cls.select(db, actor, query, budget, task_id, limit)
         db.execute(
             "INSERT INTO contexts VALUES (?,?,?,?,?,?,?,?)",
             (ref, actor["workspace"], actor["principal"], query, budget, 1, digest(items),
@@ -333,6 +340,9 @@ class Store:
         )
         if task_id is not None:
             db.execute("INSERT INTO context_tasks VALUES (?,?)", (ref, task_id))
+        if limit is not None:
+            db.execute("INSERT INTO context_rank_limits VALUES (?,?,?)",
+                       (ref, limit, encode(selected_cutoff(query, items, limit))))
         journal.record_check(db, ref, journal.watermark(db, actor["workspace"]))
         return {"context_id": ref, "generation": 1, "items": items}
 
@@ -349,25 +359,35 @@ class Store:
             raise Problem(409, "generation_conflict")
         task = db.execute("SELECT task_id FROM context_tasks WHERE id=?", (ref,)).fetchone()
         task_id = task["task_id"] if task else None
-        if not journal.needs_selection(db, actor, ref, task_id, context["query"]):
+        ranking = db.execute(
+            "SELECT max_items,cutoff FROM context_rank_limits WHERE context_id=?", (ref,)
+        ).fetchone()
+        limit = ranking["max_items"] if ranking else None
+        saved_cutoff = json.loads(ranking["cutoff"]) if ranking else None
+        cutoff = tuple(saved_cutoff) if saved_cutoff is not None else None
+        previous_order = json.loads(context["revision_ids"])
+        previous = set(previous_order)
+        if not journal.needs_selection(db, actor, ref, task_id, context["query"], previous, cutoff):
             if not refresh:
                 return {"context_id": ref, "generation": generation, "status": "valid"}
             journal.record_check(db, ref, journal.watermark(db, actor["workspace"]))
             return {"context_id": ref, "base_generation": generation, "generation": generation,
-                    "remove": [], "upsert": [], "order": json.loads(context["revision_ids"])}
-        items = cls.select(db, actor, context["query"], context["budget"], task_id)
+                    "remove": [], "upsert": [], "order": previous_order}
+        items = cls.select(db, actor, context["query"], context["budget"], task_id, limit)
         fingerprint = digest(items)
         changed = fingerprint != context["fingerprint"]
         if not refresh:
             return {"context_id": ref, "generation": generation,
                     "status": "refresh_required" if changed else "valid"}
         revisions = [item["revision_id"] for item in items]
-        previous = set(json.loads(context["revision_ids"]))
         if changed:
             db.execute(
                 "UPDATE contexts SET generation=?,fingerprint=?,revision_ids=? WHERE id=?",
                 (generation + 1, fingerprint, encode(revisions), ref),
             )
+        if ranking is not None:
+            db.execute("UPDATE context_rank_limits SET cutoff=? WHERE context_id=?",
+                       (encode(selected_cutoff(context["query"], items, limit)), ref))
         journal.record_check(db, ref, journal.watermark(db, actor["workspace"]))
         return {"context_id": ref, "base_generation": generation,
                 "generation": generation + int(changed),

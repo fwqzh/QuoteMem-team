@@ -1,12 +1,16 @@
 """Event-backed conservative context validation."""
 
-from .search import score, terms
+from .search import rank, terms
 
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS context_checks(
     context_id TEXT PRIMARY KEY REFERENCES contexts(id) ON DELETE CASCADE,
     checked_through INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS context_rank_limits(
+    context_id TEXT PRIMARY KEY REFERENCES contexts(id) ON DELETE CASCADE,
+    max_items INTEGER NOT NULL, cutoff TEXT
 );
 CREATE TABLE IF NOT EXISTS workspace_events(
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -65,7 +69,7 @@ def record_check(db, context, sequence):
     )
 
 
-def needs_selection(db, actor, context, task_id, query):
+def needs_selection(db, actor, context, task_id, query, selected, cutoff):
     check = db.execute(
         "SELECT checked_through FROM context_checks WHERE context_id=?", (context,)
     ).fetchone()
@@ -75,7 +79,7 @@ def needs_selection(db, actor, context, task_id, query):
     # revisions. Task and artifact data can only affect their named section.
     events = db.execute(
         "SELECT e.kind,h.key,h.previous_revision,h.next_revision,"
-        "before.assertion AS previous_assertion,after.assertion AS next_assertion,"
+        "before.assertion AS previous_assertion,after.assertion AS next_assertion,after.memory_id,"
         "EXISTS(SELECT 1 FROM version_dependencies WHERE parent=h.previous_revision) AS has_dependents "
         "FROM workspace_events e LEFT JOIN memory_event_heads h ON h.seq=e.seq "
         "LEFT JOIN versions before ON before.id=h.previous_revision "
@@ -94,9 +98,14 @@ def needs_selection(db, actor, context, task_id, query):
             or event["next_assertion"] is None
             or (event["previous_revision"] is not None and event["previous_assertion"] is None)):
             return True
-        if any(
-            assertion is not None and score(query_terms, event["key"], assertion)
-            for assertion in (event["previous_assertion"], event["next_assertion"])
-        ):
+        if event["previous_revision"] in selected:
             return True
+        new_rank = rank(query_terms, event["key"], event["memory_id"], event["next_assertion"])
+        # If the view hit its item cap, a strictly later eligible contender
+        # cannot alter any of the earlier byte-budget choices.
+        if new_rank is not None and (cutoff is None or new_rank <= cutoff):
+            return True
+        if cutoff is None and event["previous_assertion"] is not None:
+            if rank(query_terms, event["key"], event["memory_id"], event["previous_assertion"]):
+                return True
     return False

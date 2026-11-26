@@ -276,7 +276,7 @@ class WorkspaceTest(unittest.TestCase):
     def test_delta_matches_full_retrieval_under_mixed_writes(self):
         generator = random.Random(742)
         rows = {}
-        view = self.post(self.bob, "contexts", {"query": "migration", "budget_bytes": 800})
+        view = self.post(self.bob, "contexts", {"query": "migration", "budget_bytes": 800, "max_items": 2})
         items = {item["revision_id"]: item for item in view["items"]}
         for step in range(40):
             key = str(generator.randrange(8))
@@ -293,8 +293,22 @@ class WorkspaceTest(unittest.TestCase):
                 items.pop(revision)
             items.update((item["revision_id"], item) for item in delta["upsert"])
             view["generation"] = delta["generation"]
-            oracle = self.post(self.bob, "contexts", {"query": "migration", "budget_bytes": 800})
+            oracle = self.post(self.bob, "contexts", {"query": "migration", "budget_bytes": 800, "max_items": 2})
             self.assertEqual([items[revision] for revision in delta["order"]], oracle["items"])
+
+    def test_topk_cutoff_skips_later_candidates_and_rechecks_removal(self):
+        evidence = self.source(self.alice)
+        first = self.memory(self.alice, evidence, "a", "migration database")
+        view = self.post(self.bob, "contexts", {"query": "migration database", "max_items": 1})
+        route = f"contexts/{view['context_id']}"
+        lower = self.memory(self.alice, self.source(self.alice), "z", "migration")
+        with patch.object(Store, "select", wraps=Store.select) as select:
+            result = self.post(self.bob, route + "/refresh", {"generation": 1})
+            self.assertEqual(result["order"], [first["revision_id"]])
+            select.assert_not_called()
+        self.post(self.alice, f"evidence/{evidence}/withdraw", {})
+        updated = self.post(self.bob, route + "/refresh", {"generation": 1})
+        self.assertEqual(updated["order"], [lower["revision_id"]])
 
     def test_wire_budget(self):
         self.memory(self.alice, self.source(self.alice), "migration", "migration 数据")

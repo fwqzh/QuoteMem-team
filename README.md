@@ -38,7 +38,7 @@ Send `Authorization: Bearer <member-token>` and JSON to
 |---|---|
 | `/evidence` | `scope`, `source` and `quote`. Creates a source binding. |
 | `/memories` | `key`, `assertion`, `scope`, `evidence_id` and optional `depends_on` revision IDs. The current author or an administrator can replace an existing keyed memory using `expected_revision_id`. |
-| `/contexts` | `query` and optional `budget_bytes`. Returns items and a context generation. The budget covers the canonical JSON items array. |
+| `/contexts` | `query`, optional `max_items` and `budget_bytes`. Returns items and a context generation. The budget covers the canonical JSON items array. |
 | `/contexts/{id}/validate` | `generation`. Reports whether recomputing the same authorized view changes its output. |
 | `/contexts/{id}/refresh` | `generation`. Returns `base_generation`, new `generation`, `remove`, `upsert` and `order`. Apply removals and upserts by revision ID, then use the returned order. If the base generation is stale, rebuild the context. |
 | `/evidence/{id}/read` | Empty JSON object. Returns a currently readable source binding. |
@@ -133,3 +133,12 @@ Set `TEAM_URL` to a custom loopback HTTP or HTTPS endpoint as needed. The bridge
 uses the same workspace API and offers memory, context and task tools. Keep
 watching and applying context changes in the host; the bridge carries tools
 over stdio and does not edit the host's model prompt.
+
+## Validation benchmark
+
+Run `python3 -m examples.benchmark_validation` from the repository root. It checks
+the refreshed result against full selection after each shared write. This workload
+measures the safe fast path for lower-ranking inserts after a count-limited view
+fills. Selected-item changes, dependency changes, and uncertain event ranges
+still use full selection. The measurements cover local storage code, not
+end-to-end harness latency.
