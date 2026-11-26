@@ -71,7 +71,7 @@ The service uses lexical ranking and recomputes context from one snapshot when a
 Shared current versions use compare-and-swap. Evidence withdrawal or replacement
 of a prerequisite invalidates dependent revisions recursively. It does not recall
 data a client already received. The client is responsible for replacing its
-managed prompt block. Live QuoteMem interoperability, native harness adapters,
+managed prompt block. Live QuoteMem interoperability, native prompt-management hooks,
 upstream withdrawal propagation, and incremental query acceleration are follow-up work.
 
 Run the test suite with:
@@ -116,3 +116,17 @@ client or its artifact store. Locator and digest are declarations in this versio
 List heads with `POST /tasks/{id}/artifacts`, or include `task_id` when building
 a context to make the task summary and its artifact heads mandatory items.
 Task and artifact records currently use workspace-wide visibility.
+
+## MCP client
+
+Start the HTTP service, then configure the host to launch the stdio bridge
+with a separate member credential per Agent:
+
+```sh
+TEAM_WORKSPACE=demo TEAM_TOKEN="$ALICE_TOKEN" python3 -m quotemem_team.mcp
+```
+
+Set `TEAM_URL` to a custom loopback HTTP or HTTPS endpoint as needed. The bridge
+uses the same workspace API and offers memory, context and task tools. Keep
+watching and applying context changes in the host; the bridge carries tools
+over stdio and does not edit the host's model prompt.

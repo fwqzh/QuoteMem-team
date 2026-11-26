@@ -1,5 +1,7 @@
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -211,6 +213,27 @@ class WorkspaceTest(unittest.TestCase):
             reply = self.post(self.bob, route + "/validate", {"generation": 1})
             self.assertEqual(reply["status"], "refresh_required")
             select.assert_called_once()
+
+    def test_mcp_worker_and_http_client_share_workspace(self):
+        commands = [
+            {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+            {"method": "notifications/initialized"},
+            {"id": 2, "method": "tools/list"},
+            {"id": 3, "method": "tools/call",
+             "params": {"name": "task_create", "arguments": {"title": "MCP task"}}},
+        ]
+        env = {**os.environ, "TEAM_WORKSPACE": "project", "TEAM_TOKEN": self.alice,
+               "TEAM_URL": self.base.removesuffix("/v1/workspaces")}
+        output = subprocess.run(
+            [sys.executable, "-m", "quotemem_team.mcp"], input="".join(
+                encode({"jsonrpc": "2.0", **command}) + "\n" for command in commands
+            ), env=env, text=True, capture_output=True, check=True, timeout=10,
+        )
+        init, tools, result = map(json.loads, output.stdout.splitlines())
+        self.assertEqual(init["result"]["protocolVersion"], "2025-11-25")
+        self.assertIn("task_create", {tool["name"] for tool in tools["result"]["tools"]})
+        task = result["result"]["structuredContent"]
+        self.assertEqual(self.post(self.bob, f"tasks/{task['id']}/read", {}), task)
 
     def test_wire_budget(self):
         self.memory(self.alice, self.source(self.alice), "migration", "migration 数据")
