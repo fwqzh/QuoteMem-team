@@ -8,6 +8,9 @@ CREATE TABLE IF NOT EXISTS context_checks(
     context_id TEXT PRIMARY KEY REFERENCES contexts(id) ON DELETE CASCADE,
     checked_through INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS journal_floors(
+    workspace TEXT PRIMARY KEY, compacted_through INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS context_rank_limits(
     context_id TEXT PRIMARY KEY REFERENCES contexts(id) ON DELETE CASCADE,
     max_items INTEGER NOT NULL, cutoff TEXT
@@ -55,10 +58,34 @@ END;
 """
 
 
+def floor(db, workspace):
+    row = db.execute("SELECT compacted_through FROM journal_floors WHERE workspace=?",
+                     (workspace,)).fetchone()
+    return row[0] if row else 0
+
+
 def watermark(db, workspace):
-    return db.execute(
+    latest = db.execute(
         "SELECT coalesce(max(seq),0) FROM workspace_events WHERE workspace=?", (workspace,)
     ).fetchone()[0]
+    return max(latest, floor(db, workspace))
+
+
+def compact(db, workspace, keep):
+    event = db.execute(
+        "SELECT seq FROM workspace_events WHERE workspace=? ORDER BY seq DESC LIMIT 1 OFFSET ?",
+        (workspace, keep),
+    ).fetchone()
+    if event is None:
+        return 0
+    through = event["seq"]
+    db.execute(
+        "INSERT INTO journal_floors VALUES (?,?) "
+        "ON CONFLICT(workspace) DO UPDATE SET compacted_through=excluded.compacted_through",
+        (workspace, through),
+    )
+    return db.execute("DELETE FROM workspace_events WHERE workspace=? AND seq<=?",
+                      (workspace, through)).rowcount
 
 
 def record_check(db, context, sequence):
@@ -73,7 +100,7 @@ def needs_selection(db, actor, context, task_id, query, selected, cutoff):
     check = db.execute(
         "SELECT checked_through FROM context_checks WHERE context_id=?", (context,)
     ).fetchone()
-    if check is None:
+    if check is None or check["checked_through"] < floor(db, actor["workspace"]):
         return True
     # Private sources and revisions cannot feed another principal's published
     # revisions. Task and artifact data can only affect their named section.

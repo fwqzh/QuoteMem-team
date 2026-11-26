@@ -65,7 +65,7 @@ an evidence binding. It returns an evidence ID for publishing a memory. Imported
 evidence defaults to private. Use `--scope team` only for evidence approved for
 the receiving workspace. The importer currently copies the quote into SQLite.
 For a managed deployment, withdraw the corresponding evidence here before
-changing or removing it upstream. Automatic upstream invalidation and physical
+changing or removing it upstream. Continuous upstream invalidation and physical
 erasure are outside this first release.
 
 ## Implementation status
@@ -74,7 +74,7 @@ The service uses lexical ranking and recomputes context from one snapshot when a
 Shared current versions use compare-and-swap. Evidence withdrawal or replacement
 of a prerequisite invalidates dependent revisions recursively. It does not recall
 data a client already received. The client is responsible for replacing its
-managed prompt block. Managed upstream QuoteMem reconciliation, additional native prompt-management hooks,
+managed prompt block. Automated upstream withdrawal jobs, additional native prompt-management hooks,
 upstream withdrawal propagation, and incremental query acceleration are follow-up work.
 
 Run the test suite with:
@@ -173,3 +173,22 @@ Restricting or withdrawing the source hides tasks derived from that proposal.
 Pass `requires_tasks` when creating a task to require other workspace tasks to
 be done before accepting `complete: true`. The completion condition is
 rechecked inside the contribution transaction.
+
+## Reconcile copied QuoteMem evidence and maintain the journal
+
+After rejecting a source locally or changing it in QuoteMem, run
+`python3 -m quotemem_team reconcile-quotes demo` using the same upstream URL
+and a token scoped to that service. The command withdraws copied evidence
+when QuoteMem definitively removes or changes it. Transient errors are counted
+and return a nonzero exit status. In managed deployments, use local withdrawal
+before upstream revocation so clients never depend on the reconciliation interval.
+The command only reads upstream data.
+
+Run `python3 -m quotemem_team compact-events demo --keep 10000` to bound the
+event journal. Contexts whose validation watermark precedes the retained
+history fall back to full selection.
+
+Set `QUOTEMEM_LIVE_BIN=/path/to/quotemem` to run the live upstream contract test.
+It starts the real executable with a temporary database and local scripted
+providers, checks add, provenance, import and upstream forget, then verifies
+that reconciliation removes the old team context. It uses no cloud API key.

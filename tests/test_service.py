@@ -12,6 +12,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from quotemem_team import journal
 from quotemem_team.__main__ import handler
 from quotemem_team.quotemem import read_quote
 from quotemem_team.store import Problem, Store, encode
@@ -337,6 +338,20 @@ class WorkspaceTest(unittest.TestCase):
             "expected_generation": prerequisite["generation"], "complete": True,
         })
         self.assertEqual(self.post(self.bob, route + "/contribute", body)["task"]["state"], "done")
+
+    def test_compacted_event_history_forces_correct_reselection(self):
+        view = self.post(self.bob, "contexts", {"query": "migration"})
+        memory = self.memory(self.alice, self.source(self.alice), "release", "migration")
+        with self.store.transaction(write=True) as db:
+            self.assertGreater(journal.compact(db, "project", 0), 0)
+            self.assertGreater(journal.watermark(db, "project"), 0)
+        route = f"contexts/{view['context_id']}"
+        refreshed = self.post(self.bob, route + "/refresh", {"generation": 1})
+        self.assertEqual(refreshed["order"], [memory["revision_id"]])
+        with patch.object(Store, "select", wraps=Store.select) as select:
+            self.assertEqual(self.post(self.bob, route + "/validate", {"generation": 2})["status"],
+                             "valid")
+            select.assert_not_called()
 
     def test_wire_budget(self):
         self.memory(self.alice, self.source(self.alice), "migration", "migration 数据")

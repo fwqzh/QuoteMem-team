@@ -7,8 +7,8 @@ import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from . import workspace
-from .quotemem import read_quote
+from . import journal, workspace
+from .quotemem import read_quote, reconcile
 from .store import Problem, Store, digest, encode, text
 
 
@@ -141,6 +141,12 @@ def main():
     import_quote.add_argument("--url", default="http://127.0.0.1:8765")
     import_quote.add_argument("--index", type=int, default=0)
     import_quote.add_argument("--scope", choices=["private", "team"], default="private")
+    sync = commands.add_parser("reconcile-quotes", help="Check imported quotes at one upstream")
+    sync.add_argument("workspace")
+    sync.add_argument("--url", default="http://127.0.0.1:8765")
+    compact = commands.add_parser("compact-events", help="Retain the newest workspace events")
+    compact.add_argument("workspace")
+    compact.add_argument("--keep", type=int, default=10000)
     serve = commands.add_parser("serve")
     serve.add_argument("--port", type=int, default=8770)
     args = cli.parse_args()
@@ -159,9 +165,23 @@ def main():
                 if actor is None:
                     raise Problem(404, "member_not_found")
                 result = store.evidence(db, actor, {**quote, "scope": args.scope})
+                db.execute("INSERT INTO quotemem_bindings VALUES (?,?,?,?,?,?)",
+                           (result["evidence_id"], args.url.rstrip("/"), args.user_id,
+                            args.memory_id, args.revision_id, args.index))
             print(encode(result))
         except Problem as error:
             cli.exit(1, f"{error.code}\n")
+    elif args.command == "compact-events":
+        if args.keep < 0:
+            cli.error("--keep cannot be negative")
+        with store.transaction(write=True) as db:
+            removed = journal.compact(db, args.workspace, args.keep)
+        print(encode({"removed": removed}))
+    elif args.command == "reconcile-quotes":
+        result = reconcile(store, args.url, args.workspace)
+        print(encode(result))
+        if result["unavailable"]:
+            cli.exit(1)
     else:
         with ThreadingHTTPServer(("127.0.0.1", args.port), handler(store)) as server:
             try:
