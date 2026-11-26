@@ -165,7 +165,10 @@ class WorkspaceTest(unittest.TestCase):
         context_route = f"contexts/{snapshot['context_id']}"
         refreshed = self.post(self.alice, context_route + "/refresh", {"generation": 1})
         self.assertEqual(refreshed["generation"], 2)
-        self.assertEqual({item["kind"] for item in refreshed["upsert"]}, {"task", "artifact"})
+        self.assertEqual({item["kind"] for item in refreshed["upsert"] if "kind" in item},
+                         {"task", "artifact"})
+        self.assertEqual({item["revision_id"] for item in refreshed["upsert"] if "memory_id" in item},
+                         {result["memories"][0]["revision_id"]})
         self.assertEqual(len(refreshed["remove"]), 1)
 
         admin = self.store.member("project", "operator", "admin")
