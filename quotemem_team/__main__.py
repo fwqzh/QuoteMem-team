@@ -52,7 +52,7 @@ def handler(store):
                 route = parts[3:]
                 with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history"}) as db:
                     actor = store.authenticate(db, parts[2], self.headers.get("Authorization"))
-                    if route in (["evidence"], ["memories"], ["tasks"]) or route[-1] in {"claim", "contribute"}:
+                    if route in (["evidence"], ["memories"], ["tasks"], ["proposals"]) or route[-1] in {"claim", "contribute", "adopt"}:
                         result = self.publish_once(db, actor, route, body)
                     else:
                         result = dispatch(store, db, actor, route, body)
@@ -77,7 +77,11 @@ def handler(store):
             if existing:
                 if existing["fingerprint"] != fingerprint:
                     raise Problem(409, "idempotency_conflict")
-                return json.loads(existing["result"])
+                result = json.loads(existing["result"])
+                if route[0] == "tasks" or route[-1] == "adopt":
+                    task = result.get("task", result)
+                    workspace.get_task(db, actor, task["id"])
+                return result
             result = dispatch(store, db, actor, route, body)
             db.execute(
                 "INSERT INTO operations VALUES (?,?,?,?,?,?)", (*key, fingerprint, encode(result))
@@ -101,6 +105,10 @@ def dispatch(store, db, actor, route, body):
             return store.withdraw(db, actor, ref)
         case ["memories"]:
             return store.publish(db, actor, body)
+        case ["proposals"]:
+            return workspace.propose(db, actor, body, store)
+        case ["proposals", ref, "adopt"]:
+            return workspace.adopt(db, actor, ref, store)
         case ["tasks"]:
             return workspace.create_task(db, actor, body)
         case ["tasks", task_id, "read"]:

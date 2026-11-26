@@ -33,7 +33,7 @@ TOOLS = {
                        {"key": STRING, "assertion": STRING, "evidence_id": STRING,
                         "scope": STRING, "expected_revision_id": STRING, "depends_on": ARRAY},
                        ["key", "assertion", "evidence_id"]),
-    "task_create": ("Create a workspace task.", "tasks", {"title": STRING}, ["title"]),
+    "task_create": ("Create a workspace task.", "tasks", {"title": STRING, "requires_tasks": ARRAY}, ["title"]),
     "task_claim": ("Claim a task at a known generation.", "tasks/{task_id}/claim",
                    {"task_id": STRING, "expected_generation": INTEGER},
                    ["task_id", "expected_generation"]),

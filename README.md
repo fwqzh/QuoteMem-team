@@ -74,7 +74,7 @@ The service uses lexical ranking and recomputes context from one snapshot when a
 Shared current versions use compare-and-swap. Evidence withdrawal or replacement
 of a prerequisite invalidates dependent revisions recursively. It does not recall
 data a client already received. The client is responsible for replacing its
-managed prompt block. Live QuoteMem interoperability, native prompt-management hooks,
+managed prompt block. Managed upstream QuoteMem reconciliation, additional native prompt-management hooks,
 upstream withdrawal propagation, and incremental query acceleration are follow-up work.
 
 Run the test suite with:
@@ -142,3 +142,34 @@ measures the safe fast path for lower-ranking inserts after a count-limited view
 fills. Selected-item changes, dependency changes, and uncertain event ranges
 still use full selection. The measurements cover local storage code, not
 end-to-end harness latency.
+
+## Pi request-time context
+
+With Pi 1.6.1, add the extension explicitly for a test session:
+
+```sh
+TEAM_WORKSPACE=demo TEAM_TOKEN="$BOB_TOKEN" TEAM_CONTEXT_QUERY=migration \
+  pi -e adapters/pi/extension.mjs
+```
+
+Set `TEAM_TASK_ID` to include one task and its artifact references. This extension
+holds the selected context only in process memory and replaces its block on
+each model request. It omits the block if refresh is unavailable. The fixed
+selector avoids automatically uploading conversation history. Use the MCP
+bridge for explicit shared writes. Hosts and models can retain their own
+copies or produce derivatives of data they received.
+
+Test the handler with `node --test adapters/pi/test.mjs`. Set
+`PI_BIN=/path/to/pi` when running the Python suite to also run the real Pi
+process against a local scripted endpoint, without any external model calls.
+
+## Problem proposals and task prerequisites
+
+Members can submit `POST /proposals` with a `title` and a team-visible
+`evidence_id`. An administrator can adopt that proposal using
+`POST /proposals/{id}/adopt`. Repeated adoption returns the same task.
+Restricting or withdrawing the source hides tasks derived from that proposal.
+
+Pass `requires_tasks` when creating a task to require other workspace tasks to
+be done before accepting `complete: true`. The completion condition is
+rechecked inside the contribution transaction.

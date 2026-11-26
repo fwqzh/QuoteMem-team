@@ -12,6 +12,15 @@ CREATE TABLE IF NOT EXISTS tasks(
     generation INTEGER NOT NULL, assignee TEXT, state TEXT NOT NULL,
     PRIMARY KEY(workspace,id)
 );
+CREATE TABLE IF NOT EXISTS task_dependencies(
+    workspace TEXT NOT NULL, task_id TEXT NOT NULL, prerequisite TEXT NOT NULL,
+    PRIMARY KEY(workspace,task_id,prerequisite)
+);
+CREATE TABLE IF NOT EXISTS problem_proposals(
+    workspace TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL,
+    author TEXT NOT NULL, evidence_id TEXT NOT NULL REFERENCES evidence(id), task_id TEXT,
+    PRIMARY KEY(workspace,id)
+);
 CREATE TABLE IF NOT EXISTS artifact_versions(
     workspace TEXT NOT NULL, id TEXT NOT NULL, task_id TEXT NOT NULL,
     name TEXT NOT NULL, locator TEXT NOT NULL, sha256 TEXT NOT NULL,
@@ -34,22 +43,71 @@ CREATE TABLE IF NOT EXISTS context_tasks(
 
 def get_task(db, actor, task_id):
     task = db.execute(
-        "SELECT id,title,generation,assignee,state FROM tasks WHERE workspace=? AND id=?",
+        "SELECT id,title,generation,assignee,state FROM tasks WHERE workspace=? AND id=? "
+        "AND NOT EXISTS (SELECT 1 FROM problem_proposals p JOIN evidence e ON e.id=p.evidence_id "
+        "WHERE p.workspace=tasks.workspace AND p.task_id=tasks.id AND (e.withdrawn=1 OR e.scope<>'team'))",
         (actor["workspace"], task_id),
     ).fetchone()
     if task is None:
         raise Problem(404, "not_found")
-    return dict(task)
+    return {**dict(task), "requires_tasks": [row[0] for row in db.execute(
+        "SELECT prerequisite FROM task_dependencies WHERE workspace=? AND task_id=? ORDER BY prerequisite",
+        (actor["workspace"], task_id),
+    )]}
 
 
 def create_task(db, actor, body):
     title = text(body.get("title"), 300)
+    dependencies = body.get("requires_tasks", [])
+    if not isinstance(dependencies, list) or len(dependencies) > 32:
+        raise Problem(422, "invalid_task_dependencies")
+    dependencies = {text(dependency, 64) for dependency in dependencies}
+    for dependency in dependencies:
+        get_task(db, actor, dependency)
     task_id = uuid4().hex
     db.execute(
         "INSERT INTO tasks VALUES (?,?,?,1,NULL,'open')",
         (actor["workspace"], task_id, title),
     )
+    db.executemany(
+        "INSERT INTO task_dependencies VALUES (?,?,?)",
+        [(actor["workspace"], task_id, dependency) for dependency in sorted(dependencies)],
+    )
     return get_task(db, actor, task_id)
+
+
+def propose(db, actor, body, store):
+    title = text(body.get("title"), 300)
+    evidence = store.read_evidence(db, actor, text(body.get("evidence_id"), 64))
+    if evidence["scope"] != "team":
+        raise Problem(422, "private_evidence")
+    ref = uuid4().hex
+    db.execute(
+        "INSERT INTO problem_proposals VALUES (?,?,?,?,?,NULL)",
+        (actor["workspace"], ref, title, actor["principal"], evidence["evidence_id"]),
+    )
+    return {"proposal_id": ref}
+
+
+def adopt(db, actor, ref, store):
+    if actor["role"] != "admin":
+        raise Problem(403, "adoption_denied")
+    proposal = db.execute(
+        "SELECT * FROM problem_proposals WHERE workspace=? AND id=?", (actor["workspace"], ref)
+    ).fetchone()
+    if not proposal:
+        raise Problem(404, "not_found")
+    evidence = store.read_evidence(db, actor, proposal["evidence_id"])
+    if evidence["scope"] != "team":
+        raise Problem(404, "not_found")
+    if proposal["task_id"]:
+        return get_task(db, actor, proposal["task_id"])
+    task = create_task(db, actor, {"title": proposal["title"]})
+    db.execute(
+        "UPDATE problem_proposals SET task_id=? WHERE workspace=? AND id=?",
+        (task["id"], actor["workspace"], ref),
+    )
+    return task
 
 
 def expect_generation(task, body):
@@ -115,11 +173,16 @@ def contribution(db, actor, task_id, body, store):
         raise Problem(422, "invalid_contribution")
 
     workspace = actor["workspace"]
+    if done:
+        for dependency in task["requires_tasks"]:
+            if get_task(db, actor, dependency)["state"] != "done":
+                raise Problem(409, "task_prerequisite_incomplete")
     parents = set()
     for entry in requirements:
         parent_task = text(entry.get("task_id"), 64)
         name = text(entry.get("name"), 120)
         version = text(entry.get("revision_id"), 64)
+        get_task(db, actor, parent_task)
         if head(db, workspace, parent_task, name) != version:
             raise Problem(409, "artifact_dependency_changed")
         parents.add((parent_task, name, version))

@@ -310,6 +310,34 @@ class WorkspaceTest(unittest.TestCase):
         updated = self.post(self.bob, route + "/refresh", {"generation": 1})
         self.assertEqual(updated["order"], [lower["revision_id"]])
 
+    def test_proposal_is_adopted_once_and_honors_evidence_scope(self):
+        admin = self.store.member("project", "operator", "admin")
+        source = self.source(self.alice)
+        private = self.source(self.alice, "private")
+        self.post(self.alice, "proposals", {"title": "Private", "evidence_id": private},
+                  status=422)
+        proposal = self.post(self.alice, "proposals", {"title": "Inspect report", "evidence_id": source})
+        route = f"proposals/{proposal['proposal_id']}/adopt"
+        self.post(self.bob, route, {}, status=403)
+        task = self.post(admin, route, {}, operation="adopt")
+        self.assertEqual(self.post(admin, route, {}), task)
+        self.post(self.alice, f"evidence/{source}/restrict", {})
+        self.post(self.bob, f"tasks/{task['id']}/read", {}, status=404)
+        self.post(admin, route, {}, operation="adopt", status=404)
+
+    def test_declared_tasks_gate_completion_in_transaction(self):
+        prereq_id, prerequisite = self.task(self.alice, "Prepare input")
+        task = self.post(self.bob, "tasks", {"title": "Consume input", "requires_tasks": [prereq_id]})
+        route = f"tasks/{task['id']}"
+        task = self.post(self.bob, route + "/claim", {"expected_generation": 1})
+        body = {"expected_generation": task["generation"], "complete": True}
+        self.assertEqual(self.post(self.bob, route + "/contribute", body, status=409)["error"],
+                         "task_prerequisite_incomplete")
+        self.post(self.alice, f"tasks/{prereq_id}/contribute", {
+            "expected_generation": prerequisite["generation"], "complete": True,
+        })
+        self.assertEqual(self.post(self.bob, route + "/contribute", body)["task"]["state"], "done")
+
     def test_wire_budget(self):
         self.memory(self.alice, self.source(self.alice), "migration", "migration 数据")
         item_list = self.post(self.bob, "contexts", {"query": "migration"})["items"]
