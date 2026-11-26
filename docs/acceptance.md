@@ -1,0 +1,41 @@
+# Implementation acceptance record
+
+This record maps the design scenarios to the current implementation. It
+reports local software conformance and distinguishes it from deployment and
+model-behavior results.
+
+| Trace | Verified behavior | Remaining coverage |
+|---|---|---|
+| T1 Selective sharing | Separate member tokens, private evidence and memory, scoped history and context tests. | Additional role-specific scopes beyond member, administrator and private. |
+| T2 Concurrent correction | Threaded same-revision CAS test and evidence/memory write replay. | Explicit process crash between commit and reply. |
+| T3 Supersession and restriction | History includes superseded authorized revisions. Restriction removes evidence, history and active context. | More fine-grained per-role evidence policies. |
+| T4 New contender | Fresh and lower-ranked contenders, hidden documents, exact byte budget and refresh differentials. | Required empty-key views and alternative ranking policies. |
+| T5 Withdrawal cascade | Recursive local withdrawal plus real QuoteMem add, provenance, forget and reconciliation with local providers. | Persisted automated upstream jobs and crash recovery during a job. |
+| T6 Read boundaries | SQLite transaction snapshot and journal-compaction fallback. | External projection epochs and policy-version upgrades. |
+| T7 Runtime interoperability | Real Pi request replacement, stdio MCP and HTTP workspace interop, stale generation rejection and adapter failure behavior. | Real validation of other optional host adapters. |
+| T8 Top-K replacement | Exact cutoff reuse for later insertions and full selection fallback after a selected item is removed. | Retained candidate-buffer refill and exhaustion proof in the service. |
+| T9 Guarded writes | Completed prerequisites checked inside task commit. | General registered predicates, authorized aggregates, both concurrency orders. |
+| T10 Restrict then replace | History and evidence routes enforce current authorization; existing contexts are refreshed. | Systematic concurrent privilege-transition interleavings. |
+| T11 Shared workspace | Independent clients exchange task and artifact versions. | Actual multi-machine deployment and external artifact resolution drill. |
+| T12 Task reassignment | Generation fencing stops stale contributions after handoff. | External connector delay and lifecycle test. |
+| T13 Independent contributions | Separate tasks commit concurrently without rejecting an unrelated update. | Workload-level baseline comparison. |
+| T14 Combined conflict | Conflicting artifact heads rejected transactionally. Explicit retirement clears dependents and affected task memories. | Verified multi-artifact replacement as one composite operation. |
+| T15 Lost reply | Contribution replay deduplicates by operation ID; failed writes roll back. | Process or machine loss and external artifact orphan cleanup. |
+| T16 Proposal adoption | One task per proposal and authorization over source and replay. | Task discovery and joining across heterogeneous hosts. |
+| T17 Reusable lessons | Versioned evidence and declared dependencies provide primitives. | A first-class lesson/outcome lifecycle and cross-task acceptance fixture. |
+| T18 Receipt after restriction | Recorded task result is reauthorized before replay; covered by proposal restriction test. | More granular receipt-field masking and retention testing. |
+| T19 Verification reuse | Unrelated change preserves exact receipt. Request or rule change requires revalidation. | Real artifact resolver/CI attestation and stale input success/failure interleavings. |
+
+## Reproduce
+
+```sh
+python3 -m unittest discover -s tests -v
+node --test adapters/pi/test.mjs
+python3 -m examples.benchmark_validation --records 1000 --rounds 30
+```
+
+To exercise both installed processes, set `PI_BIN` and `QUOTEMEM_LIVE_BIN` to
+their executables and run the same Python suite. Both tests use temporary
+state and local scripted providers. The benchmark measures the ranking fast
+path in a sparse-write workload. It is not a claim about general harness
+latency or large deployments.
