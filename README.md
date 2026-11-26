@@ -1,0 +1,81 @@
+# QuoteMem-team
+
+A shared workspace service for evidence-backed context across independent agents. The
+initial release implements a local HTTP service backed by SQLite. Two clients can
+publish and retrieve scoped memories, detect changes to the context they were given,
+and update it using a versioned patch.
+
+## Run the demo
+
+Requires Python 3.11 or later. From the repository root, create a fresh workspace
+and start the service in a terminal:
+
+```sh
+export ALICE_TOKEN="$(python3 -m quotemem_team member demo alice)"
+export BOB_TOKEN="$(python3 -m quotemem_team member demo bob)"
+python3 -m quotemem_team serve &
+TEAM_PID=$!
+```
+
+Once the server is listening, use the same shell to run the example:
+
+```sh
+python3 examples/two_agents.py
+kill "$TEAM_PID"
+```
+
+Use `--db /path/to/file` before the subcommand to select a different database.
+The server listens on loopback. The `member` command issues a new credential and
+invalidates any previous credential for that principal. Treat it as a local
+administrator operation. The demo uses synthetic quotes and a fresh database.
+
+## HTTP API
+
+Send `Authorization: Bearer <member-token>` and JSON to
+`/v1/workspaces/{workspace}`. All data endpoints below use POST.
+
+| Path | Request and behavior |
+|---|---|
+| `/evidence` | `scope`, `source` and `quote`. Creates a source binding. |
+| `/memories` | `key`, `assertion`, `scope`, `evidence_id` and optional `depends_on` revision IDs. The current author or an administrator can replace an existing keyed memory using `expected_revision_id`. |
+| `/contexts` | `query` and optional `budget_bytes`. Returns items and a context generation. The budget covers the canonical JSON items array. |
+| `/contexts/{id}/validate` | `generation`. Reports whether recomputing the same authorized view changes its output. |
+| `/contexts/{id}/refresh` | `generation`. Returns `base_generation`, new `generation`, `remove`, `upsert` and `order`. Apply removals and upserts by revision ID, then use the returned order. If the base generation is stale, rebuild the context. |
+| `/evidence/{id}/withdraw` | Empty JSON object. The owner or a team administrator can make an eligible source unavailable. |
+
+Private is the default scope. Shared memories require shared evidence and
+shared dependencies. Each request derives the workspace and principal from
+the registered credential. An optional `Idempotency-Key` on evidence and memory
+writes deduplicates a retry of the exact request for that principal and route.
+
+## Import a QuoteMem quote
+
+A local administrator can import an exact readable revision from a managed QuoteMem
+service. Set `QUOTEMEM_TOKEN` in the operator's shell and run:
+
+```sh
+python3 -m quotemem_team import-quote demo alice USER_ID MEMORY_ID REVISION_ID
+```
+
+The command verifies the returned revision and UTF-8 byte span before creating
+an evidence binding. It returns an evidence ID for publishing a memory. Imported
+evidence defaults to private. Use `--scope team` only for evidence approved for
+the receiving workspace. The importer currently copies the quote into SQLite.
+For a managed deployment, withdraw the corresponding evidence here before
+changing or removing it upstream. Automatic upstream invalidation and physical
+erasure are outside this first release.
+
+## Implementation status
+
+The initial slice uses lexical ranking and recomputes a context from one snapshot.
+Shared current versions use compare-and-swap. Evidence withdrawal or replacement
+of a prerequisite invalidates dependent revisions recursively. It does not recall
+data a client already received. The client is responsible for replacing its
+managed prompt block. Live QuoteMem interoperability, native harness adapters,
+task and artifact transactions, and incremental query acceleration are follow-up work.
+
+Run the test suite with:
+
+```sh
+python3 -m unittest discover -s tests -v
+```

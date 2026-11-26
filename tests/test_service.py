@@ -1,0 +1,170 @@
+import json
+import os
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from quotemem_team.__main__ import handler
+from quotemem_team.quotemem import read_quote
+from quotemem_team.store import Problem, Store, encode
+
+
+class WorkspaceTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.store = Store(temporary.name + "/team.sqlite3")
+        self.alice = self.store.member("project", "alice", "member")
+        self.bob = self.store.member("project", "bob", "member")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler(self.store))
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.base = f"http://127.0.0.1:{server.server_port}/v1/workspaces"
+
+    def post(self, actor, route, body, *, status=200, operation=None, workspace="project"):
+        headers = {"Authorization": f"Bearer {actor}", "Content-Type": "application/json"}
+        if operation:
+            headers["Idempotency-Key"] = operation
+        request = Request(
+            f"{self.base}/{workspace}/{route}", encode(body).encode(), headers, method="POST"
+        )
+        try:
+            response = urlopen(request, timeout=3)
+        except HTTPError as error:
+            response = error
+        with response:
+            if isinstance(status, tuple):
+                self.assertIn(response.status, status)
+            else:
+                self.assertEqual(response.status, status)
+            return json.load(response)
+
+    def source(self, actor, scope="team"):
+        return self.post(actor, "evidence", {"quote": "Observed migration", "source": "log:12",
+                                               "scope": scope})["evidence_id"]
+
+    def memory(self, actor, source, key, assertion, scope="team", **fields):
+        return self.post(actor, "memories", {"key": key, "assertion": assertion,
+                                             "evidence_id": source, "scope": scope, **fields})
+
+    def test_new_candidate_refresh_and_private_data(self):
+        visible = self.source(self.alice)
+        self.memory(self.alice, visible, "db", "migration")
+        view = self.post(self.bob, "contexts", {"query": "migration SQL", "budget_bytes": 1024})
+        route = f"contexts/{view['context_id']}"
+        private = self.source(self.alice, "private")
+        self.memory(self.alice, private, "draft", "migration SQL", scope="private")
+        self.assertEqual(self.post(self.bob, route + "/validate", {"generation": 1})["status"],
+                         "valid")
+        self.post(self.alice, route + "/validate", {"generation": 1}, status=404)
+        self.post(self.bob, "contexts", {"query": "migration"}, workspace="other", status=401)
+        inserted = self.memory(self.alice, visible, "new", "migration SQL")
+        self.assertEqual(self.post(self.bob, route + "/validate", {"generation": 1})["status"],
+                         "refresh_required")
+        patch_result = self.post(self.bob, route + "/refresh", {"generation": 1})
+        self.assertEqual(patch_result["generation"], 2)
+        self.assertEqual(patch_result["order"][0], inserted["revision_id"])
+        self.assertEqual(patch_result["remove"], [])
+        self.post(self.bob, route + "/refresh", {"generation": 1}, status=409)
+
+    def test_transitive_withdrawal_and_no_private_promotion(self):
+        root_evidence = self.source(self.alice)
+        root = self.memory(self.alice, root_evidence, "root", "migration A")
+        other_evidence = self.source(self.bob)
+        child = self.memory(self.bob, other_evidence, "middle", "migration B",
+                            depends_on=[root["revision_id"]])
+        self.memory(self.bob, other_evidence, "leaf", "migration C",
+                    depends_on=[child["revision_id"]])
+        self.memory(self.bob, other_evidence, "independent", "migration D")
+        secret = self.source(self.alice, "private")
+        private = self.memory(self.alice, secret, "private", "migration draft", scope="private")
+        self.post(self.alice, "memories", {"key": "promote", "assertion": "migration",
+                  "evidence_id": root_evidence, "scope": "team",
+                  "depends_on": [private["revision_id"]]}, status=422)
+        ctx = self.post(self.bob, "contexts", {"query": "migration"})
+        self.assertEqual(len(ctx["items"]), 4)
+        self.post(self.alice, f"evidence/{root_evidence}/withdraw", {})
+        patch_result = self.post(self.bob, f"contexts/{ctx['context_id']}/refresh", {"generation": 1})
+        self.assertEqual(len(patch_result["remove"]), 3)
+        self.assertEqual(len(patch_result["order"]), 1)
+
+    def test_compare_and_swap_and_idempotency(self):
+        evidence = self.source(self.alice)
+        body = {"key": "release", "assertion": "migration", "scope": "team", "evidence_id": evidence}
+        original = self.post(self.alice, "memories", body, operation="publish-one")
+        self.assertEqual(self.post(self.alice, "memories", body, operation="publish-one"), original)
+        self.post(self.alice, "memories", {**body, "assertion": "changed"},
+                  operation="publish-one", status=409)
+        expected = {"expected_revision_id": original["revision_id"]}
+        self.post(self.bob, "memories", {**body, **expected}, status=403)
+
+        def replace(assertion):
+            return self.post(
+                self.alice, "memories", {**body, **expected, "assertion": assertion},
+                status=(200, 409),
+            )
+
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(replace, ("migration A", "migration B")))
+        self.assertEqual(sum("revision_id" in result for result in results), 1)
+        current = self.post(self.alice, "contexts", {"query": "migration"})["items"][0]
+        self.assertEqual({r["revision_id"] for r in results if "revision_id" in r}, {current["revision_id"]})
+
+    def test_wire_budget(self):
+        self.memory(self.alice, self.source(self.alice), "migration", "migration 数据")
+        item_list = self.post(self.bob, "contexts", {"query": "migration"})["items"]
+        size = len(encode(item_list).encode())
+        self.assertEqual(self.post(self.bob, "contexts", {
+            "query": "migration", "budget_bytes": size,
+        })["items"], item_list)
+        self.assertEqual(self.post(self.bob, "contexts", {
+            "query": "migration", "budget_bytes": size - 1,
+        })["items"], [])
+
+
+class QuoteMemTest(unittest.TestCase):
+    def test_provenance_contract(self):
+        requests = []
+
+        class Upstream(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                requests.append((self.path, payload))
+                data = {"memory_id": "m1", "revision_id": "r1", "redacted": False, "quotes": [
+                    {"evidence_id": "e1", "byte_start": 3, "byte_end": 9, "quote": "上海"}
+                ]}
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(encode({"schema_version": 2, "data": data}).encode())
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Upstream) as server:
+            thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+            thread.start()
+            try:
+                url = f"http://127.0.0.1:{server.server_port}"
+                with patch.dict(os.environ, {"QUOTEMEM_TOKEN": "test-token"}):
+                    self.assertEqual(read_quote(url, "u1", "m1", "r1", 0),
+                                     {"quote": "上海", "source": "quotemem:m1:r1:e1:3-9"})
+                    with self.assertRaises(Problem):
+                        read_quote(url, "u1", "m1", "wrong", 0)
+            finally:
+                server.shutdown()
+                thread.join()
+        path, body = requests[0]
+        self.assertEqual(path, "/memory/provenance")
+        self.assertEqual(body["target"]["revision_id"], "r1")
+
+
+if __name__ == "__main__":
+    unittest.main()

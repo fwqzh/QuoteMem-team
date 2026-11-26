@@ -1,0 +1,302 @@
+"""Transactional workspace storage and deterministic context selection."""
+
+import json
+import re
+import secrets
+import sqlite3
+from contextlib import contextmanager
+from hashlib import sha256
+from uuid import uuid4
+
+
+class Problem(Exception):
+    def __init__(self, status, code):
+        self.status = status
+        self.code = code
+
+
+def text(value, limit):
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise Problem(422, "invalid_input")
+    try:
+        value.encode("utf-8")
+    except UnicodeError:
+        raise Problem(422, "invalid_input") from None
+    return value
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":"))
+
+
+def digest(value):
+    return sha256(encode(value).encode()).hexdigest()
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS members(
+    workspace TEXT, principal TEXT, token_hash TEXT UNIQUE, role TEXT NOT NULL,
+    PRIMARY KEY(workspace, principal)
+);
+CREATE TABLE IF NOT EXISTS evidence(
+    id TEXT PRIMARY KEY, workspace TEXT NOT NULL, owner TEXT NOT NULL,
+    scope TEXT NOT NULL, quote TEXT NOT NULL, source TEXT NOT NULL,
+    withdrawn INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS memories(
+    id TEXT PRIMARY KEY, workspace TEXT NOT NULL, owner TEXT NOT NULL,
+    scope TEXT NOT NULL, key TEXT NOT NULL, current TEXT,
+    UNIQUE(workspace, key, scope, owner)
+);
+CREATE TABLE IF NOT EXISTS versions(
+    id TEXT PRIMARY KEY, memory_id TEXT NOT NULL REFERENCES memories(id),
+    assertion TEXT NOT NULL, evidence_id TEXT NOT NULL REFERENCES evidence(id),
+    author TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS version_dependencies(
+    child TEXT NOT NULL REFERENCES versions(id), parent TEXT NOT NULL REFERENCES versions(id),
+    PRIMARY KEY(child,parent)
+);
+CREATE INDEX IF NOT EXISTS version_dependencies_parent ON version_dependencies(parent);
+CREATE TABLE IF NOT EXISTS operations(
+    workspace TEXT NOT NULL, owner TEXT NOT NULL, route TEXT NOT NULL, id TEXT NOT NULL,
+    fingerprint TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(workspace,owner,route,id)
+);
+CREATE INDEX IF NOT EXISTS memories_workspace ON memories(workspace, scope, owner);
+CREATE TABLE IF NOT EXISTS contexts(
+    id TEXT PRIMARY KEY, workspace TEXT NOT NULL, owner TEXT NOT NULL,
+    query TEXT NOT NULL, budget INTEGER NOT NULL, generation INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL, revision_ids TEXT NOT NULL
+);
+"""
+
+
+INVALID_REVISIONS = """
+WITH RECURSIVE invalid(id) AS (
+    SELECT v.id FROM versions v JOIN memories m ON m.id=v.memory_id
+    JOIN evidence e ON e.id=v.evidence_id
+    WHERE m.workspace=:workspace AND (e.withdrawn=1 OR v.id<>m.current)
+    UNION
+    SELECT d.child FROM version_dependencies d JOIN invalid i ON d.parent=i.id
+)
+"""
+
+
+class Store:
+    def __init__(self, path):
+        self.path = path
+        db = sqlite3.connect(path, timeout=5)
+        try:
+            db.executescript("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE;" + SCHEMA + "COMMIT;")
+        finally:
+            db.close()
+
+    @contextmanager
+    def transaction(self, *, write=False):
+        db = sqlite3.connect(self.path, timeout=5, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        try:
+            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield db
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def member(self, workspace, principal, role):
+        token = secrets.token_urlsafe(32)
+        with self.transaction(write=True) as db:
+            db.execute(
+                "INSERT INTO members VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(workspace,principal) DO UPDATE SET token_hash=excluded.token_hash,role=excluded.role",
+                (workspace, principal, sha256(token.encode()).hexdigest(), role),
+            )
+        return token
+
+    @staticmethod
+    def authenticate(db, workspace, authorization):
+        if not authorization or not authorization.startswith("Bearer "):
+            raise Problem(401, "unauthorized")
+        token_hash = sha256(authorization[7:].encode()).hexdigest()
+        actor = db.execute(
+            "SELECT workspace, principal, role FROM members WHERE workspace=? AND token_hash=?",
+            (workspace, token_hash),
+        ).fetchone()
+        if actor is None:
+            raise Problem(401, "unauthorized")
+        return actor
+
+    @staticmethod
+    def evidence(db, actor, body):
+        quote = text(body.get("quote"), 4000)
+        source = text(body.get("source"), 1024)
+        scope = body.get("scope", "private")
+        if scope not in ("private", "team"):
+            raise Problem(422, "invalid_scope")
+        ref = uuid4().hex
+        db.execute(
+            "INSERT INTO evidence(id,workspace,owner,scope,quote,source) VALUES (?,?,?,?,?,?)",
+            (ref, actor["workspace"], actor["principal"], scope, quote, source),
+        )
+        return {"evidence_id": ref}
+
+    @staticmethod
+    def withdraw(db, actor, evidence_id):
+        row = db.execute(
+            "SELECT owner,scope FROM evidence WHERE workspace=? AND id=?",
+            (actor["workspace"], evidence_id),
+        ).fetchone()
+        if not row or not (
+            row["owner"] == actor["principal"]
+            or (row["scope"] == "team" and actor["role"] == "admin")
+        ):
+            raise Problem(404, "not_found")
+        db.execute("UPDATE evidence SET withdrawn=1 WHERE id=?", (evidence_id,))
+        return {"evidence_id": evidence_id, "withdrawn": True}
+
+    @staticmethod
+    def publish(db, actor, body):
+        key = text(body.get("key"), 120)
+        assertion = text(body.get("assertion"), 4000)
+        evidence_id = text(body.get("evidence_id"), 64)
+        scope = body.get("scope", "private")
+        if scope not in ("private", "team"):
+            raise Problem(422, "invalid_scope")
+        evidence = db.execute(
+            "SELECT owner,scope FROM evidence WHERE workspace=? AND id=? AND withdrawn=0 "
+            "AND (scope='team' OR owner=?)",
+            (actor["workspace"], evidence_id, actor["principal"]),
+        ).fetchone()
+        if not evidence:
+            raise Problem(404, "not_found")
+        if scope == "team" and evidence["scope"] != "team":
+            raise Problem(422, "private_evidence")
+        owner = "" if scope == "team" else actor["principal"]
+        current = db.execute(
+            "SELECT id,current FROM memories WHERE workspace=? AND key=? AND scope=? AND owner=?",
+            (actor["workspace"], key, scope, owner),
+        ).fetchone()
+        expected = body.get("expected_revision_id")
+        if expected is not None:
+            text(expected, 64)
+        dependencies = body.get("depends_on", [])
+        if not isinstance(dependencies, list) or len(dependencies) > 32:
+            raise Problem(422, "invalid_dependencies")
+        dependencies = set(text(dep, 64) for dep in dependencies)
+        for dep in dependencies:
+            parent = db.execute(
+                INVALID_REVISIONS
+                + "SELECT m.id,m.scope FROM versions v JOIN memories m ON m.id=v.memory_id "
+                "WHERE m.workspace=:workspace AND v.id=:dep AND (m.scope='team' OR m.owner=:owner) "
+                "AND v.id NOT IN (SELECT id FROM invalid)",
+                {"workspace": actor["workspace"], "owner": actor["principal"], "dep": dep},
+            ).fetchone()
+            if parent is None:
+                raise Problem(409, "dependency_unavailable")
+            if scope == "team" and parent["scope"] != "team":
+                raise Problem(422, "private_dependency")
+        if (current and current["current"] != expected) or (not current and expected is not None):
+            raise Problem(409, "revision_conflict")
+        if current:
+            author = db.execute("SELECT author FROM versions WHERE id=?", (expected,)).fetchone()
+            if author["author"] != actor["principal"] and actor["role"] != "admin":
+                raise Problem(403, "replacement_denied")
+        memory_id = current["id"] if current else uuid4().hex
+        revision = uuid4().hex
+        if not current:
+            db.execute(
+                "INSERT INTO memories(id,workspace,owner,scope,key) VALUES (?,?,?,?,?)",
+                (memory_id, actor["workspace"], owner, scope, key),
+            )
+        db.execute(
+            "INSERT INTO versions VALUES (?,?,?,?,?)",
+            (revision, memory_id, assertion, evidence_id, actor["principal"]),
+        )
+        db.executemany(
+            "INSERT INTO version_dependencies VALUES (?,?)",
+            [(revision, dep) for dep in sorted(dependencies)],
+        )
+        db.execute("UPDATE memories SET current=? WHERE id=?", (revision, memory_id))
+        invalid = db.execute(
+            INVALID_REVISIONS + "SELECT 1 FROM invalid WHERE id=:revision",
+            {"workspace": actor["workspace"], "revision": revision},
+        ).fetchone()
+        if invalid:
+            raise Problem(409, "dependency_replaced_by_write")
+        return {"memory_id": memory_id, "revision_id": revision}
+
+    @staticmethod
+    def select(db, actor, query, budget):
+        rows = db.execute(
+            INVALID_REVISIONS +
+            "SELECT m.id AS memory_id,m.key,v.id AS revision_id,v.assertion,"
+            "e.id AS evidence_id,e.quote,e.source FROM memories m "
+            "JOIN versions v ON v.id=m.current JOIN evidence e ON e.id=v.evidence_id "
+            "WHERE m.workspace=:workspace AND (m.scope='team' OR m.owner=:owner) "
+            "AND v.id NOT IN (SELECT id FROM invalid)",
+            {"workspace": actor["workspace"], "owner": actor["principal"]},
+        )
+        terms = set(re.findall(r"\w+", query.casefold()))
+        ranked = []
+        for row in rows:
+            words = set(re.findall(r"\w+", f"{row['key']} {row['assertion']}".casefold()))
+            score = len(terms & words)
+            if score:
+                ranked.append((-score, row["key"], row["memory_id"], dict(row)))
+        items = []
+        # Count UTF-8 bytes of the canonical serialized items array, including delimiters.
+        remaining = budget - 2
+        for _, _, _, item in sorted(ranked):
+            size = len(encode(item).encode()) + bool(items)
+            if size <= remaining:
+                items.append(item)
+                remaining -= size
+        return items
+
+    @classmethod
+    def build(cls, db, actor, body):
+        query = text(body.get("query"), 2000)
+        budget = body.get("budget_bytes", 4096)
+        if type(budget) is not int or not 2 <= budget <= 65536:
+            raise Problem(422, "invalid_budget")
+        ref = uuid4().hex
+        items = cls.select(db, actor, query, budget)
+        db.execute(
+            "INSERT INTO contexts VALUES (?,?,?,?,?,?,?,?)",
+            (ref, actor["workspace"], actor["principal"], query, budget, 1, digest(items),
+             encode([item["revision_id"] for item in items])),
+        )
+        return {"context_id": ref, "generation": 1, "items": items}
+
+    @classmethod
+    def check(cls, db, actor, ref, body, *, refresh):
+        context = db.execute(
+            "SELECT * FROM contexts WHERE id=? AND workspace=? AND owner=?",
+            (ref, actor["workspace"], actor["principal"]),
+        ).fetchone()
+        if not context:
+            raise Problem(404, "not_found")
+        generation = body.get("generation")
+        if type(generation) is not int or generation != context["generation"]:
+            raise Problem(409, "generation_conflict")
+        items = cls.select(db, actor, context["query"], context["budget"])
+        fingerprint = digest(items)
+        changed = fingerprint != context["fingerprint"]
+        if not refresh:
+            return {"context_id": ref, "generation": generation,
+                    "status": "refresh_required" if changed else "valid"}
+        revisions = [item["revision_id"] for item in items]
+        previous = set(json.loads(context["revision_ids"]))
+        if changed:
+            db.execute(
+                "UPDATE contexts SET generation=?,fingerprint=?,revision_ids=? WHERE id=?",
+                (generation + 1, fingerprint, encode(revisions), ref),
+            )
+        return {"context_id": ref, "base_generation": generation,
+                "generation": generation + int(changed),
+                "remove": sorted(previous - set(revisions)),
+                "upsert": [item for item in items if item["revision_id"] not in previous],
+                "order": revisions}

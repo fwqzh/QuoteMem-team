@@ -1,0 +1,149 @@
+"""Local CLI and HTTP transport."""
+
+import argparse
+import json
+import os
+import sqlite3
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+from .quotemem import read_quote
+from .store import Problem, Store, digest, encode, text
+
+
+def handler(store):
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 15
+
+        def log_message(self, *args):
+            pass
+
+        def reply(self, status, body):
+            payload = encode(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_GET(self):
+            if urlsplit(self.path).path == "/health":
+                self.reply(200, {"status": "ok"})
+            else:
+                self.reply(404, {"error": "not_found"})
+
+        def do_POST(self):
+            try:
+                parts = urlsplit(self.path).path.strip("/").split("/")
+                if len(parts) < 4 or parts[:2] != ["v1", "workspaces"]:
+                    raise Problem(404, "not_found")
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < size <= 65536:
+                        raise ValueError
+                    body = json.loads(self.rfile.read(size))
+                    encode(body).encode("utf-8")
+                    if not isinstance(body, dict):
+                        raise ValueError
+                except (ValueError, UnicodeError):
+                    raise Problem(400, "invalid_json") from None
+                route = parts[3:]
+                with store.transaction(write=route[-1] != "validate") as db:
+                    actor = store.authenticate(db, parts[2], self.headers.get("Authorization"))
+                    if route in (["evidence"], ["memories"]):
+                        result = self.publish_once(db, actor, route, body)
+                    else:
+                        result = dispatch(store, db, actor, route, body)
+                self.reply(200, result)
+            except Problem as error:
+                self.reply(error.status, {"error": error.code})
+            except sqlite3.OperationalError as error:
+                if error.sqlite_errorcode not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                    raise
+                self.reply(503, {"error": "store_busy"})
+
+        def publish_once(self, db, actor, route, body):
+            operation_id = self.headers.get("Idempotency-Key")
+            if operation_id is None:
+                return dispatch(store, db, actor, route, body)
+            key = (actor["workspace"], actor["principal"], route[0], text(operation_id, 128))
+            fingerprint = digest(body)
+            existing = db.execute(
+                "SELECT fingerprint,result FROM operations WHERE workspace=? AND owner=? AND route=? AND id=?",
+                key,
+            ).fetchone()
+            if existing:
+                if existing["fingerprint"] != fingerprint:
+                    raise Problem(409, "idempotency_conflict")
+                return json.loads(existing["result"])
+            result = dispatch(store, db, actor, route, body)
+            db.execute(
+                "INSERT INTO operations VALUES (?,?,?,?,?,?)", (*key, fingerprint, encode(result))
+            )
+            return result
+
+    return Handler
+
+
+def dispatch(store, db, actor, route, body):
+    match route:
+        case ["evidence"]:
+            return store.evidence(db, actor, body)
+        case ["evidence", ref, "withdraw"]:
+            return store.withdraw(db, actor, ref)
+        case ["memories"]:
+            return store.publish(db, actor, body)
+        case ["contexts"]:
+            return store.build(db, actor, body)
+        case ["contexts", ref, "validate" | "refresh" as action]:
+            return store.check(db, actor, ref, body, refresh=action == "refresh")
+        case _:
+            raise Problem(404, "not_found")
+
+
+def main():
+    cli = argparse.ArgumentParser(prog="python -m quotemem_team")
+    cli.add_argument("--db", default="team.sqlite3")
+    commands = cli.add_subparsers(dest="command", required=True)
+    member = commands.add_parser("member", help="Issue or rotate a local member credential")
+    member.add_argument("workspace")
+    member.add_argument("principal")
+    member.add_argument("--role", choices=["member", "admin"], default="member")
+    import_quote = commands.add_parser("import-quote", help="Import an exact QuoteMem revision")
+    for name in ("workspace", "principal", "user_id", "memory_id", "revision_id"):
+        import_quote.add_argument(name)
+    import_quote.add_argument("--url", default="http://127.0.0.1:8765")
+    import_quote.add_argument("--index", type=int, default=0)
+    import_quote.add_argument("--scope", choices=["private", "team"], default="private")
+    serve = commands.add_parser("serve")
+    serve.add_argument("--port", type=int, default=8770)
+    args = cli.parse_args()
+    os.umask(0o077)
+    store = Store(args.db)
+    if args.command == "member":
+        print(store.member(args.workspace, args.principal, args.role))
+    elif args.command == "import-quote":
+        try:
+            quote = read_quote(args.url, args.user_id, args.memory_id, args.revision_id, args.index)
+            with store.transaction(write=True) as db:
+                actor = db.execute(
+                    "SELECT workspace,principal,role FROM members WHERE workspace=? AND principal=?",
+                    (args.workspace, args.principal),
+                ).fetchone()
+                if actor is None:
+                    raise Problem(404, "member_not_found")
+                result = store.evidence(db, actor, {**quote, "scope": args.scope})
+            print(encode(result))
+        except Problem as error:
+            cli.exit(1, f"{error.code}\n")
+    else:
+        with ThreadingHTTPServer(("127.0.0.1", args.port), handler(store)) as server:
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+
+
+if __name__ == "__main__":
+    main()
