@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -26,6 +27,7 @@ class LivePiTest(unittest.TestCase):
         read_file.write_text("safe local fixture")
         store = Store(root / "team.sqlite3")
         reader = store.member("demo", "reader", "member")
+        writer = store.member("demo", "author", "member")
         author = {"workspace": "demo", "role": "member", "principal": "author"}
         with store.transaction(write=True) as db:
             source = store.evidence(db, author, {"scope": "team", "quote": "fixture",
@@ -43,9 +45,7 @@ class LivePiTest(unittest.TestCase):
                 payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 requests.append(payload["messages"])
                 if len(requests) == 1:
-                    with store.transaction(write=True) as db:
-                        store.publish(db, author, {**body, "assertion": "migration SECOND_VALUE",
-                                                  "expected_revision_id": first["revision_id"]})
+                    publish_from_mcp()
                     delta = {"role": "assistant", "tool_calls": [{
                         "index": 0, "id": "call_read", "type": "function",
                         "function": {"name": "read", "arguments": json.dumps({"path": str(read_file)})},
@@ -66,6 +66,26 @@ class LivePiTest(unittest.TestCase):
                 self.wfile.write(b"data: [DONE]\n\n")
 
         team = self.start(handler(store))
+
+        def publish_from_mcp():
+            protocol = [
+                {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+                {"method": "notifications/initialized"},
+                {"id": 2, "method": "tools/call", "params": {"name": "memory_publish", "arguments": {
+                    **body, "assertion": "migration SECOND_VALUE",
+                    "expected_revision_id": first["revision_id"],
+                }}},
+            ]
+            bridge = subprocess.run(
+                [sys.executable, "-m", "quotemem_team.mcp"], timeout=10, check=True,
+                env={**os.environ, "TEAM_URL": team, "TEAM_WORKSPACE": "demo", "TEAM_TOKEN": writer},
+                input="".join(json.dumps({"jsonrpc": "2.0", **line}) + "\n" for line in protocol),
+                capture_output=True, text=True,
+            )
+            _, receipt = map(json.loads, bridge.stdout.splitlines())
+            case.assertFalse(receipt["result"]["isError"])
+            case.assertIn("revision_id", receipt["result"]["structuredContent"])
+
         provider = self.start(Model)
         (config / "models.json").write_text(json.dumps({"providers": {"local": {
             "baseUrl": f"{provider}/v1", "api": "openai-completions", "apiKey": "fixture",

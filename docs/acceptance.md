@@ -12,7 +12,7 @@ model-behavior results.
 | T4 New contender | Fresh and lower-ranked contenders, hidden documents, exact byte budget and refresh differentials. | Required empty-key views and alternative ranking policies. |
 | T5 Withdrawal cascade | Recursive local withdrawal plus real QuoteMem add, provenance, forget and reconciliation with local providers. | Persisted automated upstream jobs and crash recovery during a job. |
 | T6 Read boundaries | SQLite transaction snapshot and journal-compaction fallback. | External projection epochs and policy-version upgrades. |
-| T7 Runtime interoperability | Real Pi request replacement, stdio MCP and HTTP workspace interop, stale generation rejection and adapter failure behavior. | Real validation of other optional host adapters. |
+| T7 Runtime interoperability | A separate stdio MCP writer changes shared state between two real Pi model requests. Pi receives exactly one current block. Stale generation rejection and adapter failure behavior are covered. | Real validation of other optional host adapters. |
 | T8 Top-K replacement | Exact cutoff reuse for later insertions and full selection fallback after a selected item is removed. | Retained candidate-buffer refill and exhaustion proof in the service. |
 | T9 Guarded writes | Completed prerequisites checked inside task commit. | General registered predicates, authorized aggregates, both concurrency orders. |
 | T10 Restrict then replace | History and evidence routes enforce current authorization; existing contexts are refreshed. | Systematic concurrent privilege-transition interleavings. |
