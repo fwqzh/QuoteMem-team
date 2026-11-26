@@ -18,7 +18,7 @@ BOOLEAN = {"type": "boolean"}
 
 TOOLS = {
     "context_build": ("Build an authorized context.", "contexts",
-                      {"query": STRING, "task_id": STRING, "budget_bytes": INTEGER, "max_items": INTEGER}, ["query"]),
+                      {"query": STRING, "task_id": STRING, "budget_bytes": INTEGER, "max_items": INTEGER, "required_keys": ARRAY}, ["query"]),
     "context_validate": ("Check a context generation.", "contexts/{context_id}/validate",
                          {"context_id": STRING, "generation": INTEGER}, ["context_id", "generation"]),
     "context_refresh": ("Refresh an authorized context.", "contexts/{context_id}/refresh",

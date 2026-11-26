@@ -309,10 +309,10 @@ class Store:
         return {"memory_id": memory_id, "revision_id": revision}
 
     @staticmethod
-    def select(db, actor, query, budget, task_id=None, max_items=None):
+    def select(db, actor, query, budget, task_id=None, max_items=None, required_keys=()):
         rows = db.execute(
             INVALID_REVISIONS +
-            "SELECT m.id AS memory_id,m.key,v.id AS revision_id,v.assertion,"
+            "SELECT m.id AS memory_id,m.key,m.scope,v.id AS revision_id,v.assertion,"
             "e.id AS evidence_id,e.quote,e.source,l.applicability,l.limitations FROM memories m "
             "JOIN versions v ON v.id=m.current JOIN evidence e ON e.id=v.evidence_id "
             "LEFT JOIN lesson_specs l ON l.revision_id=v.id "
@@ -321,25 +321,34 @@ class Store:
             {"workspace": actor["workspace"], "owner": actor["principal"]},
         )
         query_terms = terms(query)
+        required = {
+            key: {"kind": "required_key", "key": key, "state": "unavailable",
+                  "revision_id": f"required:{digest(key)}:unavailable"}
+            for key in required_keys
+        }
         ranked = []
         for row in rows:
+            item = dict(row)
+            scope = item.pop("scope")
+            applicability = item.pop("applicability")
+            limitations = item.pop("limitations")
+            if applicability is not None:
+                item["lesson"] = {"applicability": applicability, "limitations": limitations}
+            if scope == "team" and row["key"] in required:
+                required[row["key"]] = {"kind": "required_memory", **item}
+                continue
             position = rank(query_terms, row["key"], row["memory_id"], row["assertion"])
             if position is not None:
-                item = dict(row)
-                applicability = item.pop("applicability")
-                limitations = item.pop("limitations")
-                if applicability is not None:
-                    item["lesson"] = {"applicability": applicability, "limitations": limitations}
                 ranked.append((*position, item))
         items = []
-        # Count UTF-8 bytes of the canonical serialized items array, including delimiters.
-        remaining = budget - 2
         if task_id is not None:
             from .workspace import task_context
             items = task_context(db, actor, task_id)
-            remaining = budget - len(encode(items).encode())
-            if remaining < 0:
-                raise Problem(422, "task_context_exceeds_budget")
+        items.extend(required.values())
+        remaining = budget - len(encode(items).encode())
+        if remaining < 0:
+            code = "task_context_exceeds_budget" if task_id else "required_context_exceeds_budget"
+            raise Problem(422, code)
         selected = 0
         for _, _, _, item in sorted(ranked):
             size = len(encode(item).encode()) + bool(items)
@@ -364,7 +373,11 @@ class Store:
         limit = body.get("max_items")
         if limit is not None and (type(limit) is not int or not 1 <= limit <= 100):
             raise Problem(422, "invalid_item_limit")
-        items = cls.select(db, actor, query, budget, task_id, limit)
+        keys = body.get("required_keys", [])
+        if not isinstance(keys, list) or len(keys) > 20:
+            raise Problem(422, "invalid_required_keys")
+        keys = list(dict.fromkeys(text(key, 120) for key in keys))
+        items = cls.select(db, actor, query, budget, task_id, limit, keys)
         db.execute(
             "INSERT INTO contexts VALUES (?,?,?,?,?,?,?,?)",
             (ref, actor["workspace"], actor["principal"], query, budget, 1, digest(items),
@@ -372,6 +385,8 @@ class Store:
         )
         if task_id is not None:
             db.execute("INSERT INTO context_tasks VALUES (?,?)", (ref, task_id))
+        if keys:
+            db.execute("INSERT INTO context_required_keys VALUES (?,?)", (ref, encode(keys)))
         if limit is not None:
             db.execute("INSERT INTO context_rank_limits VALUES (?,?,?)",
                        (ref, limit, encode(selected_cutoff(query, items, limit))))
@@ -397,15 +412,20 @@ class Store:
         limit = ranking["max_items"] if ranking else None
         saved_cutoff = json.loads(ranking["cutoff"]) if ranking else None
         cutoff = tuple(saved_cutoff) if saved_cutoff is not None else None
+        key_row = db.execute(
+            "SELECT keys FROM context_required_keys WHERE context_id=?", (ref,)
+        ).fetchone()
+        required_keys = json.loads(key_row["keys"]) if key_row else []
         previous_order = json.loads(context["revision_ids"])
         previous = set(previous_order)
-        if not journal.needs_selection(db, actor, ref, task_id, context["query"], previous, cutoff):
+        if not journal.needs_selection(db, actor, ref, task_id, context["query"], previous, cutoff,
+                                       required_keys):
             if not refresh:
                 return {"context_id": ref, "generation": generation, "status": "valid"}
             journal.record_check(db, ref, journal.watermark(db, actor["workspace"]))
             return {"context_id": ref, "base_generation": generation, "generation": generation,
                     "remove": [], "upsert": [], "order": previous_order}
-        items = cls.select(db, actor, context["query"], context["budget"], task_id, limit)
+        items = cls.select(db, actor, context["query"], context["budget"], task_id, limit, required_keys)
         fingerprint = digest(items)
         changed = fingerprint != context["fingerprint"]
         if not refresh:

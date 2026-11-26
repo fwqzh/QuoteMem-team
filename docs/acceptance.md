@@ -9,7 +9,7 @@ model-behavior results.
 | T1 Selective sharing | Separate member tokens, private evidence and memory, scoped history and context tests. | Additional role-specific scopes beyond member, administrator and private. |
 | T2 Concurrent correction | Threaded same-revision CAS test and evidence/memory write replay. | Explicit process crash between commit and reply. |
 | T3 Supersession and restriction | History includes superseded authorized revisions. Restriction removes evidence, history and active context. | More fine-grained per-role evidence policies. |
-| T4 New contender | Fresh and lower-ranked contenders, hidden documents, exact byte budget and refresh differentials. | Required empty-key views and alternative ranking policies. |
+| T4 New contender | Fresh and lower-ranked contenders, hidden documents, exact byte budget, refresh differentials and a required key that becomes available after a team publish. | Alternative ranking policies. |
 | T5 Withdrawal cascade | Recursive local withdrawal plus real QuoteMem add, provenance, forget and reconciliation with local providers. Persisted upstream job keeps local copies hidden across a failed worker and succeeds on retry. | Forced process loss during the lease and multi-worker contention testing. |
 | T6 Read boundaries | SQLite transaction snapshot and journal-compaction fallback. | External projection epochs and policy-version upgrades. |
 | T7 Runtime interoperability | A separate stdio MCP writer changes shared state between two real Pi model requests. Pi receives exactly one current block. Stale generation rejection and adapter failure behavior are covered. | Real validation of other optional host adapters. |

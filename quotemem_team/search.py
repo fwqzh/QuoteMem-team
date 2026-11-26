@@ -18,7 +18,7 @@ def rank(query_terms, key, memory_id, assertion):
 
 
 def selected_cutoff(query, items, limit):
-    memories = [item for item in items if "memory_id" in item]
+    memories = [item for item in items if "memory_id" in item and item.get("kind") != "required_memory"]
     if limit is None or len(memories) != limit:
         return None
     last = memories[-1]

@@ -445,6 +445,21 @@ class WorkspaceTest(unittest.TestCase):
         self.post(self.bob, f"evidence/{source}/restrict", {})
         self.assertEqual(self.post(self.bob, feedback + "/read", {})["items"], [])
 
+    def test_empty_required_key_changes_only_when_team_value_arrives(self):
+        view = self.post(self.bob, "contexts", {"query": "otherwise unrelated",
+                                               "required_keys": ["needed"]})
+        self.assertEqual(view["items"][0]["state"], "unavailable")
+        route = f"contexts/{view['context_id']}"
+        self.memory(self.alice, self.source(self.alice, "private"), "needed", "private value",
+                    scope="private")
+        self.assertEqual(self.post(self.bob, route + "/validate", {"generation": 1})["status"],
+                         "valid")
+        memory = self.memory(self.alice, self.source(self.alice), "needed", "public result")
+        refreshed = self.post(self.bob, route + "/refresh", {"generation": 1})
+        self.assertEqual(refreshed["remove"], [view["items"][0]["revision_id"]])
+        self.assertEqual(refreshed["upsert"][0]["kind"], "required_memory")
+        self.assertEqual(refreshed["order"], [memory["revision_id"]])
+
     def test_wire_budget(self):
         self.memory(self.alice, self.source(self.alice), "migration", "migration 数据")
         item_list = self.post(self.bob, "contexts", {"query": "migration"})["items"]

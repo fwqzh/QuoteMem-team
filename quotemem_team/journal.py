@@ -8,6 +8,10 @@ CREATE TABLE IF NOT EXISTS context_checks(
     context_id TEXT PRIMARY KEY REFERENCES contexts(id) ON DELETE CASCADE,
     checked_through INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS context_required_keys(
+    context_id TEXT PRIMARY KEY REFERENCES contexts(id) ON DELETE CASCADE,
+    keys TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS journal_floors(
     workspace TEXT PRIMARY KEY, compacted_through INTEGER NOT NULL
 );
@@ -100,7 +104,7 @@ def record_check(db, context, sequence):
     )
 
 
-def needs_selection(db, actor, context, task_id, query, selected, cutoff):
+def needs_selection(db, actor, context, task_id, query, selected, cutoff, required_keys):
     check = db.execute(
         "SELECT checked_through FROM context_checks WHERE context_id=?", (context,)
     ).fetchone()
@@ -129,7 +133,7 @@ def needs_selection(db, actor, context, task_id, query, selected, cutoff):
             or event["next_assertion"] is None
             or (event["previous_revision"] is not None and event["previous_assertion"] is None)):
             return True
-        if event["previous_revision"] in selected:
+        if event["key"] in required_keys or event["previous_revision"] in selected:
             return True
         new_rank = rank(query_terms, event["key"], event["memory_id"], event["next_assertion"])
         # If the view hit its item cap, a strictly later eligible contender

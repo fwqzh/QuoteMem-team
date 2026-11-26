@@ -40,7 +40,7 @@ Send `Authorization: Bearer <member-token>` and JSON to
 |---|---|
 | `/evidence` | `scope`, `source` and `quote`. Creates a source binding. |
 | `/memories` | `key`, `assertion`, `scope`, `evidence_id` and optional `depends_on` revision IDs. The current author or an administrator can replace an existing keyed memory using `expected_revision_id`. |
-| `/contexts` | `query`, optional `max_items` and `budget_bytes`. Returns items and a context generation. The budget covers the canonical JSON items array. |
+| `/contexts` | `query`, optional `max_items`, `budget_bytes` and `required_keys`. Required keys resolve team-visible memory and preserve an explicit unavailable slot. Returns items and a context generation. The budget covers the canonical JSON items array. |
 | `/contexts/{id}/validate` | `generation`. Reports whether recomputing the same authorized view changes its output. |
 | `/contexts/{id}/refresh` | `generation`. Returns `base_generation`, new `generation`, `remove`, `upsert` and `order`. Apply removals and upserts by revision ID, then use the returned order. If the base generation is stale, rebuild the context. |
 | `/evidence/{id}/read` | Empty JSON object. Returns a currently readable source binding. |
