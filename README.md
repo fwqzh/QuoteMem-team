@@ -76,7 +76,7 @@ The service uses lexical ranking and recomputes context from one snapshot when a
 Shared current versions use compare-and-swap. Evidence withdrawal or replacement
 of a prerequisite invalidates dependent revisions recursively. It does not recall
 data a client already received. The client is responsible for replacing its
-managed prompt block. Automated upstream withdrawal jobs, additional native prompt-management hooks,
+managed prompt block. Additional native prompt-management hooks,
 upstream withdrawal propagation, and incremental query acceleration are follow-up work.
 
 Run the test suite with:
@@ -229,3 +229,19 @@ authorization governs reading both the lesson and the feedback's evidence.
 
 See [the acceptance record](docs/acceptance.md) for verified behaviors and
 remaining coverage.
+
+### Queue a managed upstream withdrawal
+
+A local operator can explicitly queue removal of a **whole QuoteMem memory**:
+
+```sh
+quotemem-team enqueue-quote-withdrawal EVIDENCE_ID --forget-entire-upstream-memory
+quotemem-team run-quote-withdrawals --url http://127.0.0.1:8765
+```
+
+The first command hides all tracked copies of that upstream memory and records
+the job in the same transaction. The worker needs `QUOTEMEM_TOKEN` and retries
+unfinished jobs at the configured URL. A temporary upstream failure leaves
+local copies withdrawn. A changed upstream revision is kept pending for
+operator investigation instead of forgetting a newer revision implicitly.
+Use this only when authorized to erase that memory from the upstream service.

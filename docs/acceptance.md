@@ -10,7 +10,7 @@ model-behavior results.
 | T2 Concurrent correction | Threaded same-revision CAS test and evidence/memory write replay. | Explicit process crash between commit and reply. |
 | T3 Supersession and restriction | History includes superseded authorized revisions. Restriction removes evidence, history and active context. | More fine-grained per-role evidence policies. |
 | T4 New contender | Fresh and lower-ranked contenders, hidden documents, exact byte budget and refresh differentials. | Required empty-key views and alternative ranking policies. |
-| T5 Withdrawal cascade | Recursive local withdrawal plus real QuoteMem add, provenance, forget and reconciliation with local providers. | Persisted automated upstream jobs and crash recovery during a job. |
+| T5 Withdrawal cascade | Recursive local withdrawal plus real QuoteMem add, provenance, forget and reconciliation with local providers. Persisted upstream job keeps local copies hidden across a failed worker and succeeds on retry. | Forced process loss during the lease and multi-worker contention testing. |
 | T6 Read boundaries | SQLite transaction snapshot and journal-compaction fallback. | External projection epochs and policy-version upgrades. |
 | T7 Runtime interoperability | A separate stdio MCP writer changes shared state between two real Pi model requests. Pi receives exactly one current block. Stale generation rejection and adapter failure behavior are covered. | Real validation of other optional host adapters. |
 | T8 Top-K replacement | Exact cutoff reuse for later insertions and full selection fallback after a selected item is removed. | Retained candidate-buffer refill and exhaustion proof in the service. |

@@ -203,3 +203,37 @@ class LiveQuoteMemTest(unittest.TestCase):
             refreshed = store.check(db, reader, original["context_id"], {"generation": 1}, refresh=True)
         self.assertEqual(refreshed["remove"], [original["items"][0]["revision_id"]])
         self.assertEqual(refreshed["order"], [])
+
+        post("/memory/add", {
+            "user_id": "queued-user", "session_id": "queue-test", "request_id": "queued-add",
+            "messages": [{"role": "user", "content": QUOTE}],
+        })
+        queued_memory = post("/memory/list", {"user_id": "queued-user"})["memories"][0]["memory_id"]
+        queued_rev = post("/memory/provenance", {
+            "schema_version": 2, "user_id": "queued-user",
+            "target": {"kind": "memory", "memory_id": queued_memory},
+        })["data"]["revision_id"]
+        imported = subprocess.run(
+            cli + ["import-quote", "project", "author", "queued-user", queued_memory, queued_rev,
+                   "--url", url], env=importer_env, capture_output=True, text=True, check=True, timeout=10,
+        )
+        queue_ref = json.loads(imported.stdout)["evidence_id"]
+        subprocess.run(
+            cli + ["enqueue-quote-withdrawal", queue_ref, "--forget-entire-upstream-memory"],
+            capture_output=True, text=True, check=True, timeout=10,
+        )
+        with store.transaction() as db:
+            withdrawn = db.execute("SELECT withdrawn FROM evidence WHERE id=?", (queue_ref,)).fetchone()
+        self.assertEqual(withdrawn[0], 1)
+        failed = subprocess.run(
+            cli + ["run-quote-withdrawals", "--url", url], env={**env, "QUOTEMEM_TOKEN": ""},
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(failed.returncode, 1)
+        self.assertEqual(json.loads(failed.stdout)["outstanding"], 1)
+        retried = subprocess.run(
+            cli + ["run-quote-withdrawals", "--url", url], env=importer_env,
+            capture_output=True, text=True, check=True, timeout=10,
+        )
+        self.assertEqual(json.loads(retried.stdout), {"done": 1, "pending": 0, "outstanding": 0})
+        self.assertEqual(post("/memory/list", {"user_id": "queued-user"})["memories"], [])

@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 from . import journal, lessons, verification, workspace
-from .quotemem import read_quote, reconcile
+from .quotemem import enqueue_withdrawal, read_quote, reconcile, run_withdrawals
 from .store import Problem, Store, digest, encode, text
 
 
@@ -156,6 +156,11 @@ def main():
     sync = commands.add_parser("reconcile-quotes", help="Check imported quotes at one upstream")
     sync.add_argument("workspace")
     sync.add_argument("--url", default="http://127.0.0.1:8765")
+    withdraw = commands.add_parser("enqueue-quote-withdrawal", help="Hide and queue an imported QuoteMem memory")
+    withdraw.add_argument("evidence_id")
+    withdraw.add_argument("--forget-entire-upstream-memory", action="store_true", required=True)
+    worker = commands.add_parser("run-quote-withdrawals", help="Run pending QuoteMem withdrawal jobs")
+    worker.add_argument("--url", default="http://127.0.0.1:8765")
     compact = commands.add_parser("compact-events", help="Retain the newest workspace events")
     compact.add_argument("workspace")
     compact.add_argument("--keep", type=int, default=10000)
@@ -176,6 +181,13 @@ def main():
                 ).fetchone()
                 if actor is None:
                     raise Problem(404, "member_not_found")
+                target = (args.url.rstrip("/"), args.user_id, args.memory_id)
+                withdrawal = db.execute(
+                    "SELECT 1 FROM quote_withdrawals WHERE endpoint=? AND user_id=? AND memory_id=?",
+                    target,
+                ).fetchone()
+                if withdrawal:
+                    raise Problem(409, "quotemem_withdrawal_exists")
                 result = store.evidence(db, actor, {**quote, "scope": args.scope})
                 db.execute("INSERT INTO quotemem_bindings VALUES (?,?,?,?,?,?)",
                            (result["evidence_id"], args.url.rstrip("/"), args.user_id,
@@ -183,6 +195,16 @@ def main():
             print(encode(result))
         except Problem as error:
             cli.exit(1, f"{error.code}\n")
+    elif args.command == "enqueue-quote-withdrawal":
+        try:
+            print(encode(enqueue_withdrawal(store, args.evidence_id)))
+        except Problem as error:
+            cli.exit(1, f"{error.code}\n")
+    elif args.command == "run-quote-withdrawals":
+        result = run_withdrawals(store, args.url)
+        print(encode(result))
+        if result["outstanding"]:
+            cli.exit(1)
     elif args.command == "compact-events":
         if args.keep < 0:
             cli.error("--keep cannot be negative")
