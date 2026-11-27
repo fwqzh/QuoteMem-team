@@ -3,6 +3,7 @@
 import json
 import secrets
 import sqlite3
+import time
 from contextlib import contextmanager
 from hashlib import sha256
 from uuid import uuid4
@@ -78,6 +79,10 @@ CREATE TABLE IF NOT EXISTS contexts(
     query TEXT NOT NULL, budget INTEGER NOT NULL, generation INTEGER NOT NULL,
     fingerprint TEXT NOT NULL, revision_ids TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS context_expiry(
+    id TEXT PRIMARY KEY REFERENCES contexts(id) ON DELETE CASCADE, expires_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS context_expiry_time ON context_expiry(expires_at);
 """
 
 
@@ -149,6 +154,11 @@ class Store:
                 (workspace, principal, sha256(token.encode()).hexdigest(), role),
             )
         return token
+
+    @staticmethod
+    def prune_contexts(db):
+        return db.execute("DELETE FROM contexts WHERE id IN "
+                          "(SELECT id FROM context_expiry WHERE expires_at<=?)", (time.time(),)).rowcount
 
     @staticmethod
     def authenticate(db, workspace, authorization):
@@ -366,6 +376,9 @@ class Store:
         budget = body.get("budget_bytes", 4096)
         if type(budget) is not int or not 2 <= budget <= 65536:
             raise Problem(422, "invalid_budget")
+        retention = body.get("ttl_seconds", 86400)
+        if type(retention) is not int or not 1 <= retention <= 86400:
+            raise Problem(422, "invalid_context_ttl")
         ref = uuid4().hex
         task_id = body.get("task_id")
         if task_id is not None:
@@ -390,8 +403,10 @@ class Store:
         if limit is not None:
             db.execute("INSERT INTO context_rank_limits VALUES (?,?,?)",
                        (ref, limit, encode(selected_cutoff(query, items, limit))))
+        expires = time.time() + retention
+        db.execute("INSERT INTO context_expiry VALUES (?,?)", (ref, expires))
         journal.record_check(db, ref, journal.watermark(db, actor["workspace"]))
-        return {"context_id": ref, "generation": 1, "items": items}
+        return {"context_id": ref, "generation": 1, "items": items, "expires_at": expires}
 
     @classmethod
     def check(cls, db, actor, ref, body, *, refresh):
@@ -401,6 +416,9 @@ class Store:
         ).fetchone()
         if not context:
             raise Problem(404, "not_found")
+        expiry = db.execute("SELECT expires_at FROM context_expiry WHERE id=?", (ref,)).fetchone()
+        if expiry is not None and expiry["expires_at"] <= time.time():
+            raise Problem(410, "context_expired")
         generation = body.get("generation")
         if type(generation) is not int or generation != context["generation"]:
             raise Problem(409, "generation_conflict")

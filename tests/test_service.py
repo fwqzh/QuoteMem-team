@@ -484,6 +484,18 @@ class WorkspaceTest(unittest.TestCase):
                 "expected_generation": 3, "complete": True,
             })["task"]["state"], "done")
 
+    def test_expired_context_returns_410_only_to_its_owner(self):
+        with patch("quotemem_team.store.time.time", return_value=100):
+            view = self.post(self.alice, "contexts", {"query": "migration", "ttl_seconds": 2})
+        self.assertEqual(view["expires_at"], 102)
+        route = f"contexts/{view['context_id']}/refresh"
+        with patch("quotemem_team.store.time.time", return_value=102):
+            self.post(self.bob, route, {"generation": 1}, status=404)
+            self.post(self.alice, route, {"generation": 1}, status=410)
+            with self.store.transaction(write=True) as db:
+                self.assertEqual(Store.prune_contexts(db), 1)
+            self.post(self.alice, route, {"generation": 1}, status=404)
+
     def test_wire_budget(self):
         self.memory(self.alice, self.source(self.alice), "migration", "migration 数据")
         item_list = self.post(self.bob, "contexts", {"query": "migration"})["items"]

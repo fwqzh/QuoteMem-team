@@ -40,7 +40,7 @@ Send `Authorization: Bearer <member-token>` and JSON to
 |---|---|
 | `/evidence` | `scope`, `source` and `quote`. Creates a source binding. |
 | `/memories` | `key`, `assertion`, `scope`, `evidence_id` and optional `depends_on` revision IDs. The current author or an administrator can replace an existing keyed memory using `expected_revision_id`. |
-| `/contexts` | `query`, optional `max_items`, `budget_bytes` and `required_keys`. Required keys resolve team-visible memory and preserve an explicit unavailable slot. Returns items and a context generation. The budget covers the canonical JSON items array. |
+| `/contexts` | `query`, optional `max_items`, `budget_bytes`, `required_keys` and `ttl_seconds`. Required keys resolve team-visible memory and preserve an explicit unavailable slot. Returns items and a context generation. The budget covers the canonical JSON items array. |
 | `/contexts/{id}/validate` | `generation`. Reports whether recomputing the same authorized view changes its output. |
 | `/contexts/{id}/refresh` | `generation`. Returns `base_generation`, new `generation`, `remove`, `upsert` and `order`. Apply removals and upserts by revision ID, then use the returned order. If the base generation is stale, rebuild the context. |
 | `/evidence/{id}/read` | Empty JSON object. Returns a currently readable source binding. |
@@ -193,7 +193,9 @@ The command only reads upstream data.
 
 Run `python3 -m quotemem_team compact-events demo --keep 10000` to bound the
 event journal. Contexts whose validation watermark precedes the retained
-history fall back to full selection.
+history fall back to full selection. New context handles expire after 24 hours
+by default. Clients rebuild on HTTP 410. Use `quotemem-team prune-contexts`
+to remove expired handles and their temporary validation state.
 
 Set `QUOTEMEM_LIVE_BIN=/path/to/quotemem` to run the live upstream contract test.
 It starts the real executable with a temporary database and local scripted

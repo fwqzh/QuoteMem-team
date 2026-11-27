@@ -166,6 +166,7 @@ def main():
     compact = commands.add_parser("compact-events", help="Retain the newest workspace events")
     compact.add_argument("workspace")
     compact.add_argument("--keep", type=int, default=10000)
+    commands.add_parser("prune-contexts", help="Remove expired local context handles")
     serve = commands.add_parser("serve")
     serve.add_argument("--port", type=int, default=8770)
     args = cli.parse_args()
@@ -207,6 +208,10 @@ def main():
         print(encode(result))
         if result["outstanding"]:
             cli.exit(1)
+    elif args.command == "prune-contexts":
+        with store.transaction(write=True) as db:
+            removed = store.prune_contexts(db)
+        print(encode({"removed": removed}))
     elif args.command == "compact-events":
         if args.keep < 0:
             cli.error("--keep cannot be negative")
