@@ -1,6 +1,7 @@
 import json
 import os
 import random
+import select
 import sqlite3
 import subprocess
 import sys
@@ -8,7 +9,9 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from hashlib import sha256
+from http.client import RemoteDisconnected
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -178,6 +181,51 @@ class WorkspaceTest(unittest.TestCase):
         patch_result = self.post(self.bob, f"contexts/{ctx['context_id']}/refresh", {"generation": 1})
         self.assertEqual(len(patch_result["remove"]), 3)
         self.assertEqual(len(patch_result["order"]), 1)
+
+    @unittest.skipIf(sys.platform == "win32", "pipe readiness requires a Unix host")
+    def test_committed_write_replays_after_writer_process_exits_before_reply(self):
+        source = self.source(self.alice)
+        body = {"key": "cutover", "scope": "team", "evidence_id": source, "assertion": "migration"}
+        script = """
+import os
+import sys
+from http.server import ThreadingHTTPServer
+from quotemem_team.__main__ import handler
+from quotemem_team.store import Store
+
+class Disconnect(handler(Store(sys.argv[1]))):
+    def reply(self, status, body):
+        if status == 200:
+            os._exit(86)
+        super().reply(status, body)
+
+with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
+    print(server.server_port, flush=True)
+    server.serve_forever()
+"""
+        with subprocess.Popen([sys.executable, "-c", script, self.store.path],
+                              stdout=subprocess.PIPE, text=True) as child:
+            try:
+                self.assertTrue(select.select([child.stdout], [], [], 5)[0])
+                port = int(child.stdout.readline())
+                request = Request(f"http://127.0.0.1:{port}/v1/workspaces/project/memories",
+                                  data=encode(body).encode(), headers={
+                                      "Authorization": f"Bearer {self.alice}",
+                                      "Content-Type": "application/json", "Idempotency-Key": "lost-write",
+                                  })
+                with self.assertRaises(RemoteDisconnected):
+                    urlopen(request, timeout=5)
+                self.assertEqual(child.wait(timeout=5), 86)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+        result = self.post(self.alice, "memories", body, operation="lost-write")
+        with self.store.transaction() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM versions").fetchone()[0], 1)
+            self.assertEqual(journal.watermark(db, "project"), 1)
+        view = self.post(self.bob, "contexts", {"query": "migration"})
+        self.assertEqual(view["items"][0]["revision_id"], result["revision_id"])
 
     def test_compare_and_swap_and_idempotency(self):
         evidence = self.source(self.alice)
@@ -406,6 +454,21 @@ class WorkspaceTest(unittest.TestCase):
         reply = self.post(self.bob, f"contexts/{second['context_id']}/refresh", {"generation": 1})
         self.assertEqual(len(reply["remove"]), 1)
         self.assertEqual(reply["order"], [])
+
+    def test_replacing_a_prerequisite_cannot_depend_on_its_own_descendant(self):
+        evidence = self.source(self.alice)
+        head = self.memory(self.alice, evidence, "release", "migration start")
+        followup = self.memory(self.alice, evidence, "review", "migration review",
+                               depends_on=[head["revision_id"]])
+        result = self.post(self.alice, "memories", {
+            "scope": "team", "key": "release", "assertion": "migration selected",
+            "evidence_id": evidence, "expected_revision_id": head["revision_id"],
+            "depends_on": [followup["revision_id"]],
+        }, status=409)
+        self.assertEqual(result["error"], "dependency_replaced_by_write")
+        view = self.post(self.bob, "contexts", {"query": "migration"})
+        self.assertEqual({item["revision_id"] for item in view["items"]},
+                         {head["revision_id"], followup["revision_id"]})
 
     def test_delta_matches_full_retrieval_under_mixed_writes(self):
         generator = random.Random(742)
@@ -651,22 +714,22 @@ class WorkspaceTest(unittest.TestCase):
     def test_schema_bootstrap_is_versioned_and_preserves_legacy_workspace(self):
         evidence = self.source(self.alice)
         memory = self.memory(self.alice, evidence, "legacy", "migration")
-        with sqlite3.connect(self.store.path) as db:
+        with closing(sqlite3.connect(self.store.path)) as db, db:
             db.execute("PRAGMA user_version=0")
             db.execute("PRAGMA application_id=0")
         Store(self.store.path)
-        with sqlite3.connect(self.store.path) as db:
+        with closing(sqlite3.connect(self.store.path)) as db, db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
         selected = self.post(self.bob, "contexts", {"query": "migration"})
         self.assertEqual(selected["items"][0]["revision_id"], memory["revision_id"])
-        with sqlite3.connect(self.store.path) as db:
+        with closing(sqlite3.connect(self.store.path)) as db, db:
             db.execute("PRAGMA user_version=99")
         with self.assertRaisesRegex(RuntimeError, "newer"):
             Store(self.store.path)
 
     def test_v1_context_revalidates_before_recording_its_role(self):
         view = self.post(self.alice, "contexts", {"query": "migration"})
-        with sqlite3.connect(self.store.path) as db:
+        with closing(sqlite3.connect(self.store.path)) as db, db:
             db.execute("DROP TABLE context_roles")
             db.execute("PRAGMA user_version=1")
         Store(self.store.path)
@@ -680,11 +743,11 @@ class WorkspaceTest(unittest.TestCase):
 
     def test_store_wont_initialize_an_unrelated_database(self):
         other = str(self.store.path) + ".external"
-        with sqlite3.connect(other) as db:
+        with closing(sqlite3.connect(other)) as db, db:
             db.execute("CREATE TABLE provider_data(content TEXT)")
         with self.assertRaisesRegex(RuntimeError, "not a recognized workspace"):
             Store(other)
-        with sqlite3.connect(other) as db:
+        with closing(sqlite3.connect(other)) as db, db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 0)
             self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "delete")
 

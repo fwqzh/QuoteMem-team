@@ -231,6 +231,37 @@ class LiveQuoteMemTest(unittest.TestCase):
         )
         self.assertEqual(failed.returncode, 1)
         self.assertEqual(json.loads(failed.stdout)["outstanding"], 1)
+        crash_script = """
+import os
+import sys
+from quotemem_team import quotemem
+from quotemem_team.store import Store
+
+original = quotemem.forget_job
+
+def crash_after_forgetting(job):
+    original(job)
+    os._exit(86)
+
+quotemem.forget_job = crash_after_forgetting
+quotemem.run_withdrawals(Store(sys.argv[1]), sys.argv[2])
+"""
+        crashed = subprocess.run(
+            [sys.executable, "-c", crash_script, str(team_db), url],
+            env=importer_env, capture_output=True, text=True, timeout=20,
+        )
+        self.assertEqual(crashed.returncode, 86, crashed.stderr)
+        self.assertEqual(post("/memory/list", {"user_id": "queued-user"})["memories"], [])
+        leased = subprocess.run(
+            cli + ["run-quote-withdrawals", "--url", url], env=importer_env,
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(leased.returncode, 1)
+        self.assertEqual(json.loads(leased.stdout), {"done": 0, "pending": 0, "outstanding": 1})
+        with store.transaction(write=True) as db:
+            # Advance the persisted deadline without a 90-second wall-clock wait.
+            updated = db.execute("UPDATE quote_withdrawals SET lease_until=0 WHERE state='running'")
+            self.assertEqual(updated.rowcount, 1)
         retried = subprocess.run(
             cli + ["run-quote-withdrawals", "--url", url], env=importer_env,
             capture_output=True, text=True, check=True, timeout=10,

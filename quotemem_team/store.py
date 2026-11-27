@@ -353,12 +353,16 @@ class Store:
         if lesson is not None:
             db.execute("INSERT INTO lesson_specs VALUES (?,?,?)", (revision, *lesson))
         db.execute("UPDATE memories SET current=? WHERE id=?", (revision, memory_id))
-        invalid = db.execute(
-            INVALID_REVISIONS + "SELECT 1 FROM invalid WHERE id=:revision",
-            {"workspace": actor["workspace"], "revision": revision},
-        ).fetchone()
-        if invalid:
-            raise Problem(409, "dependency_replaced_by_write")
+        # A replacement can invalidate one of its own prerequisites through
+        # the old head. Independent publications already checked their source
+        # under the same write transaction, so they need no graph traversal.
+        if current and dependencies:
+            invalid = db.execute(
+                INVALID_REVISIONS + "SELECT 1 FROM invalid WHERE id=:revision",
+                {"workspace": actor["workspace"], "revision": revision},
+            ).fetchone()
+            if invalid:
+                raise Problem(409, "dependency_replaced_by_write")
         return {"memory_id": memory_id, "revision_id": revision}
 
     @staticmethod

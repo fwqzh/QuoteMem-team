@@ -7,10 +7,10 @@ model-behavior results.
 | Trace | Verified behavior | Remaining coverage |
 |---|---|---|
 | T1 Selective sharing | Separate credentials and team, private, and named-role scopes. Evidence, memory, history and lesson feedback use the current audience. Derivation rejects broader publication. | Multiple roles per principal and per-object grants. |
-| T2 Concurrent correction | Threaded same-revision CAS test and evidence/memory write replay. | Explicit process crash between commit and reply. |
+| T2 Concurrent correction | Threaded same-revision CAS test and evidence/memory replay. A writer process exits after SQLite commits and before sending the HTTP response; replay returns the existing revision without a second event. | Machine or disk loss outside SQLite's local durability model. |
 | T3 Supersession and restriction | History includes superseded authorized revisions. Restriction removes evidence, history and active context. | More fine-grained per-role evidence policies. |
 | T4 New contender | Fresh and lower-ranked contenders, hidden documents, exact byte budget, refresh differentials and a required key that becomes available after a team publish. | Alternative ranking policies. |
-| T5 Withdrawal cascade | Recursive local withdrawal plus real QuoteMem add, provenance, forget and reconciliation with local providers. Persisted upstream job keeps local copies hidden across a failed worker and succeeds on retry. | Forced process loss during the lease and multi-worker contention testing. |
+| T5 Withdrawal cascade | Recursive local withdrawal plus real QuoteMem add, provenance, forget and reconciliation with local providers. A worker exits after upstream forget and before committing its local receipt. A second process waits for the lease to expire and recognizes the already forgotten source. | Concurrent lease rollover with a still-running worker. |
 | T6 Read boundaries | SQLite transaction snapshot, context expiration, journal-compaction fallback, and one full revalidation after migrating a legacy context. A role change requires a new context. | External projection epochs and configurable selection-policy upgrades. |
 | T7 Runtime interoperability | A separate stdio MCP writer changes shared state between two real Pi model requests. Pi receives exactly one current block. Stale generation rejection and adapter failure behavior are covered. | Real validation of other optional host adapters. |
 | T8 Top-K replacement | Exact cutoff reuse for later insertions and full selection fallback after a selected item is removed. | Retained candidate-buffer refill and exhaustion proof in the service. |
@@ -20,7 +20,7 @@ model-behavior results.
 | T12 Task reassignment | Generation and expiring assignment lease fence stale contributions before and after takeover. Missing or corrupted local artifact bytes cannot obtain a verification receipt. | Previously published external object disappearance and connector gap handling. |
 | T13 Independent contributions | Separate tasks commit concurrently without rejecting an unrelated update. | Workload-level baseline comparison. |
 | T14 Combined conflict | Conflicting artifact heads rejected transactionally. Explicit retirement clears dependents and affected task memories. | Verified multi-artifact replacement as one composite operation. |
-| T15 Lost reply | Contribution replay deduplicates by operation ID; failed writes roll back. | Process or machine loss and external artifact orphan cleanup. |
+| T15 Lost reply | Contribution replay deduplicates by operation ID; failed writes roll back. An HTTP memory write is replayed across a forced process exit. | External artifact orphan cleanup and machine loss. |
 | T16 Proposal adoption | One task per proposal and authorization over source and replay. An MCP process discovers shared tasks; the HTTP path filters restricted and foreign tasks before pagination and supports claiming a visible result. | Product workflow with more hosts and roles. |
 | T17 Reusable lessons | Lesson applicability and limitations appear in context. A second task records feedback for the exact old revision. After the lesson is updated, the context changes while feedback remains versioned and access-controlled. | Broader evaluation of whether consumers correctly apply applicability criteria. |
 | T18 Receipt after restriction | Replays reauthorize task, source, exact memory revision, proposal and feedback. Role loss denies replay of a contribution containing a restricted memory. | Partial replay of visible fields and retention testing. |
@@ -62,3 +62,20 @@ UTF-8 budget boundaries, journal compaction and 132-event bursts.
 These counts cover the deterministic storage workload. The baseline reruns
 selection when the workspace watermark changes. Separate HTTP tests cover
 independent credentials and task-scoped views.
+
+## Sparse-write scale check
+
+The same one-context, 30-round workload was run at three sizes on a local
+arm64 Mac. Every write adds a lower-ranked candidate and the view already
+contains its five allowed items.
+
+| Initial memories | Median refresh | Median full selection |
+|---:|---:|---:|
+| 1,000 | 0.337 ms | 6.326 ms |
+| 10,000 | 0.361 ms | 67.148 ms |
+| 50,000 | 0.388 ms | 410.667 ms |
+
+Run `python3 -m examples.benchmark_validation --records 50000 --rounds 30`
+to reproduce the largest point. Both paths run in the same process and
+transaction per round. These timings measure the cutoff optimization and
+full selection in this workload.
