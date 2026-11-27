@@ -25,6 +25,25 @@
   locally. Seed 742 compared 1,100 context results with full selection and found
   no differences, missed changes or unauthorized records.
 
+## v2 P1 rooms and audience snapshots
+
+- One principal belongs to both backend and frontend. The same key has an
+  independent current version in each room. A backend-only member sees no
+  frontend items, history, or evidence, and known-inaccessible IDs produce
+  the same response as missing IDs. A cross-room derivation is rejected.
+- The audience record binds role and room membership to a committed change
+  sequence. Both validate and refresh return `410 context_audience_changed`
+  after a grant, removal or role change. Removing and re-adding a membership
+  cannot bring back an old handle. An open read transaction observes the old
+  authorization and old content in the same SQLite snapshot.
+- Migration 6 creates the default room and enrolls existing workspace members.
+  It replaces the old role-only context record transactionally and invalidates
+  handles issued before the upgrade. Failure restores the previous schema.
+- The room CLI created, enrolled, listed and removed a member in an isolated
+  database. The five-client demo now runs against `room:backend`. Seed 742
+  compared 1,100 results with full selection, including 14 context rebuilds
+  over seven membership changes, with zero divergent or unauthorized results.
+
 This record maps the design scenarios to the current implementation. It
 reports local software conformance and distinguishes it from deployment and
 model-behavior results.

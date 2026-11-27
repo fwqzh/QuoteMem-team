@@ -16,6 +16,7 @@ BOOLEAN = {"type": "boolean"}
 
 TOOLS = {
     "workspace_identity": ("Identify the authenticated workspace, principal and role.", "identity", {}, []),
+    "room_list": ("List rooms in your current audience.", "rooms/list", {}, []),
     "context_build": ("Build an authorized context.", "contexts",
                       {"query": STRING, "task_id": STRING, "budget_bytes": INTEGER, "max_items": INTEGER, "required_keys": ARRAY, "ttl_seconds": INTEGER}, ["query"]),
     "context_validate": ("Check a context generation.", "contexts/{context_id}/validate",

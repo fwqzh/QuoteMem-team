@@ -7,7 +7,7 @@ import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from . import journal, lessons, verification, workspace
+from . import journal, lessons, rooms, verification, workspace
 from .client import WorkspaceClient
 from .quotemem import enqueue_withdrawal, read_quote, reconcile, run_withdrawals
 from .store import Problem, Store, digest, encode, text
@@ -119,6 +119,12 @@ def dispatch(store, db, actor, route, body):
     match route:
         case ["identity"]:
             return dict(actor)
+        case ["rooms"]:
+            return rooms.create(db, actor, body)
+        case ["rooms", "list"]:
+            return rooms.list_rooms(db, actor)
+        case ["rooms", ref, "members"]:
+            return rooms.set_member(db, actor, ref, body.get("principal"), body.get("role"))
         case ["evidence"]:
             return store.evidence(db, actor, body)
         case ["evidence", ref, "read"]:
@@ -181,6 +187,19 @@ def main():
     join.add_argument("workspace")
     join.add_argument("--members", nargs="+", required=True, metavar="PRINCIPAL:ROLE")
     join.add_argument("--url", default="http://127.0.0.1:8770")
+    for name in ("room-create", "room-add", "room-remove", "room-list"):
+        room_command = commands.add_parser(name)
+        room_command.add_argument("workspace")
+        room_command.add_argument("actor")
+        if name != "room-list":
+            room_command.add_argument("room_id")
+        if name == "room-create":
+            room_command.add_argument("--name")
+            room_command.add_argument("--kind", choices=("project", "external"), default="project")
+        if name in ("room-add", "room-remove"):
+            room_command.add_argument("principal")
+        if name == "room-add":
+            room_command.add_argument("--role", choices=("member", "maintainer"), default="member")
     revoke = commands.add_parser("revoke-member", help="Disable a principal's workspace credential")
     revoke.add_argument("workspace")
     revoke.add_argument("principal")
@@ -232,6 +251,21 @@ def main():
             config = {"serverName": "quotemem-team", "transport": "stdio", "command": "quotemem-team-mcp",
                       "failOnStartupError": True, "env": env}
             print(encode({"principal": principal, "role": role, "token": token, "mcp_config": config}))
+    elif args.command in ("room-create", "room-add", "room-remove", "room-list"):
+        try:
+            with store.transaction(write=args.command != "room-list") as db:
+                actor = store.local_actor(db, args.workspace, args.actor)
+                if args.command == "room-create":
+                    result = rooms.create(db, actor, {"room_id": args.room_id, "name": args.name or args.room_id,
+                                                       "kind": args.kind})
+                elif args.command == "room-list":
+                    result = rooms.list_rooms(db, actor)
+                else:
+                    result = rooms.set_member(db, actor, args.room_id, args.principal,
+                                              args.role if args.command == "room-add" else "remove")
+            print(encode(result))
+        except Problem as error:
+            cli.exit(1, f"{error.code}\n")
     elif args.command == "attest-local-artifacts":
         if not hasattr(os, "O_NOFOLLOW"):
             cli.error("attest-local-artifacts requires a Unix host")

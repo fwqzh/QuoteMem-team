@@ -50,6 +50,9 @@ Send `Authorization: Bearer <member-token>` and JSON to
 | Path | Request and behavior |
 |---|---|
 | `/identity` | Empty JSON object. Returns the authenticated workspace, principal and role. |
+| `/rooms` | An administrator creates a `room_id`, with optional `name` and `kind`. The creator becomes maintainer. |
+| `/rooms/list` | Empty JSON object. Lists the caller's current room memberships. |
+| `/rooms/{id}/members` | A maintainer sets `principal` to `member`, `maintainer`, or `remove` using the `role` field. |
 | `/evidence` | `scope`, `source` and `quote`. Creates a source binding. |
 | `/memories` | `key`, `assertion`, `scope`, `evidence_id` and optional `depends_on` revision IDs. The current author or an administrator can replace an existing keyed memory using `expected_revision_id`. |
 | `/contexts` | `query`, optional `max_items`, `budget_bytes`, `required_keys` and `ttl_seconds`. Required keys resolve team-visible memory and preserve an explicit unavailable slot. Returns items and a context generation. The budget covers the canonical JSON items array. |
@@ -63,13 +66,15 @@ Send `Authorization: Bearer <member-token>` and JSON to
 Private is the default scope. `team` is visible to all members of the workspace.
 `role:reviewer`, for example, is available to members issued a credential with
 `member WORKSPACE PRINCIPAL --role reviewer`. A member can publish to their own
-role, the team, or their private scope. Derived memories can use team material
-and sources and dependencies within that same audience. Administrators can
-moderate shared evidence and read content available to their own role.
+role, the team, their private scope, or any `room:<id>` they belong to. The
+legacy `team` scope keeps its workspace-wide behavior. The explicit `room:team`
+scope follows membership in the default room. Independent rooms can have
+different current versions for the same key. Derived room memories can use
+team material and sources or dependencies within their own room.
 
 Each request derives the workspace, principal and role from the registered
-credential. If the role changes, rebuild existing contexts on HTTP 410
-`context_role_changed`. An optional `Idempotency-Key` deduplicates retries of
+credential. A role or room membership change invalidates existing contexts.
+Rebuild on HTTP 410 `context_audience_changed`. An optional `Idempotency-Key` deduplicates retries of
 the exact request. Replayed receipts are checked against current access.
 
 ## Import a QuoteMem quote
@@ -164,13 +169,22 @@ Task and artifact records currently use workspace-wide visibility.
 An operator can provision a group in one transaction.
 
 ```sh
-quotemem-team --db team.sqlite3 join demo --members alice:member bob:member --url http://127.0.0.1:8770
+quotemem-team --db team.sqlite3 join demo --members alice:admin bob:member --url http://127.0.0.1:8770
 ```
 
 The command prints one JSON line per participant with a new token and a DSH
 stdio MCP configuration. Give each participant only their own line through a
 private channel. The configured `quotemem-team-mcp` executable must be on the
 participant's local PATH. A conflicting principal rolls the entire batch back.
+
+Operators can use the same room permissions through the CLI.
+
+```sh
+quotemem-team --db team.sqlite3 room-create demo alice backend
+quotemem-team --db team.sqlite3 room-add demo alice backend bob
+quotemem-team --db team.sqlite3 room-list demo bob
+quotemem-team --db team.sqlite3 room-remove demo alice backend bob
+```
 
 Start the HTTP service, then configure the host to launch the stdio bridge
 with a separate member credential per Agent:
@@ -190,7 +204,7 @@ over stdio and does not edit the host's model prompt.
 
 Run `python3 -m examples.five_minutes` to provision five disposable clients and
 check visibility, indistinguishable errors, cascading withdrawal and private
-isolation. This stage exercises those four checks using a legacy role audience.
+isolation in a project room.
 
 Run `python3 -m examples.benchmark_validate_checkpoint` to compare warm
 validation after 0, 130 and 1,000 unrelated writes. The first check after a

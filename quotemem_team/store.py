@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 from uuid import uuid4
 
-from . import journal
+from . import journal, rooms
 from .migrations import migrate
 from .search import rank, selected_cutoff, terms
 from .visibility import BLOCKED_TASKS, permits_derivation, role_scope, scoped, visible_sql
@@ -37,6 +37,15 @@ def encode(value):
 
 def digest(value):
     return sha256(encode(value).encode()).hexdigest()
+
+
+def write_scope(db, actor, body):
+    scope = body.get("scope", "private")
+    if isinstance(scope, str) and scope.startswith("room:"):
+        rooms.require_member(db, actor, rooms.room_id(scope[5:]))
+    elif scope not in ("private", "team", role_scope(actor)):
+        raise Problem(422, "invalid_scope")
+    return scope
 
 
 def context_memory(row):
@@ -169,11 +178,15 @@ class Store:
             raise Problem(422, "invalid_role")
         token = secrets.token_urlsafe(32)
         with self.transaction(write=True) as db:
+            existing = db.execute("SELECT 1 FROM members WHERE workspace=? AND principal=?",
+                                  (workspace, principal)).fetchone()
             db.execute(
                 "INSERT INTO members VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(workspace,principal) DO UPDATE SET token_hash=excluded.token_hash,role=excluded.role",
                 (workspace, principal, sha256(token.encode()).hexdigest(), role),
             )
+            if existing is None:
+                rooms.enroll_team(db, workspace, principal)
         return token
 
     def join(self, workspace, members):
@@ -195,6 +208,7 @@ class Store:
                 )
                 if not inserted.rowcount:
                     raise Problem(409, "member_already_exists")
+                rooms.enroll_team(db, workspace, principal)
         return entries
 
     def revoke_member(self, workspace, principal):
@@ -238,9 +252,7 @@ class Store:
     def evidence(db, actor, body):
         quote = text(body.get("quote"), 4000)
         source = text(body.get("source"), 1024)
-        scope = body.get("scope", "private")
-        if scope not in ("private", "team", role_scope(actor)):
-            raise Problem(422, "invalid_scope")
+        scope = write_scope(db, actor, body)
         ref = uuid4().hex
         db.execute(
             "INSERT INTO evidence(id,workspace,owner,scope,quote,source) VALUES (?,?,?,?,?,?)",
@@ -307,11 +319,13 @@ class Store:
     @staticmethod
     def require_evidence_owner(db, actor, evidence_id):
         row = db.execute(
-            "SELECT owner,scope FROM evidence WHERE workspace=? AND id=?",
-            (actor["workspace"], evidence_id),
+            "SELECT e.owner,e.scope FROM evidence e WHERE e.workspace=:workspace AND e.id=:id "
+            "AND (substr(e.scope,1,5)<>'room:' OR " + visible_sql("e") + ")",
+            {**scoped(actor), "id": evidence_id},
         ).fetchone()
         if not row or not (
-            (row["owner"] == actor["principal"] and row["scope"] in ("private", "team", role_scope(actor)))
+            (row["owner"] == actor["principal"] and (row["scope"] in ("private", "team", role_scope(actor))
+                                                    or row["scope"].startswith("room:")))
             or (row["scope"] != "private" and actor["role"] == "admin")
         ):
             raise Problem(404, "not_found")
@@ -342,9 +356,7 @@ class Store:
 
             lesson = validate(lesson)
         evidence_id = text(body.get("evidence_id"), 64)
-        scope = body.get("scope", "private")
-        if scope not in ("private", "team", role_scope(actor)):
-            raise Problem(422, "invalid_scope")
+        scope = write_scope(db, actor, body)
         evidence = db.execute(
             "SELECT e.scope FROM evidence e WHERE e.workspace=:workspace AND e.id=:id AND e.withdrawn=0 "
             "AND " + visible_sql("e"), {**scoped(actor), "id": evidence_id},
@@ -490,22 +502,24 @@ class Store:
                        (ref, limit, encode(selected_cutoff(query, items, limit))))
         expires = time.time() + retention
         db.execute("INSERT INTO context_expiry VALUES (?,?)", (ref, expires))
-        db.execute("INSERT INTO context_roles VALUES (?,?)", (ref, actor["role"]))
+        db.execute("INSERT INTO context_audience VALUES (?,?,?)",
+                   (ref, actor["role"], digest(rooms.audience(db, actor))))
         journal.record_check(db, ref, journal.watermark(db, actor["workspace"]))
         return {"context_id": ref, "generation": 1, "items": items, "expires_at": expires}
 
     @classmethod
     def check(cls, db, actor, ref, body, *, refresh):
         context = db.execute(
-            "SELECT c.*,r.role AS context_role FROM contexts c LEFT JOIN context_roles r ON r.id=c.id "
+            "SELECT c.*,r.role AS context_role,r.rooms AS context_rooms FROM contexts c "
+            "LEFT JOIN context_audience r ON r.id=c.id "
             "WHERE c.id=? AND c.workspace=? AND c.owner=?",
             (ref, actor["workspace"], actor["principal"]),
         ).fetchone()
         if not context:
             raise Problem(404, "not_found")
-        saved_role = context["context_role"]
-        if saved_role is not None and saved_role != actor["role"]:
-            raise Problem(410, "context_role_changed")
+        if (context["context_role"] != actor["role"]
+                or context["context_rooms"] != digest(rooms.audience(db, actor))):
+            raise Problem(410, "context_audience_changed")
         expiry = db.execute("SELECT expires_at FROM context_expiry WHERE id=?", (ref,)).fetchone()
         if expiry is not None and expiry["expires_at"] <= time.time():
             raise Problem(410, "context_expired")
@@ -526,7 +540,7 @@ class Store:
         required_keys = json.loads(key_row["keys"]) if key_row else []
         previous_order = json.loads(context["revision_ids"])
         previous = set(previous_order)
-        if saved_role is not None and not journal.needs_selection(
+        if not journal.needs_selection(
             db, actor, ref, task_id, context["query"], previous, cutoff, required_keys,
         ):
             if not refresh:
@@ -549,8 +563,6 @@ class Store:
         if ranking is not None:
             db.execute("UPDATE context_rank_limits SET cutoff=? WHERE context_id=?",
                        (encode(selected_cutoff(context["query"], items, limit)), ref))
-        if saved_role is None:
-            db.execute("INSERT INTO context_roles VALUES (?,?)", (ref, actor["role"]))
         journal.record_check(db, ref, journal.watermark(db, actor["workspace"]))
         return {"context_id": ref, "base_generation": generation,
                 "generation": generation + int(changed),
@@ -575,12 +587,14 @@ class Store:
         try:
             with self.transaction(write=True, timeout=0.05) as db:
                 context = db.execute(
-                    "SELECT 1 FROM contexts c JOIN context_roles r ON r.id=c.id "
+                    "SELECT 1 FROM contexts c JOIN context_audience r ON r.id=c.id "
                     "JOIN members m ON m.workspace=c.workspace AND m.principal=c.owner "
                     "LEFT JOIN context_expiry e ON e.id=c.id WHERE c.id=? AND c.workspace=? "
-                    "AND c.owner=? AND c.generation=? AND r.role=? AND m.role=r.role AND m.token_hash IS NOT NULL "
+                    "AND c.owner=? AND c.generation=? AND r.role=? AND r.rooms=? AND m.role=r.role "
+                    "AND m.token_hash IS NOT NULL "
                     "AND (e.expires_at IS NULL OR e.expires_at>?)",
-                    (ref, actor["workspace"], actor["principal"], generation, actor["role"], time.time()),
+                    (ref, actor["workspace"], actor["principal"], generation, actor["role"],
+                     digest(rooms.audience(db, actor)), time.time()),
                 ).fetchone()
                 if context:
                     journal.record_check(db, ref, sequence)

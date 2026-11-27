@@ -8,8 +8,8 @@ import tempfile
 import time
 from collections import Counter
 
-from quotemem_team import journal
-from quotemem_team.store import Store
+from quotemem_team import journal, rooms
+from quotemem_team.store import Problem, Store
 
 
 class ReplayStore(Store):
@@ -41,6 +41,9 @@ class Workload:
         self.heads = {}
         self.sources = {}
         self.restricted_versions = {}
+        self.room_versions = set()
+        self.room_readers = {"alice", "bob"}
+        self.admin = {**principal("operator"), "role": "admin"}
 
     def publish(self, db, actor, scope, key, assertion):
         owner = actor["principal"]
@@ -58,6 +61,8 @@ class Workload:
         self.sources[source] = actor, revision, scope
         if scope == "private":
             self.restricted_versions[revision] = owner
+        elif scope == "room:backend":
+            self.room_versions.add(revision)
 
     def apply(self, db, step):
         if step == 3:
@@ -71,6 +76,14 @@ class Workload:
         if step % 41 == 0:
             journal.compact(db, "replay", keep=0)
             return "journal_compacted"
+        if step % 31 == 0:
+            if "bob" in self.room_readers:
+                rooms.set_member(db, self.admin, "backend", "bob", "remove")
+                self.room_readers.remove("bob")
+            else:
+                rooms.set_member(db, self.admin, "backend", "bob", "member")
+                self.room_readers.add("bob")
+            return "room_membership"
         if step % 17 == 0 and self.sources:
             # Prefer active sources so restrictions test selection as well as history.
             restrict = step % 2 == 1
@@ -87,8 +100,8 @@ class Workload:
                 self.store.withdraw(db, actor, source)
                 return "withdraw"
         writer = principal(self.random.choice(["alice", "bob", "carol"]))
-        scope = self.random.choice(["team", "team", "private"])
-        if scope == "team":
+        scope = self.random.choice(["team", "team", "private", "room:backend"])
+        if scope != "private":
             writer = principal("alice")
         key = f"{scope}-{writer['principal']}-{self.random.randrange(48):02}"
         assertion = self.random.choice(["release migration", "research methods", "approval", "inventory"])
@@ -105,12 +118,17 @@ def replay(seed, rounds):
     with tempfile.TemporaryDirectory() as directory:
         store = ReplayStore(directory + "/workspace.sqlite3")
         workload = Workload(store, seed)
+        store.join("replay", ["operator:admin", "alice:member", "bob:member", "carol:member"])
         with store.transaction(write=True) as db:
+            rooms.create(db, workload.admin, {"room_id": "backend"})
+            for member in sorted(workload.room_readers):
+                rooms.set_member(db, workload.admin, "backend", member, "member")
             views = [store.build(db, actor, selector) for actor, selector in READERS]
         last_sequence = 0
         for step in range(1, rounds + 1):
             with store.transaction(write=True) as db:
-                writes[workload.apply(db, step)] += 1
+                event = workload.apply(db, step)
+                writes[event] += 1
             with store.transaction(write=True) as db:
                 sequence = journal.watermark(db, "replay")
                 for (actor, selector), view in zip(READERS, views):
@@ -123,15 +141,30 @@ def replay(seed, rounds):
                     oracle_ms.append((time.perf_counter_ns() - start) / 1e6)
                     prior = store.selections
                     start = time.perf_counter_ns()
-                    delta = store.check(db, actor, ref, {"generation": generation}, refresh=True)
+                    audience_changed = event == "room_membership" and actor["principal"] == "bob"
+                    try:
+                        delta = store.check(db, actor, ref, {"generation": generation}, refresh=True)
+                    except Problem as error:
+                        if not audience_changed or (error.status, error.code) != (410, "context_audience_changed"):
+                            raise
+                        rebuilt = store.build(db, actor, selector)
+                        actual = rebuilt["items"]
+                        view.update(rebuilt)
+                        checks["audience_rebuilds"] += 1
+                        signaled = expected != before
+                        by_id = {item["revision_id"]: item for item in actual}
+                    else:
+                        if audience_changed:
+                            raise AssertionError(f"seed={seed} step={step}: a stale audience handle was accepted")
+                        by_id = {item["revision_id"]: item for item in before}
+                        for revision in delta["remove"]:
+                            del by_id[revision]
+                        by_id.update((item["revision_id"], item) for item in delta["upsert"])
+                        actual = [by_id[revision] for revision in delta["order"]]
+                        signaled = delta["generation"] != generation
+                        view.update(generation=delta["generation"], items=actual)
                     refresh_ms.append((time.perf_counter_ns() - start) / 1e6)
-                    by_id = {item["revision_id"]: item for item in before}
-                    for revision in delta["remove"]:
-                        del by_id[revision]
-                    by_id.update((item["revision_id"], item) for item in delta["upsert"])
-                    actual = [by_id[revision] for revision in delta["order"]]
                     changed = expected != before
-                    signaled = delta["generation"] != generation
                     checks["freshness_misses"] += changed and not signaled
                     checks["unnecessary_refreshes"] += signaled and not changed
                     checks["different_output"] += actual != expected or len(by_id) != len(actual)
@@ -142,10 +175,11 @@ def replay(seed, rounds):
                     # The authorization fixture is independent of the selection oracle.
                     forbidden = {revision for revision, owner in workload.restricted_versions.items()
                                  if owner != actor["principal"]}
+                    if actor["principal"] not in workload.room_readers:
+                        forbidden.update(workload.room_versions)
                     if forbidden:
                         checks["reads_with_forbidden_revisions"] += 1
                         checks["unauthorized_outputs"] += bool(forbidden & by_id.keys())
-                    view.update(generation=delta["generation"], items=actual)
                     if any(checks[key] for key in (
                         "freshness_misses", "unnecessary_refreshes", "different_output", "unauthorized_outputs",
                     )):

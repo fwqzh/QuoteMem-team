@@ -74,7 +74,7 @@ def main():
             thread.start()
             try:
                 url = f"http://127.0.0.1:{server.server_port}"
-                members = "alice:backend bob:backend carol:member dana:member eve:member".split()
+                members = "alice:admin bob:member carol:member dana:member eve:member".split()
                 joined = subprocess.check_output([sys.executable, "-m", "quotemem_team", "--db", db, "join",
                                                   "demo", "--url", url, "--members", *members], text=True, timeout=10)
                 clients = {}
@@ -95,7 +95,10 @@ def main():
                     clients[identity["principal"]] = WorkspaceClient(url, "demo", entry["token"])
                 assert len(clients) == 5
                 print("Five independently configured MCP bridges authenticated.")
-                check_scope(clients["alice"], clients["bob"], clients["carol"], "role:backend")
+                alice, bob, outsider = (clients[name] for name in ("alice", "bob", "carol"))
+                alice.post("rooms", {"room_id": "backend"})
+                alice.post("rooms/backend/members", {"principal": "bob", "role": "member"})
+                check_scope(alice, bob, outsider, "room:backend")
             finally:
                 server.shutdown()
                 thread.join()

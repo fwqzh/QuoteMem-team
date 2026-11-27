@@ -12,10 +12,14 @@ def scoped(actor):
 
 def visible_sql(alias):
     return (f"({alias}.scope='team' OR {alias}.scope=:role_scope "
-            f"OR ({alias}.scope='private' AND {alias}.owner=:owner))")
+            f"OR ({alias}.scope='private' AND {alias}.owner=:owner) "
+            f"OR (substr({alias}.scope,1,5)='room:' AND EXISTS (SELECT 1 FROM room_members room_access "
+            f"WHERE room_access.workspace={alias}.workspace AND room_access.room_id=substr({alias}.scope,6) "
+            "AND room_access.principal=:owner)))")
 
 
 def permits_derivation(target_scope, source_scope):
+    """Workspace-wide inputs can narrow; room inputs stay in their exact room."""
     return source_scope == "team" or target_scope == source_scope
 
 
