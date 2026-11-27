@@ -15,8 +15,8 @@ model-behavior results.
 | T7 Runtime interoperability | A separate stdio MCP writer changes shared state between two real Pi model requests. Pi receives exactly one current block. Stale generation rejection and adapter failure behavior are covered. | Real validation of other optional host adapters. |
 | T8 Top-K replacement | Exact cutoff reuse for later insertions and full selection fallback after a selected item is removed. | Retained candidate-buffer refill and exhaustion proof in the service. |
 | T9 Guarded writes | Completed prerequisites checked inside task commit. | General registered predicates, authorized aggregates, both concurrency orders. |
-| T10 Restrict then replace | History and evidence routes enforce current authorization; existing contexts are refreshed. | Systematic concurrent privilege-transition interleavings. |
-| T11 Shared workspace | Independent clients exchange task and artifact versions. | Actual multi-machine deployment and external artifact resolution drill. |
+| T10 Restrict then replace | History and evidence routes enforce current authorization; existing contexts are refreshed. A disabled credential cannot refresh an existing context or write. Rotation preserves the principal's private state. | Systematic concurrent privilege-transition interleavings. |
+| T11 Shared workspace | Independent clients exchange task and artifact versions. A local Caddy process accepts separately credentialed clients over verified TLS, including a separate MCP process. | Separate physical machines and external artifact resolution drill. |
 | T12 Task reassignment | Generation and expiring assignment lease fence stale contributions before and after takeover. | External connector delay and lifecycle test. |
 | T13 Independent contributions | Separate tasks commit concurrently without rejecting an unrelated update. | Workload-level baseline comparison. |
 | T14 Combined conflict | Conflicting artifact heads rejected transactionally. Explicit retirement clears dependents and affected task memories. | Verified multi-artifact replacement as one composite operation. |

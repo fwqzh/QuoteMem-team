@@ -27,9 +27,9 @@ kill "$TEAM_PID"
 ```
 
 Use `--db /path/to/file` before the subcommand to select a different database.
-The server listens on loopback. The `member` command issues a new credential and
-invalidates any previous credential for that principal. Treat it as a local
-administrator operation. The demo uses synthetic quotes and a fresh database.
+The server listens on loopback. The demo uses synthetic quotes and a fresh
+database. For clients on other machines, follow the
+[single-node HTTPS deployment guide](docs/deployment.md).
 
 ## HTTP API
 
@@ -136,7 +136,8 @@ with a separate member credential per Agent:
 TEAM_WORKSPACE=demo TEAM_TOKEN="$ALICE_TOKEN" python3 -m quotemem_team.mcp
 ```
 
-Set `TEAM_URL` to a custom loopback HTTP or HTTPS endpoint as needed. The bridge
+Set `TEAM_URL` to a custom loopback HTTP or HTTPS endpoint as needed. Set
+`TEAM_CA_FILE` to a PEM certificate bundle if the site uses a private CA. The bridge
 uses the same workspace API and offers memory, context and task tools. Keep
 watching and applying context changes in the host; the bridge carries tools
 over stdio and does not edit the host's model prompt.

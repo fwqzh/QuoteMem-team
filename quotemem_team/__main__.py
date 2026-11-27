@@ -149,6 +149,9 @@ def main():
     member.add_argument("workspace")
     member.add_argument("principal")
     member.add_argument("--role", choices=["member", "admin"], default="member")
+    revoke = commands.add_parser("revoke-member", help="Disable a principal's workspace credential")
+    revoke.add_argument("workspace")
+    revoke.add_argument("principal")
     import_quote = commands.add_parser("import-quote", help="Import an exact QuoteMem revision")
     for name in ("workspace", "principal", "user_id", "memory_id", "revision_id"):
         import_quote.add_argument(name)
@@ -174,12 +177,15 @@ def main():
     store = Store(args.db)
     if args.command == "member":
         print(store.member(args.workspace, args.principal, args.role))
+    elif args.command == "revoke-member":
+        print(encode({"revoked": store.revoke_member(args.workspace, args.principal)}))
     elif args.command == "import-quote":
         try:
             quote = read_quote(args.url, args.user_id, args.memory_id, args.revision_id, args.index)
             with store.transaction(write=True) as db:
                 actor = db.execute(
-                    "SELECT workspace,principal,role FROM members WHERE workspace=? AND principal=?",
+                    "SELECT workspace,principal,role FROM members "
+                    "WHERE workspace=? AND principal=? AND token_hash IS NOT NULL",
                     (args.workspace, args.principal),
                 ).fetchone()
                 if actor is None:

@@ -16,7 +16,8 @@ export default function configure(pi) {
       !(endpoint.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname))) {
     throw new Error("QuoteMem-team requires HTTPS or loopback HTTP");
   }
-  if (endpoint.search || endpoint.hash || !/^[\w.-]+$/.test(workspace) || [".", ".."].includes(workspace)) {
+  if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
+      !/^[\w.-]+$/.test(workspace) || [".", ".."].includes(workspace)) {
     throw new Error("Invalid QuoteMem-team endpoint or workspace");
   }
   const base = `${endpoint.href.replace(/\/$/, "")}/v1/workspaces/${workspace}`;

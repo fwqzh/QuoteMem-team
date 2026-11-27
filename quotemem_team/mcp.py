@@ -3,10 +3,11 @@
 import json
 import os
 import re
+import ssl
 import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
-from urllib.request import Request, build_opener
+from urllib.request import HTTPSHandler, Request, build_opener
 
 from .quotemem import NoRedirect
 from .store import encode
@@ -63,16 +64,25 @@ def list_tools():
 
 
 class Bridge:
-    def __init__(self, url, workspace, token):
+    def __init__(self, url, workspace, token, ca_file=None):
         parsed = urlsplit(url)
         if parsed.scheme != "https" and (
             parsed.scheme != "http" or parsed.hostname not in {"localhost", "127.0.0.1", "::1"}
         ):
             raise ValueError("Use HTTPS or a loopback HTTP service")
-        if parsed.query or parsed.fragment or not re.fullmatch(r"[\w.-]+", workspace) or workspace in {".", ".."}:
+        if (not parsed.hostname or parsed.username is not None or parsed.query or parsed.fragment
+                or not re.fullmatch(r"[\w.-]+", workspace, re.ASCII) or workspace in {".", ".."}):
             raise ValueError("Invalid endpoint or workspace")
         self.base = f"{url.rstrip('/')}/v1/workspaces/{quote(workspace, safe='')}"
         self.token = token
+        if ca_file:
+            if parsed.scheme != "https":
+                raise ValueError("TEAM_CA_FILE requires HTTPS")
+            context = ssl.create_default_context()
+            context.load_verify_locations(cafile=ca_file)
+            self.opener = build_opener(NoRedirect(), HTTPSHandler(context=context))
+        else:
+            self.opener = build_opener(NoRedirect())
 
     def call(self, params):
         name = params.get("name")
@@ -98,7 +108,7 @@ class Bridge:
         request = Request(f"{self.base}/{route}", encode(args).encode(), headers, method="POST")
         failed = False
         try:
-            with build_opener(NoRedirect()).open(request, timeout=10) as response:
+            with self.opener.open(request, timeout=10) as response:
                 data = json.load(response)
         except HTTPError as error:
             with error:
@@ -163,10 +173,15 @@ def run(bridge, source, destination):
 
 def main():
     try:
+        workspace, token = os.environ["TEAM_WORKSPACE"], os.environ["TEAM_TOKEN"]
         bridge = Bridge(os.environ.get("TEAM_URL", "http://127.0.0.1:8770"),
-                        os.environ["TEAM_WORKSPACE"], os.environ["TEAM_TOKEN"])
-    except (KeyError, ValueError):
-        sys.exit("Set TEAM_WORKSPACE and TEAM_TOKEN for a valid QuoteMem-team endpoint")
+                        workspace, token, os.environ.get("TEAM_CA_FILE"))
+    except KeyError:
+        sys.exit("Set TEAM_WORKSPACE and TEAM_TOKEN")
+    except ValueError:
+        sys.exit("Check TEAM_URL, TEAM_WORKSPACE and TEAM_CA_FILE")
+    except OSError:
+        sys.exit("Could not load the CA certificate in TEAM_CA_FILE")
     run(bridge, sys.stdin, sys.stdout)
 
 

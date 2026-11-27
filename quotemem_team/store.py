@@ -158,6 +158,14 @@ class Store:
             )
         return token
 
+    def revoke_member(self, workspace, principal):
+        with self.transaction(write=True) as db:
+            return bool(db.execute(
+                "UPDATE members SET token_hash=NULL "
+                "WHERE workspace=? AND principal=? AND token_hash IS NOT NULL",
+                (workspace, principal),
+            ).rowcount)
+
     @staticmethod
     def prune_contexts(db):
         return db.execute("DELETE FROM contexts WHERE id IN "

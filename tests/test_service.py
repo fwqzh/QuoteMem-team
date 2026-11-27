@@ -60,6 +60,21 @@ class WorkspaceTest(unittest.TestCase):
         return self.post(actor, "memories", {"key": key, "assertion": assertion,
                                              "evidence_id": source, "scope": scope, **fields})
 
+    def test_revoke_and_rotate_workspace_credentials(self):
+        source = self.source(self.alice, "private")
+        context = self.post(self.alice, "contexts", {"query": "migration"})
+        route = f"contexts/{context['context_id']}/refresh"
+        version = {"generation": context["generation"]}
+        self.assertTrue(self.store.revoke_member("project", "alice"))
+        self.assertFalse(self.store.revoke_member("project", "alice"))
+        self.post(self.alice, route, version, status=401)
+        self.post(self.alice, "evidence", {"quote": "more", "source": "log"}, status=401)
+        self.post(self.bob, route, version, status=404)
+        new_token = self.store.member("project", "alice", "member")
+        self.post(new_token, route, version)
+        self.post(new_token, f"evidence/{source}/read", {})
+        self.post(self.alice, route, version, status=401)
+
     def test_new_candidate_refresh_and_private_data(self):
         visible = self.source(self.alice)
         self.memory(self.alice, visible, "db", "migration")
