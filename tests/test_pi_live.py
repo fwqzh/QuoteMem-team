@@ -20,6 +20,69 @@ from quotemem_team.store import Store
 
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "adapters/pi/connect.sh"
+SHARE_PROMPT = "Share a migration handoff observation."
+READ_PROMPT = "What is the migration handoff?"
+
+
+def expect_terminal(master, output, marker, offset=0):
+    deadline = time.monotonic() + 15
+    while marker not in output[offset:]:
+        timeout = max(0, deadline - time.monotonic())
+        if not select.select([master], [], [], timeout)[0]:
+            raise AssertionError(f"Missing terminal output {marker!r}")
+        chunk = os.read(master, 4096)
+        if not chunk:
+            raise AssertionError(f"Terminal closed while waiting for {marker!r}")
+        output.extend(chunk)
+
+
+class PiTerminal:
+    def __init__(self, stack, root, model, endpoint, credential, first_prompt):
+        import termios
+
+        self.profile = root / "agent"
+        self.profile.mkdir(parents=True)
+        self.model_config = self.profile / "models.json"
+        self.model_config.write_text(json.dumps({"providers": {"local": {
+            "baseUrl": f"{model}/v1", "api": "openai-completions", "apiKey": "fixture",
+            "models": [{"id": "fixture"}],
+        }}}))
+        self.original_model = self.model_config.read_bytes()
+        self.output = bytearray()
+        self.master, slave = os.openpty()
+        stack.callback(os.close, self.master)
+        env = {"HOME": str(root), "PATH": os.environ["PATH"], "TERM": "xterm-256color",
+               "PI_OFFLINE": "1", "PI_BIN": os.environ["PI_BIN"], "PI_CODING_AGENT_DIR": str(self.profile)}
+        try:
+            termios.tcsetwinsize(slave, (32, 150))
+            self.process = subprocess.Popen(
+                [LAUNCHER, "--no-extensions", "--no-session", "--no-mcp", "--provider", "local",
+                 "--model", "fixture", "--no-tools", "--tools", "memory_share", first_prompt],
+                env=env, cwd=root, stdin=slave, stdout=slave, stderr=slave,
+            )
+        finally:
+            os.close(slave)
+        stack.callback(self.close)
+        for prompt, value in ((b"Workspace URL", endpoint), (b"Workspace name", "demo"),
+                              (b"Device credential", credential)):
+            self.expect(prompt)
+            os.write(self.master, value.encode() + b"\n")
+
+    def expect(self, marker, offset=0):
+        expect_terminal(self.master, self.output, marker, offset)
+
+    def send(self, line):
+        offset = len(self.output)
+        os.write(self.master, line.encode() + b"\r")
+        return offset
+
+    def close(self):
+        self.process.terminate()
+        try:
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait(timeout=5)
 
 
 @unittest.skipUnless(os.name == "posix", "the shell launcher needs a POSIX terminal")
@@ -41,11 +104,7 @@ class PiLauncherTest(unittest.TestCase):
             with subprocess.Popen([LAUNCHER], env=env, stdin=slave, stdout=slave, stderr=slave) as process:
                 try:
                     transcript = bytearray()
-                    deadline = time.monotonic() + 5
-                    while b"Device credential " not in transcript:
-                        ready, _, _ = select.select([master], [], [], max(0, deadline - time.monotonic()))
-                        self.assertTrue(ready, "launcher did not show the device credential prompt")
-                        transcript.extend(os.read(master, 4096))
+                    expect_terminal(master, transcript, b"Device credential ")
                     self.assertFalse(termios.tcgetattr(slave)[3] & termios.ECHO)
                     os.write(master, b"test-device-credential\n")
                     self.assertEqual(process.wait(timeout=5), 0)
@@ -58,15 +117,12 @@ class PiLauncherTest(unittest.TestCase):
                         process.kill()
 
 
-@unittest.skipUnless(os.environ.get("PI_BIN"), "set PI_BIN to run against a real Pi executable")
+@unittest.skipUnless(os.name == "posix" and os.environ.get("PI_BIN"),
+                     "set PI_BIN to run against a real Pi executable in a POSIX terminal")
 class LivePiTest(unittest.TestCase):
-    def test_pi_replaces_context_between_model_requests(self):
-        pi = os.environ["PI_BIN"]
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        root = Path(folder.name).resolve()
-        config = root / "pi"
-        config.mkdir()
+    def test_two_pi_terminals_share_confirm_and_refresh(self):
+        stack = self.enterContext(ExitStack())
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
         store = Store(root / "team.sqlite3")
         writer = store.member("demo", "author", "member")
         reader = store.member("demo", "reader", "member")
@@ -102,7 +158,7 @@ class LivePiTest(unittest.TestCase):
                     }]}
                     finish = "tool_calls"
                 else:
-                    delta = {"role": "assistant", "content": "complete"}
+                    delta = {"role": "assistant", "content": f"Fixture response {len(requests)}"}
                     finish = "stop"
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -136,18 +192,8 @@ class LivePiTest(unittest.TestCase):
         provider = self.start(Model)
         listed = call_mcp(reader, "room_list", {})
         self.assertEqual([(item["room_id"], item["role"]) for item in listed["items"]], [(room, "member")])
-        (config / "models.json").write_text(json.dumps({"providers": {"local": {
-            "baseUrl": f"{provider}/v1", "api": "openai-completions", "apiKey": "fixture",
-            "models": [{"id": "fixture"}],
-        }}}))
-        run = subprocess.run(
-            [LAUNCHER, "--no-extensions", "--no-session", "--no-mcp", "--provider", "local",
-             "--model", "fixture", "-p", "Share a migration handoff observation."],
-            env={**os.environ, "PI_CODING_AGENT_DIR": str(config), "TEAM_URL": team,
-                 "TEAM_WORKSPACE": "demo", "TEAM_TOKEN": reader, "PI_BIN": pi},
-            cwd=root, text=True, capture_output=True, timeout=25,
-        )
-        case.assertEqual(run.returncode, 0, run.stderr)
+        publisher = PiTerminal(stack, root / "publisher", provider, team, reader, SHARE_PROMPT)
+        publisher.expect(b"Fixture response 2")
         self.assertEqual(len(requests), 2)
         self.assertIn("FIRST_VALUE", json.dumps(requests[0]))
         encoded_second = json.dumps(requests[1])
@@ -158,17 +204,37 @@ class LivePiTest(unittest.TestCase):
         self.assertEqual(len(managed), 1)
         self.assertIn("pending_publication", managed[0])
         self.assertIn("PENDING_VALUE", managed[0])
-        recipient = WorkspaceClient(team, "demo", writer)
-        before = recipient.post("contexts", {"query": "migration"})
-        self.assertNotIn("PENDING_VALUE", json.dumps(before))
         with store.transaction() as db:
             pending = db.execute("SELECT v.id,v.state FROM publication_versions v "
                                  "JOIN publications p ON p.id=v.publication_id "
                                  "WHERE p.key='handoff'").fetchone()
         self.assertEqual(pending["state"], "proposed")
-        call_mcp(reader, "memory_confirm", {"version_id": pending["id"], "operation_id": "manual-probe"})
-        after = recipient.post(f"contexts/{before['context_id']}/refresh", {"generation": before["generation"]})
-        self.assertIn("PENDING_VALUE", json.dumps(after["upsert"]))
+        version_id = pending["id"]
+        confirm_command = f"/team-confirm {version_id}"
+        publisher.expect(confirm_command.encode())
+
+        recipient = PiTerminal(stack, root / "recipient", provider, team, writer, READ_PROMPT)
+        recipient.expect(b"Fixture response 3")
+        self.assertNotIn("PENDING_VALUE", json.dumps(requests[2]))
+
+        publisher.expect(b"Publication confirmed.", publisher.send(confirm_command))
+        self.assertEqual(len(requests), 3, "confirmation must be handled as a terminal command")
+        recipient.expect(b"Fixture response 4", recipient.send(READ_PROMPT))
+        self.assertIn("PENDING_VALUE", json.dumps(requests[3]))
+        self.assertIn(version_id, json.dumps(requests[3]))
+
+        client = WorkspaceClient(team, "demo", reader)
+        client.post(f"publications/{version_id}/withdraw", {})
+        recipient.expect(b"Fixture response 5", recipient.send(READ_PROMPT))
+        self.assertNotIn("PENDING_VALUE", json.dumps(requests[4]))
+        self.assertIn("SECOND_VALUE", json.dumps(requests[4]))
+        self.assertEqual(len(requests), 5)
+
+        for terminal, credential in ((publisher, reader), (recipient, writer)):
+            self.assertNotIn(credential.encode(), terminal.output)
+            self.assertEqual(terminal.model_config.read_bytes(), terminal.original_model)
+            for config in terminal.profile.glob("*.json"):
+                self.assertNotIn(credential.encode(), config.read_bytes())
 
     def start(self, handler_class):
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler_class)

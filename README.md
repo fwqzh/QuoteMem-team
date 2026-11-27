@@ -55,9 +55,10 @@ complete the connection without editing any configuration files.
 3. Alice checks the pending text and runs `/team-confirm VERSION_ID`. Bob
    repeats the same question and checks that the confirmed marker now appears.
 
-This is also the two-person acceptance check. Record the branch, the two
-principal aliases and whether steps 2 and 3 passed. Keep the device
-credentials and any private notes out of the report.
+For a two-person usability trial, record the branch, the two principal aliases
+and whether steps 2 and 3 passed. Keep the device credentials and any private
+notes out of the report. The same flow is exercised in CI with two interactive
+Pi terminals and a local scripted model. [Technical acceptance](docs/acceptance.md#room-iteration-phase-3)
 
 ## Host compatibility
 

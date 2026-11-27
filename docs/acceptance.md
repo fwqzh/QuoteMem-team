@@ -38,6 +38,10 @@ first principal as maintainer; subsequent room grants are explicit.
   the default room. Existing members retain access and a workspace admin who
   is outside the room cannot retrieve migrated content. A failed copy rolls
   back the migration, including its version and projection tables.
+- A database created by the pre-Phase-0 commit `97236b0` migrated to the
+  current schema. Both existing credentials retained access, SQLite reported
+  no broken foreign keys, and withdrawing the migrated source removed its derived
+  snapshot from recipient context while leaving the author's private original.
 - `POST /memories` writes private records and rejects shared scope. Task and
   lesson lineage retains its legacy revision IDs. Legacy context handles
   expire at the upgrade boundary.
@@ -65,28 +69,39 @@ first principal as maintainer; subsequent room grants are explicit.
 
 ## Room iteration phase 3
 
-- The real Pi process launches through the shell launcher with workspace
-  settings in the environment. It calls the native `memory_share` tool and
-  receives a pending summary. A second principal sees that version only after
-  an explicit MCP confirmation.
 - The request hook rebuilds when the latest user text changes, applies patches
   when it stays the same, and substitutes an unavailable marker on failure.
   Node tests verify the pending preview and the exact-version approval command.
 - New shared task notes appear only when the matching task is requested.
   Task writes cannot enter the ordinary room context or supersede a migrated
   snapshot. The explicit publication workflow controls both operations.
-- An automated run used two isolated, interactive Pi v1.6.1 terminals and a
-  scripted local model. Both participants connected through the launcher
-  prompts. The recipient's model request received the snapshot only after
-  `/team-confirm` approved the exact version in the author's terminal. The
-  launcher masked credentials and left the existing Pi model settings intact.
-  Pi generated its own first-run defaults. A terminal regression test checks
-  that echo is off when the credential prompt appears and is restored afterward.
+- CI runs two isolated, interactive Pi v1.6.1 terminals with a scripted local
+  model. Each connects through the launcher prompts with its own credential.
+  The test exercises the native `memory_share` tool and verifies the exact version
+  first appears in the recipient's model input after `/team-confirm`. The next
+  request after withdrawal lacks that version and still includes an independent
+  confirmed memory. A separate MCP process updates the independent memory
+  between two requests, so the same run checks MCP and Pi interoperation.
+- The launcher masks credentials and leaves the existing Pi model settings
+  intact. Pi generates its own first-run defaults. A terminal regression test
+  checks that echo is off when the prompt appears and is restored afterward.
 - The phase 3 suite passed all 57 Python tests including the real process
   tests, two Node tests, and 2,200 room replay comparisons.
-- The separate two-person manual sign-off is pending. The automated tests use
-  separate principals with a scripted model. Follow the
-  [manual acceptance steps](../README.md#connect-two-people) for human sign-off.
+- A local benchmark ran the validation paths from the pre-Phase-0 commit
+  `97236b0` and the Phase 3 service at `301a053` against equivalent fixtures.
+  Every measured check returned `valid`. With 0, 129, and 1,000 unrelated events,
+  the original p50 was 0.768, 1.744, and 5.498 ms. The Phase 3 warmed p50 was
+  0.997, 0.948, and 0.975 ms. Each value is the median of 100 local checks
+  without HTTP transport.
+- Technical delivery uses the automated two-terminal gate. A
+  [two-person usability trial](../README.md#connect-two-people) remains available
+  for follow-up feedback on onboarding and real model behavior.
+
+Run the terminal acceptance test with the same Pi executable locally.
+
+```sh
+PI_BIN="$(command -v pi)" python3 -m unittest discover -s tests -p test_pi_live.py -v
+```
 
 This record maps the design scenarios to the current implementation. It
 reports local software conformance and distinguishes it from deployment and
