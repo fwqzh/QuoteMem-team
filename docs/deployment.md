@@ -75,10 +75,12 @@ all devices for that principal. Workspace admins can also use
 ## Manage room membership
 
 The first principal in a new workspace maintains the default `team` room.
-List your rooms using `POST /rooms/list`. A maintainer can create another
-room and grant access through the local operator CLI.
+Clients can list their rooms using `POST /rooms/list` or `room_list` over MCP.
+An operator can look up the room ID for its maintainer and grant access.
 
 ```sh
+quotemem-team --db "$TEAM_DB" room-list review alice
+quotemem-team --db "$TEAM_DB" room-member review alice TEAM_ROOM_ID bob member
 quotemem-team --db "$TEAM_DB" room-create review alice partner --kind external
 quotemem-team --db "$TEAM_DB" room-member review alice ROOM_ID bob member
 quotemem-team --db "$TEAM_DB" room-member review alice ROOM_ID bob remove

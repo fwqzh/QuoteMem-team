@@ -5,6 +5,7 @@ import statistics
 import tempfile
 import time
 
+from quotemem_team import legacy_rooms, rooms
 from quotemem_team.store import Store
 
 
@@ -13,20 +14,27 @@ def run(records, rounds):
         store = Store(folder + "/bench.sqlite3")
         author = {"workspace": "bench", "principal": "writer", "role": "member"}
         reader = {"workspace": "bench", "principal": "reader", "role": "member"}
+        store.member("bench", "writer", "member")
+        store.member("bench", "reader", "member")
         query, budget, limit = "release migration", 4096, 5
         with store.transaction(write=True) as db:
+            room = rooms.list_rooms(db, author)["items"][0]["room_id"]
+            rooms.set_room_member(db, author, room, "reader", "member")
             source = store.evidence(db, author, {"scope": "team", "quote": "Benchmark evidence",
                                                 "source": "benchmark"})
             for index in range(records):
-                store.publish(db, author, {**source, "scope": "team", "key": f"baseline-{index:07}",
-                                           "assertion": "release migration ready"})
+                result = store.publish(db, author, {**source, "scope": "team", "key": f"baseline-{index:07}",
+                                                    "assertion": "release migration ready"})
+                legacy_rooms.project_team_write(db, author, result["revision_id"])
             view = store.build(db, reader, {"query": query, "budget_bytes": budget,
                                             "max_items": limit})
+            assert len(view["items"]) == limit
         reused, fresh = [], []
         for index in range(rounds):
             with store.transaction(write=True) as db:
-                store.publish(db, author, {**source, "scope": "team", "key": f"later-{index:07}",
-                                           "assertion": "migration"})
+                result = store.publish(db, author, {**source, "scope": "team", "key": f"later-{index:07}",
+                                                    "assertion": "migration"})
+                legacy_rooms.project_team_write(db, author, result["revision_id"])
             with store.transaction(write=True) as db:
                 start = time.perf_counter()
                 refreshed = store.check(db, reader, view["context_id"], {"generation": 1},

@@ -81,6 +81,7 @@ def copy_dependencies(db, child):
 
 
 def project_team_write(db, actor, revision):
+    """Reproduce an already shared legacy version for replay and benchmarks."""
     row = db.execute(
         TEAM_SOURCE + " AND m.workspace=? AND v.id=? AND EXISTS "
         "(SELECT 1 FROM room_members member WHERE member.room_id=r.id AND member.principal=?)",

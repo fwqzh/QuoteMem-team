@@ -432,24 +432,29 @@ class Store:
         # under the same write transaction, so they need no graph traversal.
         if current and dependencies:
             Store.require_live_publications(db, actor, [revision])
-        if scope == "team":
-            from .legacy_rooms import project_team_write
-            project_team_write(db, actor, revision)
         return {"memory_id": memory_id, "revision_id": revision}
 
     @staticmethod
     def select(db, actor, query, budget, task_id=None, max_items=None, required_keys=()):
         from .publications import current_items
 
+        audience = "m.scope='private' AND " + visible("m")
+        if task_id is not None:
+            audience = (
+                f"({audience}) OR (m.scope<>'private' AND {visible('m', legacy=True)} AND EXISTS ("
+                "SELECT 1 FROM version_task_origins o WHERE o.workspace=m.workspace "
+                "AND o.revision_id=v.id AND o.task_id=:task_id) AND NOT EXISTS ("
+                "SELECT 1 FROM legacy_room_versions legacy WHERE legacy.version_id=v.id))"
+            )
         rows = db.execute(
             INVALID_REVISIONS +
             "SELECT m.id AS memory_id,m.key,m.scope,v.id AS revision_id,v.assertion,"
             "e.id AS evidence_id,e.quote,e.source,l.applicability,l.limitations FROM memories m "
             "JOIN versions v ON v.id=m.current JOIN evidence e ON e.id=v.evidence_id "
             "LEFT JOIN lesson_specs l ON l.revision_id=v.id "
-            "WHERE m.workspace=:workspace AND m.scope='private' AND " + visible("m") +
-            " AND v.id NOT IN (SELECT id FROM invalid)",
-            scoped(actor),
+            f"WHERE m.workspace=:workspace AND ({audience}) "
+            "AND v.id NOT IN (SELECT id FROM invalid)",
+            {**scoped(actor), "task_id": task_id},
         )
         query_terms = terms(query)
         required = {
@@ -461,14 +466,14 @@ class Store:
         for row in rows:
             position = rank(query_terms, row["key"], row["memory_id"], row["assertion"])
             if position is not None:
-                ranked.append((position, row))
+                ranked.append((position, row["revision_id"], row))
         for item, default_team in current_items(db, actor):
             if default_team and item["key"] in required:
                 required[item["key"]] = {**item, "kind": "required_memory"}
                 continue
             position = rank(query_terms, item["key"], item["publication_id"], item["assertion"])
             if position is not None:
-                ranked.append((position, item))
+                ranked.append((position, item["revision_id"], item))
         items = []
         if task_id is not None:
             from .workspace import task_context
@@ -479,8 +484,10 @@ class Store:
             code = "task_context_exceeds_budget" if task_id else "required_context_exceeds_budget"
             raise Problem(422, code)
         selected = 0
-        for _, row in sorted(ranked):
+        for _, _, row in sorted(ranked):
             item = row if "publication_id" in row.keys() else context_memory(row)
+            if "publication_id" not in item and row["scope"] != "private":
+                item.update(kind="task_note", task_id=task_id)
             size = len(encode(item).encode()) + bool(items)
             if size <= remaining:
                 items.append(item)

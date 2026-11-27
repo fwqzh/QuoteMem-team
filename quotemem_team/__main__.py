@@ -221,6 +221,9 @@ def main():
     room_new.add_argument("actor")
     room_new.add_argument("name")
     room_new.add_argument("--kind", choices=["team", "project", "external"], default="project")
+    room_list = commands.add_parser("room-list", help="List rooms for a local principal")
+    room_list.add_argument("workspace")
+    room_list.add_argument("actor")
     room_member = commands.add_parser("room-member", help="Set or remove a room member")
     for name in ("workspace", "actor", "room_id", "principal"):
         room_member.add_argument(name)
@@ -270,12 +273,14 @@ def main():
             print(encode(result))
         except Problem as error:
             cli.exit(1, f"{error.code}\n")
-    elif args.command in {"room-create", "room-member"}:
+    elif args.command in {"room-create", "room-member", "room-list"}:
         try:
-            with store.transaction(write=True) as db:
+            with store.transaction(write=args.command != "room-list") as db:
                 actor = store.local_actor(db, args.workspace, args.actor)
                 if args.command == "room-create":
                     result = rooms.create_room(db, actor, {"name": args.name, "kind": args.kind})
+                elif args.command == "room-list":
+                    result = rooms.list_rooms(db, actor)
                 else:
                     result = rooms.set_room_member(db, actor, args.room_id, args.principal, args.room_role)
             print(encode(result))

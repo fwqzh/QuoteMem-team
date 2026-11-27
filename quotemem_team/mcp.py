@@ -16,6 +16,7 @@ BOOLEAN = {"type": "boolean"}
 
 TOOLS = {
     "workspace_identity": ("Identify the authenticated workspace, principal and role.", "identity", {}, []),
+    "room_list": ("List rooms you belong to.", "rooms/list", {}, []),
     "context_build": ("Build an authorized context.", "contexts",
                       {"query": STRING, "task_id": STRING, "budget_bytes": INTEGER, "max_items": INTEGER, "required_keys": ARRAY, "ttl_seconds": INTEGER}, ["query"]),
     "context_validate": ("Check a context generation.", "contexts/{context_id}/validate",
@@ -36,6 +37,20 @@ TOOLS = {
                        {"key": STRING, "assertion": STRING, "evidence_id": STRING,
                         "expected_revision_id": STRING, "depends_on": ARRAY, "lesson": {"type": "object"}},
                        ["key", "assertion", "evidence_id"]),
+    "memory_share": (
+        "Propose a room snapshot after the user asks to share. Supply an owned source revision "
+        "or a chosen source label for a reference. Confirm the exact version separately.",
+        "publications",
+        {"room_id": STRING, "key": STRING, "assertion": STRING,
+         "kind": {"enum": ["observation", "decision"]},
+         "evidence_mode": {"enum": ["reference", "quote", "attestation"]},
+         "source": STRING, "quote": STRING, "excerpt": STRING, "evidence_ref": STRING,
+         "source_revision_id": STRING, "source_publication_version_id": STRING,
+         "depends_on": ARRAY, "expected_version_id": STRING},
+        ["room_id", "key"],
+    ),
+    "memory_confirm": ("Confirm the exact proposed version after the user approves it.",
+                       "publications/versions/{version_id}/confirm", {"version_id": STRING}, ["version_id"]),
     "proposal_create": ("Propose a task with team-visible evidence.", "proposals",
                         {"title": STRING, "evidence_id": STRING}, ["title", "evidence_id"]),
     "proposal_adopt": ("Adopt a proposal as a shared task. Requires a workspace administrator.",
@@ -67,7 +82,7 @@ TOOLS = {
 }
 DEDUPLICATED_WRITES = {
     "evidence_register", "memory_publish", "proposal_create", "proposal_adopt", "lesson_feedback",
-    "task_create", "task_claim", "task_contribute",
+    "task_create", "task_claim", "task_contribute", "memory_share", "memory_confirm",
 }
 
 

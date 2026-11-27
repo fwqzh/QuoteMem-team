@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -24,8 +25,6 @@ class LivePiTest(unittest.TestCase):
         root = Path(folder.name).resolve()
         config = root / "pi"
         config.mkdir()
-        read_file = root / "fixture.txt"
-        read_file.write_text("safe local fixture")
         store = Store(root / "team.sqlite3")
         writer = store.member("demo", "author", "member")
         reader = store.member("demo", "reader", "member")
@@ -47,10 +46,17 @@ class LivePiTest(unittest.TestCase):
                 payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 requests.append(payload["messages"])
                 if len(requests) == 1:
-                    publish_next()
+                    receipt = call_mcp(writer, "memory_share", {
+                        **body, "assertion": "migration SECOND_VALUE", "expected_version_id": first["version_id"],
+                        "operation_id": "next-version",
+                    })
+                    call_mcp(writer, "memory_confirm", {"version_id": receipt["version_id"],
+                                                        "operation_id": "approve-next"})
                     delta = {"role": "assistant", "tool_calls": [{
-                        "index": 0, "id": "call_read", "type": "function",
-                        "function": {"name": "read", "arguments": json.dumps({"path": str(read_file)})},
+                        "index": 0, "id": "call_share", "type": "function",
+                        "function": {"name": "memory_share", "arguments": json.dumps({
+                            "key": "handoff", "assertion": "migration PENDING_VALUE",
+                        })},
                     }]}
                     finish = "tool_calls"
                 else:
@@ -69,23 +75,35 @@ class LivePiTest(unittest.TestCase):
 
         team = self.start(handler(store))
 
-        def publish_next():
-            client = WorkspaceClient(team, "demo", writer)
-            receipt = client.post("publications", {**body, "assertion": "migration SECOND_VALUE",
-                                                  "expected_version_id": first["version_id"]})
-            client.post(f"publications/versions/{receipt['version_id']}/confirm", {})
+        def call_mcp(token, name, arguments):
+            protocol = [
+                {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+                {"method": "notifications/initialized"},
+                {"id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}},
+            ]
+            bridge = subprocess.run(
+                [sys.executable, "-m", "quotemem_team.mcp"], timeout=10, check=True,
+                env={**os.environ, "TEAM_URL": team, "TEAM_WORKSPACE": "demo", "TEAM_TOKEN": token},
+                input="".join(json.dumps({"jsonrpc": "2.0", **line}) + "\n" for line in protocol),
+                capture_output=True, text=True,
+            )
+            _, receipt = map(json.loads, bridge.stdout.splitlines())
+            case.assertFalse(receipt["result"]["isError"], receipt)
+            return receipt["result"]["structuredContent"]
 
         provider = self.start(Model)
+        listed = call_mcp(reader, "room_list", {})
+        self.assertEqual([(item["room_id"], item["role"]) for item in listed["items"]], [(room, "member")])
         (config / "models.json").write_text(json.dumps({"providers": {"local": {
             "baseUrl": f"{provider}/v1", "api": "openai-completions", "apiKey": "fixture",
             "models": [{"id": "fixture"}],
         }}}))
-        extension = Path(__file__).resolve().parents[1] / "adapters/pi/extension.mjs"
+        launcher = Path(__file__).resolve().parents[1] / "adapters/pi/connect.sh"
         run = subprocess.run(
-            [pi, "--no-extensions", "--no-session", "--no-mcp", "--provider", "local",
-             "--model", "fixture", "-e", str(extension), "-p", "Read the local fixture."],
+            [launcher, "--no-extensions", "--no-session", "--no-mcp", "--provider", "local",
+             "--model", "fixture", "-p", "Share a migration handoff observation."],
             env={**os.environ, "PI_CODING_AGENT_DIR": str(config), "TEAM_URL": team,
-                 "TEAM_WORKSPACE": "demo", "TEAM_TOKEN": reader, "TEAM_CONTEXT_QUERY": "migration"},
+                 "TEAM_WORKSPACE": "demo", "TEAM_TOKEN": reader, "PI_BIN": pi},
             cwd=root, text=True, capture_output=True, timeout=25,
         )
         case.assertEqual(run.returncode, 0, run.stderr)
@@ -94,6 +112,22 @@ class LivePiTest(unittest.TestCase):
         encoded_second = json.dumps(requests[1])
         self.assertNotIn("FIRST_VALUE", encoded_second)
         self.assertEqual(encoded_second.count("SECOND_VALUE"), 1)
+        managed = [json.dumps(message) for message in requests[1]
+                   if "QuoteMem-team room data." in json.dumps(message)]
+        self.assertEqual(len(managed), 1)
+        self.assertIn("pending_publication", managed[0])
+        self.assertIn("PENDING_VALUE", managed[0])
+        recipient = WorkspaceClient(team, "demo", writer)
+        before = recipient.post("contexts", {"query": "migration"})
+        self.assertNotIn("PENDING_VALUE", json.dumps(before))
+        with store.transaction() as db:
+            pending = db.execute("SELECT v.id,v.state FROM publication_versions v "
+                                 "JOIN publications p ON p.id=v.publication_id "
+                                 "WHERE p.key='handoff'").fetchone()
+        self.assertEqual(pending["state"], "proposed")
+        call_mcp(reader, "memory_confirm", {"version_id": pending["id"], "operation_id": "manual-probe"})
+        after = recipient.post(f"contexts/{before['context_id']}/refresh", {"generation": before["generation"]})
+        self.assertIn("PENDING_VALUE", json.dumps(after["upsert"]))
 
     def start(self, handler_class):
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler_class)

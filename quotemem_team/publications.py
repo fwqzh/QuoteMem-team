@@ -3,7 +3,7 @@
 from uuid import uuid4
 
 from .rooms import require_room
-from .store import INVALID_REVISIONS, Problem, Store, digest, text
+from .store import INACCESSIBLE_REVISIONS, Problem, Store, digest, text
 from .visibility import scoped, visible
 
 
@@ -39,12 +39,19 @@ CREATE INDEX IF NOT EXISTS publication_dependencies_parent ON publication_depend
 """
 
 
-UNAVAILABLE = INVALID_REVISIONS + """, unavailable_publications(id) AS (
+UNAVAILABLE = INACCESSIBLE_REVISIONS + """, invalid_legacy_snapshots(id) AS (
+    SELECT id FROM invalid
+    UNION
+    SELECT r.revision_id FROM retired_task_memory r
+    JOIN version_task_origins o ON o.revision_id=r.revision_id WHERE o.workspace=:workspace
+    UNION
+    SELECT d.child FROM version_dependencies d JOIN invalid_legacy_snapshots p ON p.id=d.parent
+), unavailable_publications(id) AS (
     SELECT v.id FROM publication_versions v JOIN publications p ON p.id=v.publication_id
     LEFT JOIN legacy_room_versions l ON l.publication_version_id=v.id
     LEFT JOIN evidence e ON e.id=v.evidence_ref
     WHERE p.workspace=:workspace AND
-        (v.state='withdrawn' OR e.withdrawn=1 OR l.version_id IN (SELECT id FROM invalid))
+        (v.state='withdrawn' OR e.withdrawn=1 OR l.version_id IN (SELECT id FROM invalid_legacy_snapshots))
     UNION
     SELECT d.child FROM publication_dependencies d JOIN unavailable_publications u ON u.id=d.parent
 )

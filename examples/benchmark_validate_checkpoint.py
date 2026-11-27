@@ -5,6 +5,7 @@ import statistics
 import tempfile
 from time import perf_counter_ns
 
+from quotemem_team import legacy_rooms
 from quotemem_team.store import Store
 
 
@@ -24,8 +25,9 @@ def benchmark(rounds):
         for total in (0, 129, 1000):
             with store.transaction(write=True) as db:
                 for index in range(published, total):
-                    store.publish(db, alice, {**evidence, "scope": "team",
-                                              "key": f"note-{index}", "assertion": "unrelated"})
+                    result = store.publish(db, alice, {**evidence, "scope": "team",
+                                                       "key": f"note-{index}", "assertion": "unrelated"})
+                    legacy_rooms.project_team_write(db, alice, result["revision_id"])
             published = total
             # Measure the steady state after one correctness-checked catch-up.
             assert store.validate("demo", authorization, checkpointed, request)["status"] == "valid"

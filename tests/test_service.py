@@ -18,7 +18,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from quotemem_team import journal, rooms
+from quotemem_team import journal, legacy_rooms, rooms
 from quotemem_team.__main__ import handler
 from quotemem_team.client import apply_context_patch
 from quotemem_team.migrations import SCHEMA_VERSION
@@ -74,7 +74,10 @@ class WorkspaceTest(unittest.TestCase):
         # Use the domain writer that existing task contributions still use.
         with self.store.transaction(write=True) as db:
             actor = self.store.authenticate(db, "project", f"Bearer {token}")
-            return self.store.publish(db, actor, body)
+            result = self.store.publish(db, actor, body)
+            if body["scope"] == "team":
+                legacy_rooms.project_team_write(db, actor, result["revision_id"])
+            return result
 
     def set_team_role(self, token, role):
         with self.store.transaction(write=True) as db:
@@ -590,14 +593,16 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         context_route = f"contexts/{snapshot['context_id']}"
         refreshed = self.post(self.alice, context_route + "/refresh", {"generation": 1})
         self.assertEqual(refreshed["generation"], 2)
-        self.assertEqual({item["kind"] for item in refreshed["upsert"]}, {"task", "artifact", "observation"})
+        self.assertEqual({item["kind"] for item in refreshed["upsert"]}, {"task", "artifact", "task_note"})
         self.assertEqual({item["revision_id"] for item in refreshed["upsert"] if "memory_id" in item},
                          {result["memories"][0]["revision_id"]})
         self.assertEqual(len(refreshed["remove"]), 1)
 
         admin = self.store.member("project", "operator", "admin")
-        note_context = self.post(self.alice, "contexts", {"query": "release"})
-        self.assertEqual(len(note_context["items"]), 1)
+        note_context = self.post(self.alice, "contexts", {"query": "release", "task_id": report_id})
+        note = [item for item in note_context["items"] if "memory_id" in item]
+        self.assertEqual(len(note), 1)
+        self.assertEqual(self.post(self.alice, "contexts", {"query": "release"})["items"], [])
         retirement = f"tasks/{dataset_id}/retire-artifact"
         payload = {"name": "data", "expected_revision_id": data_version}
         self.post(admin, retirement, payload, status=409)
@@ -608,7 +613,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         self.assertEqual(after["state"], "needs_review")
         notes = self.post(self.alice, f"contexts/{note_context['context_id']}/refresh",
                           {"generation": 1})
-        self.assertEqual(notes["remove"], [note_context["items"][0]["revision_id"]])
+        self.assertIn(note[0]["revision_id"], notes["remove"])
         self.post(self.bob, report_path, {"expected_generation": result["task"]["generation"],
                                         "complete": True}, status=409)
 
@@ -984,17 +989,36 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         route = f"tasks/{result['id']}"
         self.post(self.bob, route + "/claim", {"expected_generation": 1})
         public = self.source(self.bob)
-        self.post(self.bob, route + "/contribute", {
+        contribution = self.post(self.bob, route + "/contribute", {
             "expected_generation": 2,
             "memories": [{"key": "release", "assertion": "migration", "evidence_id": public,
                           "scope": "team"}],
         })
-        ctx = self.post(self.bob, "contexts", {"query": "migration"})
-        self.assertEqual(len(ctx["items"]), 1)
+        ctx = self.post(self.bob, "contexts", {"query": "migration", "task_id": result["id"]})
+        shared = contribution["memories"][0]
+        self.assertIn(shared["revision_id"], {item["revision_id"] for item in ctx["items"]})
+        self.assertEqual(self.post(self.bob, "contexts", {"query": "migration"})["items"], [])
+        self.post(self.bob, f"publications/{shared['revision_id']}/read", {}, status=404)
         self.post(self.alice, f"evidence/{binding}/withdraw", {})
         self.post(self.bob, route + "/read", {}, status=404)
-        refresh = self.post(self.bob, f"contexts/{ctx['context_id']}/refresh", {"generation": 1})
-        self.assertEqual(refresh["remove"], [ctx["items"][0]["revision_id"]])
+        self.post(self.bob, f"contexts/{ctx['context_id']}/refresh", {"generation": 1}, status=404)
+
+    def test_task_write_cannot_replace_a_migrated_room_snapshot(self):
+        proof = self.source(self.alice)
+        migrated = self.memory(self.alice, proof, "migration", "migration decision")
+        task_id, task = self.task(self.alice, "Prepare report")
+        output = self.post(self.alice, f"tasks/{task_id}/contribute", {
+            "expected_generation": task["generation"],
+            "memories": [{"key": "migration", "assertion": "migration draft", "scope": "team",
+                          "evidence_id": proof, "expected_revision_id": migrated["revision_id"]}],
+        })["memories"][0]
+        standard = self.post(self.bob, "contexts", {"query": "migration"})
+        self.assertEqual([item["revision_id"] for item in standard["items"]], [migrated["revision_id"]])
+        scoped = self.post(self.bob, "contexts", {"query": "migration", "task_id": task_id})
+        note = next(item for item in scoped["items"] if item["revision_id"] == output["revision_id"])
+        self.assertEqual(note["kind"], "task_note")
+        self.assertEqual(note["task_id"], task_id)
+        self.post(self.bob, f"publications/{output['revision_id']}/read", {}, status=404)
 
     def test_verification_receipt_survives_unrelated_write_but_not_policy_change(self):
         admin = self.store.member("project", "operator", "admin")

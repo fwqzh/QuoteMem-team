@@ -39,9 +39,8 @@ first principal as maintainer; subsequent room grants are explicit.
   is outside the room cannot retrieve migrated content. A failed copy rolls
   back the migration, including its version and projection tables.
 - `POST /memories` writes private records and rejects shared scope. Task and
-  lesson lineage retains its legacy revision IDs. Existing task writes by
-  team members project into the default room without replacing room-native
-  heads. Legacy context handles expire at the upgrade boundary.
+  lesson lineage retains its legacy revision IDs. Legacy context handles
+  expire at the upgrade boundary.
 - The native room replay checks 2,200 patch results against full selection in
   the same snapshot, including 12 changes in room membership across two runs.
   It observed zero divergent results and zero unauthorized revisions.
@@ -63,6 +62,26 @@ first principal as maintainer; subsequent room grants are explicit.
 - In the phase 2 run of the checkpoint benchmark, warmed p50 was 0.893–0.970 ms
   across 0, 129, and 1,000 unrelated events. The always-read path measured
   2.713 ms at 129 events and 11.116 ms at 1,000.
+
+## Room iteration phase 3
+
+- The real Pi process launches through the shell launcher with workspace
+  settings in the environment. It calls the native `memory_share` tool and
+  receives a pending summary. A second principal sees that version only after
+  an explicit MCP confirmation.
+- The request hook rebuilds when the latest user text changes, applies patches
+  when it stays the same, and substitutes an unavailable marker on failure.
+  Node tests verify the pending preview and the exact-version approval command.
+- New shared task notes appear only when the matching task is requested.
+  Task writes cannot enter the ordinary room context or supersede a migrated
+  snapshot. The explicit publication workflow controls both operations.
+- The launcher accepted prompts for all three connection values in a clean
+  directory without writing a configuration file. The phase 3 suite passed
+  all 56 Python tests including the real process tests, two Node tests,
+  and 2,200 room replay comparisons.
+- The separate two-person manual sign-off is pending. The automated tests use
+  separate principals with a scripted model. Follow the
+  [manual acceptance steps](../README.md#connect-two-people) for human sign-off.
 
 This record maps the design scenarios to the current implementation. It
 reports local software conformance and distinguishes it from deployment and

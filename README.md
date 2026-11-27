@@ -1,9 +1,10 @@
 # QuoteMem-team
 
-A shared workspace service for evidence-backed context across independent agents. The
-initial release implements a local HTTP service backed by SQLite. Two clients can
-publish and retrieve scoped memories, detect changes to the context they were given,
-and update it using a versioned patch.
+QuoteMem-team is a shared memory base for people and their agents. Each person
+chooses which decisions and observations to publish to a room. A publication
+contains an approved snapshot, and the private original can stay on the
+author's device. Members' agents retrieve the room's confirmed versions and
+refresh their context when a decision changes or a source is withdrawn.
 
 ## Run the demo
 
@@ -13,30 +14,58 @@ Requires Python 3.11 or later. Run from the repository root:
 python3 -m examples.two_agents
 ```
 
-The demo starts an ephemeral HTTP service, creates two credentials and shows
-task handoff, selective sharing, context refresh and source withdrawal. Install
-with `python3 -m pip install .` for the `quotemem-team` and `quotemem-team-mcp`
-commands. To run the example against a fresh persistent workspace, issue
-credentials and start the service:
+The demo starts an ephemeral server and exercises a two-person room. It shows
+approval, context refresh and cascading withdrawal, with the original private
+memory still available to its owner.
+
+## Connect two people
+
+Install the service with `python3 -m pip install .`. The operator can prepare
+a fresh workspace with separate credentials for both people:
 
 ```sh
-export ALICE_TOKEN="$(python3 -m quotemem_team member demo alice)"
-export BOB_TOKEN="$(python3 -m quotemem_team member demo bob)"
-python3 -m quotemem_team serve &
-TEAM_PID=$!
+TEAM_DB="$PWD/team.sqlite3"
+quotemem-team --db "$TEAM_DB" member demo alice
+quotemem-team --db "$TEAM_DB" member demo bob
+quotemem-team --db "$TEAM_DB" room-list demo alice
+quotemem-team --db "$TEAM_DB" room-member demo alice TEAM_ROOM_ID bob member
+quotemem-team --db "$TEAM_DB" serve
 ```
 
-Once the server is listening, use the same shell to run the example:
+Use the room ID printed by `room-list`. Share the endpoint, workspace name and
+individual credentials with the participants using your usual secret transfer.
+For agents on other machines, publish the loopback service through HTTPS.
+[Deployment and device credentials](docs/deployment.md)
+
+Both participants can open their existing Pi installation from this checkout:
 
 ```sh
-python3 -m examples.two_agents
-kill "$TEAM_PID"
+./adapters/pi/connect.sh
 ```
 
-Use `--db /path/to/file` before the subcommand to select a different database.
-The server listens on loopback. The demo uses synthetic quotes and a fresh
-database. For clients on other machines, follow the
-[single-node HTTPS deployment guide](docs/deployment.md).
+The launcher prompts for the service URL, workspace name and individual device
+credential. It loads the extension for this session. No QuoteMem-team
+configuration file is required.
+
+1. Alice asks Pi to share a decision in the team room, using a phrase she has
+   kept private as the verification marker.
+2. Bob asks Pi what the team decided, without providing the marker. Before
+   confirmation, the proposed decision is absent from Bob's room context.
+3. Alice checks the pending text and runs `/team-confirm VERSION_ID`. Bob
+   repeats the same question and checks that the confirmed marker now appears.
+
+This is also the two-person acceptance check. Record the branch, the two
+principal aliases and whether steps 2 and 3 passed. Keep the device
+credentials and any private notes out of the report.
+
+## Host compatibility
+
+| Host | Read room memory | Share and confirm |
+|---|---|---|
+| Pi | Refreshes its context on each model request from the latest user text | Native `memory_share` tool and `/team-confirm` |
+| Codex | Explicit context tools through the stdio MCP bridge | Explicit `memory_share` and `memory_confirm` calls through MCP |
+| Other MCP hosts | The same explicit bridge tools | The same explicit share and confirm |
+| HTTP clients | Context build, validate and refresh | Publication API |
 
 Python clients can import `WorkspaceClient` and `apply_context_patch` from
 `quotemem_team.client`. The demo uses both over the same HTTP API available to
@@ -177,10 +206,11 @@ TEAM_WORKSPACE=demo TEAM_TOKEN="$ALICE_TOKEN" python3 -m quotemem_team.mcp
 
 Set `TEAM_URL` to a custom loopback HTTP or HTTPS endpoint as needed. Set
 `TEAM_CA_FILE` to a PEM certificate bundle if the site uses a private CA. The bridge
-uses the same workspace API and offers memory, evidence withdrawal, context,
-task, proposal and lesson feedback tools. Keep
-watching and applying context changes in the host; the bridge carries tools
-over stdio and does not edit the host's model prompt.
+uses the same workspace API. Use `room_list`, then `memory_share` to propose
+a snapshot. Use `memory_confirm` for the approved version ID. Set an
+`operation_id` for retryable writes. Other explicit tools cover private
+memory, context, and the workspace task APIs. The bridge leaves model prompt
+assembly to the host.
 
 ## Validation benchmark
 
@@ -191,7 +221,7 @@ Run `python3 -m examples.compare_contributions` to compare two independent
 writes and the two commit orders for a report with a versioned input.
 
 Run `python3 -m examples.benchmark_validation` from the repository root. It checks
-the refreshed result against full selection after each shared write. This workload
+the refreshed result against full selection after each legacy task-style write. This workload
 measures the safe fast path for lower-ranking inserts after a count-limited view
 fills. Selected-item changes, dependency changes, and uncertain event ranges
 still use full selection. The measurements cover local storage code, not
@@ -199,23 +229,16 @@ end-to-end harness latency.
 
 ## Pi request-time context
 
-With Pi 1.6.1, add the extension explicitly for a test session:
+Pi sends the latest user text to the workspace service as a lookup query.
+The service retains the context selector until its context record is pruned.
+The extension replaces its managed block for each model request. When the
+query changes it rebuilds the context. On connection failure it marks shared
+memory as temporarily unavailable and drops the old block contents.
 
-```sh
-TEAM_WORKSPACE=demo TEAM_TOKEN="$BOB_TOKEN" TEAM_CONTEXT_QUERY=migration \
-  pi -e adapters/pi/extension.mjs
-```
-
-Set `TEAM_TASK_ID` to include one task and its artifact references. This extension
-holds the selected context only in process memory and replaces its block on
-each model request. It omits the block if refresh is unavailable. The fixed
-selector avoids automatically uploading conversation history. Use the MCP
-bridge for explicit shared writes. Hosts and models can retain their own
-copies or produce derivatives of data they received.
-
-Test the handler with `node --test adapters/pi/test.mjs`. Set
-`PI_BIN=/path/to/pi` when running the Python suite to also run the real Pi
-process against a local scripted endpoint, without any external model calls.
+The pending summary is held in the current Pi session for confirmation. Set
+`TEAM_TASK_ID` to include one task, its notes and its artifact references. Run
+`node --test adapters/pi/test.mjs` and set `PI_BIN=/path/to/pi` when running
+the Python suite to test with Pi 1.6.1 and a local scripted model.
 
 ## Problem proposals and task prerequisites
 
