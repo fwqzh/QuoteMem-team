@@ -71,6 +71,8 @@ or an exact `excerpt`, or choose `attestation` to omit source and quote. An
 explicit `source` lets you share a declared reference without sending the
 private original to the workspace. Confirmation puts the version in member
 contexts. Each version remains a snapshot if the author edits the private memory.
+Only its author can see `private_diverged` when reading a publication bound to
+a private revision. Source withdrawal invalidates dependent publications.
 
 Each request derives the workspace, principal and role from the registered
 credential. If the role changes, rebuild existing contexts on HTTP 410
@@ -88,7 +90,7 @@ python3 -m quotemem_team import-quote demo alice USER_ID MEMORY_ID REVISION_ID
 
 The command verifies the returned revision and UTF-8 byte span before creating
 an evidence binding. It returns an evidence ID for publishing a memory. Reading
-that binding returns structured QuoteMem provenance, including the memory and
+that binding returns verified QuoteMem provenance, including the memory and
 revision identifiers and quote index. Directly registered evidence is marked
 `declared`. Imported
 evidence defaults to private. Use `--scope team` for evidence approved for the

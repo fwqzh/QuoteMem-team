@@ -46,6 +46,24 @@ first principal as maintainer; subsequent room grants are explicit.
   the same snapshot, including 12 changes in room membership across two runs.
   It observed zero divergent results and zero unauthorized revisions.
 
+## Room iteration phase 2
+
+- The exact proposed version requires confirmation. A competing replacement
+  with the same old head becomes stale after the first one is confirmed.
+  Withdrawals clear the key without restoring earlier versions.
+- Only the author can see whether the current private record has diverged
+  from its publication. Room context keeps the immutable snapshot.
+- Declared sources and verified QuoteMem imports carry persisted provenance.
+  The verifier does not infer trust from a source label.
+- Evidence withdrawals clear affected publication heads in the source
+  transaction and propagate through publication dependencies across rooms.
+  Context validation can skip unrelated evidence when it has a cutoff and
+  can establish that the selected ancestry is unaffected. Unknown changes,
+  missing cutoffs, and task-lineage sources still recheck selection.
+- In the phase 2 run of the checkpoint benchmark, warmed p50 was 0.893–0.970 ms
+  across 0, 129, and 1,000 unrelated events. The always-read path measured
+  2.713 ms at 129 events and 11.116 ms at 1,000.
+
 This record maps the design scenarios to the current implementation. It
 reports local software conformance and distinguishes it from deployment and
 model-behavior results.

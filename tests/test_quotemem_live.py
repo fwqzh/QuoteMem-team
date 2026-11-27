@@ -183,7 +183,8 @@ class LiveQuoteMemTest(unittest.TestCase):
         with store.transaction(write=True) as db:
             imported_evidence = store.read_evidence(db, reader, evidence_ref)
             self.assertEqual(imported_evidence["provenance"], {
-                "kind": "quotemem", "memory_id": memory, "revision_id": revision, "quote_index": 0,
+                "kind": "quotemem", "status": "verified", "memory_id": memory,
+                "revision_id": revision, "quote_index": 0,
             })
             store.publish(db, reader, {"key": "city", "assertion": "Lives in Lisbon",
                                       "evidence_id": evidence_ref})

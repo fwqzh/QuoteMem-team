@@ -74,6 +74,19 @@ def public_version(row):
     return result
 
 
+def author_view(db, actor, row):
+    result = public_version(row)
+    if row["private_revision_id"] is not None and row["author"] == actor["principal"]:
+        current = db.execute(
+            "SELECT head.assertion FROM versions base JOIN memories m ON m.id=base.memory_id "
+            "JOIN versions head ON head.id=m.current WHERE base.id=? AND m.workspace=? "
+            "AND m.scope='private' AND m.owner=?",
+            (row["private_revision_id"], actor["workspace"], actor["principal"]),
+        ).fetchone()
+        result["private_diverged"] = current is None or current["assertion"] != row["assertion"]
+    return result
+
+
 def version(db, actor, ref):
     row = db.execute(ROWS + " AND v.id=:ref", {**scoped(actor), "ref": ref}).fetchone()
     if row is None:
@@ -86,7 +99,7 @@ def read(db, actor, ref):
                      {**scoped(actor), "ref": ref}).fetchone()
     if row is None:
         row = version(db, actor, ref)
-    return public_version(row)
+    return author_view(db, actor, row)
 
 
 def history(db, actor, ref):
@@ -96,7 +109,7 @@ def history(db, actor, ref):
     ).fetchall()
     if not rows:
         raise Problem(404, "not_found")
-    return {"items": [public_version(row) for row in rows]}
+    return {"items": [author_view(db, actor, row) for row in rows]}
 
 
 def current_items(db, actor):
@@ -118,10 +131,10 @@ def private_source(db, actor, ref):
     return db.execute("SELECT evidence_id,assertion FROM versions WHERE id=?", (ref,)).fetchone()
 
 
-def event(db, workspace, room):
+def event(db, workspace, room, *, kind="publication"):
     return db.execute(
-        "INSERT INTO workspace_events(workspace,kind,scope,owner) VALUES (?,'publication','room',?)",
-        (workspace, room),
+        "INSERT INTO workspace_events(workspace,kind,scope,owner) VALUES (?,?,'room',?)",
+        (workspace, kind, room),
     ).lastrowid
 
 
@@ -144,7 +157,7 @@ def snapshot_evidence(db, actor, body, mode):
         if owner != actor["principal"]:
             raise Problem(403, "resale_denied")
         quote, locator = proof["quote"], proof["source"]
-        source_kind = "quotemem" if proof["provenance"]["kind"] == "quotemem" else "text"
+        source_kind = "quotemem" if proof["provenance"]["status"] == "verified" else "text"
     else:
         quote, locator, source_kind = None, None, "text"
         if mode != "attestation" and "source" in body:
@@ -203,12 +216,18 @@ def publish(db, actor, body):
         (workspace, room, key),
     ).fetchone()
     previous = publication["current_version_id"] if publication else None
+    if previous is not None and db.execute(
+        UNAVAILABLE + "SELECT 1 FROM unavailable_publications WHERE id=:previous",
+        {"workspace": workspace, "previous": previous},
+    ).fetchone():
+        retire(db, previous)
+        previous = None
     if body.get("expected_version_id") != previous:
         raise Problem(409, "publication_version_conflict")
     publication_id, ref = publication["id"] if publication else uuid4().hex, uuid4().hex
     if publication is None:
         db.execute("INSERT INTO publications VALUES (?,?,?,?,NULL)", (publication_id, workspace, room, key))
-    sequence = event(db, workspace, room)
+    sequence = event(db, workspace, room, kind="publication_proposed")
     db.execute(
         "INSERT INTO publication_versions VALUES (?,?,?,?,'proposed',?,?,?,?,?,?,?,?,?,?)",
         (ref, publication_id, assertion, kind, actor["principal"], source_kind, mode, evidence_ref,

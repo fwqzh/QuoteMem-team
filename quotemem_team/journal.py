@@ -106,6 +106,22 @@ def record_check(db, context, sequence):
     )
 
 
+def selected_evidence(db, selected):
+    if not selected:
+        return set()
+    roots = ",".join("(?)" for _ in selected)
+    rows = db.execute(
+        f"WITH RECURSIVE ancestry(id) AS (VALUES {roots} "
+        "UNION SELECT d.parent FROM version_dependencies d JOIN ancestry a ON d.child=a.id "
+        "UNION SELECT d.parent FROM publication_dependencies d JOIN ancestry a ON d.child=a.id) "
+        "SELECT v.evidence_id FROM versions v JOIN ancestry a ON a.id=v.id "
+        "UNION SELECT v.evidence_ref FROM publication_versions v JOIN ancestry a ON a.id=v.id "
+        "WHERE v.evidence_ref IS NOT NULL",
+        tuple(selected),
+    )
+    return {row[0] for row in rows}
+
+
 def needs_selection(db, actor, context, task_id, query, selected, cutoff, required_keys):
     check = db.execute(
         "SELECT checked_through FROM context_checks WHERE context_id=?", (context,)
@@ -117,25 +133,43 @@ def needs_selection(db, actor, context, task_id, query, selected, cutoff, requir
     events = db.execute(
         "SELECT e.kind,h.key,h.previous_revision,h.next_revision,"
         "before.assertion AS previous_assertion,after.assertion AS next_assertion,after.memory_id,"
+        "s.evidence_id,s.narrowing,"
+        "EXISTS(SELECT 1 FROM problem_proposals p WHERE p.workspace=e.workspace "
+        "AND p.evidence_id=s.evidence_id AND p.task_id IS NOT NULL) AS affects_task_lineage,"
         "(EXISTS(SELECT 1 FROM version_dependencies WHERE parent=h.previous_revision) OR "
         "EXISTS(SELECT 1 FROM publication_dependencies WHERE parent=h.previous_revision)) AS has_dependents "
         "FROM workspace_events e LEFT JOIN memory_event_heads h ON h.seq=e.seq "
+        "LEFT JOIN evidence_event_sources s ON s.seq=e.seq "
         "LEFT JOIN versions before ON before.id=h.previous_revision "
         "LEFT JOIN versions after ON after.id=h.next_revision "
         "WHERE e.workspace=:workspace AND e.seq>:since AND ("
-        "(e.kind IN ('memory','evidence') AND " + visible("e") + ") OR "
+        "(e.kind='memory' AND " + visible("e") + ") OR "
+        "(e.kind='evidence' AND (" + visible("e") + " OR s.narrowing=0 OR EXISTS ("
+        "SELECT 1 FROM evidence_event_rooms source_room JOIN room_members member "
+        "ON member.room_id=source_room.room_id WHERE source_room.seq=e.seq AND member.principal=:owner))) OR "
         "(e.kind IN ('task','artifact') AND e.task_id=:task_id) OR "
         "(e.kind='publication' AND EXISTS (SELECT 1 FROM room_members r "
         "WHERE r.workspace=e.workspace AND r.room_id=e.owner AND r.principal=:owner)) OR "
         "(e.kind='room_membership' AND e.owner=:owner) OR "
-        "e.kind NOT IN ('memory','evidence','task','artifact','publication','room_membership')) "
+        "e.kind NOT IN ('memory','evidence','task','artifact','publication','publication_proposed','room_membership')) "
         "ORDER BY e.seq LIMIT 129",
         {**scoped(actor), "since": check["checked_through"], "task_id": task_id},
     ).fetchall()
     if len(events) > 128:
         return True
     query_terms = terms(query)
+    evidence = None
     for event in events:
+        if event["kind"] == "evidence":
+            # Narrowing can only remove candidates. Once the selected cutoff
+            # is known, a change to an independent source cannot affect it.
+            if not event["narrowing"] or cutoff is None or event["affects_task_lineage"]:
+                return True
+            if evidence is None:
+                evidence = selected_evidence(db, selected)
+            if event["evidence_id"] in evidence:
+                return True
+            continue
         if (event["kind"] != "memory" or not event["key"] or event["has_dependents"]
             or event["next_assertion"] is None
             or (event["previous_revision"] is not None and event["previous_assertion"] is None)):

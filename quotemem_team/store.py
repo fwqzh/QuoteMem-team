@@ -272,8 +272,9 @@ class Store:
     @staticmethod
     def read_evidence(db, actor, evidence_id, *, owner_only=False):
         row = db.execute(
-            "SELECT e.id AS evidence_id,e.scope,e.quote,e.source,b.memory_id,b.revision_id,b.quote_index "
-            "FROM evidence e LEFT JOIN quotemem_bindings b ON b.evidence_id=e.id "
+            "SELECT e.id AS evidence_id,e.scope,e.quote,e.source,b.memory_id,b.revision_id,b.quote_index,"
+            "ep.provenance FROM evidence e JOIN evidence_provenance ep ON ep.evidence_id=e.id "
+            "LEFT JOIN quotemem_bindings b ON b.evidence_id=e.id "
             "WHERE e.workspace=:workspace AND e.id=:id AND e.withdrawn=0 AND "
             + visible("e", legacy=True, owner_only=owner_only),
             {**scoped(actor), "id": evidence_id},
@@ -282,9 +283,9 @@ class Store:
             raise Problem(404, "not_found")
         result = {name: row[name] for name in ("evidence_id", "scope", "quote", "source")}
         if row["memory_id"] is None:
-            result["provenance"] = {"kind": "declared"}
+            result["provenance"] = {"kind": "declared", "status": row["provenance"]}
         else:
-            result["provenance"] = {"kind": "quotemem", "memory_id": row["memory_id"],
+            result["provenance"] = {"kind": "quotemem", "status": row["provenance"], "memory_id": row["memory_id"],
                                     "revision_id": row["revision_id"], "quote_index": row["quote_index"]}
         return result
 

@@ -2,8 +2,10 @@
 
 import sqlite3
 
+from .evidence_lifecycle import SCHEMA as EVIDENCE_LIFECYCLE_SCHEMA
 
-SCHEMA_VERSION = 7
+
+SCHEMA_VERSION = 8
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -42,6 +44,7 @@ SELECT lower(hex(randomblob(16))),token_hash,workspace,principal,'legacy',CAST(s
 FROM members_v4 WHERE token_hash IS NOT NULL;
 DROP TABLE members_v4;
 """,
+    8: EVIDENCE_LIFECYCLE_SCHEMA,
 }
 
 

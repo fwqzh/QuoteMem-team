@@ -80,7 +80,8 @@ class WorkspaceTest(unittest.TestCase):
         with self.store.transaction(write=True) as db:
             caller = self.store.authenticate(db, "project", f"Bearer {self.alice}")
             member = self.store.authenticate(db, "project", f"Bearer {token}")
-            room = rooms.list_rooms(db, caller)["items"][0]["room_id"]
+            room = next(item["room_id"] for item in rooms.list_rooms(db, caller)["items"]
+                        if item["name"] == "team" and item["kind"] == "team")
             return rooms.set_room_member(db, caller, room, member["principal"], role)
 
     def test_revoke_and_rotate_workspace_credentials(self):
@@ -184,6 +185,8 @@ class WorkspaceTest(unittest.TestCase):
         current = self.post(self.bob, f"publications/{pid}/read", {})
         self.assertEqual(current["source"], "test:approved")
         self.assertNotIn("quote", current)
+        self.assertNotIn("private_diverged", current)
+        self.assertFalse(self.post(self.alice, f"publications/{pid}/read", {})["private_diverged"])
         self.post(self.bob, f"evidence/{proof}/read", {}, status=404)
         self.post(self.bob, f"memories/{private['memory_id']}/history", {}, status=404)
         self.post(outsider, f"publications/{pid}/read", {}, status=404)
@@ -198,6 +201,9 @@ class WorkspaceTest(unittest.TestCase):
         revised = self.memory(self.alice, proof, "migration", "migration paused", scope="private",
                               expected_revision_id=private["revision_id"])
         self.assertEqual(self.post(self.bob, f"publications/{pid}/read", {})["assertion"], "migration approved")
+        self.assertNotIn("private_diverged", self.post(self.bob, f"publications/{pid}/history", {})["items"][0])
+        self.assertTrue(self.post(self.alice, f"publications/{pid}/read", {})["private_diverged"])
+        self.assertTrue(self.post(self.alice, f"publications/{pid}/history", {})["items"][0]["private_diverged"])
         attestation = self.post(self.bob, "publications", {
             "room_id": team, "key": "follow-up", "assertion": "migration ready for review",
             "evidence_mode": "attestation", "depends_on": [ref],
@@ -246,6 +252,89 @@ class WorkspaceTest(unittest.TestCase):
                                 (published["version_id"],)).fetchone()[0]
         self.assertEqual(stored, "Release approved.")
 
+    def test_evidence_withdrawal_skips_independent_cutoffs_and_retires_room_lineage(self):
+        room = self.post(self.alice, "rooms/list", {})["items"][0]["room_id"]
+        outsider = self.store.member("project", "outside", "admin")
+
+        def publish(key, assertion, *, proof=None, parents=()):
+            body = {"room_id": room, "key": key, "assertion": assertion, "depends_on": list(parents)}
+            body.update({"evidence_ref": proof} if proof else {"evidence_mode": "attestation"})
+            result = self.post(self.alice, "publications", body)
+            self.post(self.alice, f"publications/versions/{result['version_id']}/confirm", {})
+            return result
+
+        independent = self.source(self.alice, "private")
+        publish("noise", "billing", proof=independent)
+        used = self.source(self.alice, "private")
+        root = publish("source", "background reference", proof=used)
+        child = publish("delivery", "migration", parents=[root["version_id"]])
+        context = self.post(self.bob, "contexts", {"query": "migration", "max_items": 1})
+        self.assertEqual([item["version_id"] for item in context["items"]], [child["version_id"]])
+        unbounded = self.post(self.bob, "contexts", {"query": "migration"})
+        outside = self.post(outsider, "contexts", {"query": "migration"})
+
+        self.post(self.alice, f"evidence/{independent}/withdraw", {})
+        with patch.object(Store, "select", wraps=Store.select) as select:
+            self.assertEqual(self.post(self.bob, f"contexts/{context['context_id']}/validate",
+                                       {"generation": 1})["status"], "valid")
+            self.assertEqual(self.post(outsider, f"contexts/{outside['context_id']}/validate",
+                                       {"generation": 1})["status"], "valid")
+            select.assert_not_called()
+            self.post(self.bob, f"contexts/{unbounded['context_id']}/validate", {"generation": 1})
+            select.assert_called_once()
+
+        self.post(self.alice, f"evidence/{used}/withdraw", {})
+        with self.store.transaction() as db:
+            heads = db.execute("SELECT current_version_id FROM publications WHERE id IN (?,?)",
+                               (root["publication_id"], child["publication_id"])).fetchall()
+            self.assertEqual([row[0] for row in heads], [None, None])
+            proof = db.execute("SELECT evidence_id FROM evidence_event_sources ORDER BY seq DESC").fetchone()[0]
+            self.assertEqual(proof, used)
+        delta = self.post(self.bob, f"contexts/{context['context_id']}/refresh", {"generation": 1})
+        self.assertEqual(delta["remove"], [child["version_id"]])
+        self.post(self.bob, f"publications/{child['publication_id']}/history", {}, status=404)
+
+    def test_confirmation_rejects_stale_replacement_and_withdrawal_does_not_revive(self):
+        room = self.post(self.alice, "rooms/list", {})["items"][0]["room_id"]
+        body = {"room_id": room, "key": "decision", "kind": "decision", "evidence_mode": "attestation"}
+        initial = self.post(self.bob, "publications", {**body, "assertion": "initial decision"})
+        self.post(self.alice, f"publications/{initial['version_id']}/read", {}, status=404)
+        self.post(self.alice, f"publications/versions/{initial['version_id']}/confirm", {})
+        replace = {**body, "expected_version_id": initial["version_id"]}
+        first = self.post(self.bob, "publications", {**replace, "assertion": "newer decision"})
+        second = self.post(self.bob, "publications", {**replace, "assertion": "competing decision"})
+        path = f"publications/{initial['publication_id']}/read"
+        self.assertEqual(self.post(self.alice, path, {})["version_id"], initial["version_id"])
+        self.post(self.bob, f"publications/{first['version_id']}/confirm", {})
+        outcome = self.post(self.bob, f"publications/{second['version_id']}/confirm", {}, status=409)
+        self.assertEqual(outcome["error"], "publication_version_conflict")
+        self.post(self.alice, f"publications/{first['publication_id']}/withdraw", {})
+        self.post(self.alice, path, {}, status=404)
+
+    def test_private_evidence_event_reaches_derived_snapshot_in_another_room(self):
+        main = self.post(self.alice, "rooms/list", {})["items"][0]["room_id"]
+        partner = self.post(self.alice, "rooms", {"name": "Partner", "kind": "external"})["room_id"]
+        self.set_team_role(self.bob, "remove")
+        with self.store.transaction(write=True) as db:
+            actor = self.store.authenticate(db, "project", f"Bearer {self.alice}")
+            rooms.set_room_member(db, actor, partner, "bob", "member")
+        proof = self.source(self.alice, "private")
+        source = self.post(self.alice, "publications", {
+            "room_id": main, "key": "root", "assertion": "approved", "evidence_ref": proof,
+        })
+        self.post(self.alice, f"publications/{source['version_id']}/confirm", {})
+        child = self.post(self.alice, "publications", {
+            "room_id": partner, "key": "release", "assertion": "migration",
+            "source_publication_version_id": source["version_id"], "evidence_mode": "attestation",
+        })
+        self.post(self.alice, f"publications/{child['version_id']}/confirm", {})
+        self.post(self.bob, f"publications/{source['publication_id']}/read", {}, status=404)
+        initial = self.post(self.bob, "contexts", {"query": "migration", "max_items": 1})
+        self.assertEqual([item["version_id"] for item in initial["items"]], [child["version_id"]])
+        self.post(self.alice, f"evidence/{proof}/withdraw", {})
+        self.assertEqual(self.post(self.bob, f"contexts/{initial['context_id']}/refresh",
+                                   {"generation": 1})["remove"], [child["version_id"]])
+
     def test_reference_publication_can_keep_original_off_the_workspace_server(self):
         room = self.post(self.alice, "rooms/list", {})["items"][0]["room_id"]
         result = self.post(self.alice, "publications", {
@@ -265,7 +354,7 @@ class WorkspaceTest(unittest.TestCase):
         })
         self.post(self.bob, f"evidence/{evidence['evidence_id']}/read", {}, status=404)
         read = self.post(self.alice, f"evidence/{evidence['evidence_id']}/read", {})
-        self.assertEqual(read["provenance"], {"kind": "declared"})
+        self.assertEqual(read["provenance"], {"kind": "declared", "status": "declared"})
 
     def test_role_scoped_reads_and_replay_follow_current_membership(self):
         author = self.store.member("project", "alice", "reviewer")
@@ -1074,8 +1163,15 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             self.post(self.alice, route, {"generation": 1}, status=404)
 
     def drop_room_schema(self, db):
+        self.drop_evidence_lifecycle(db)
         for table in ("legacy_room_versions", "publication_dependencies", "publication_versions",
                       "publications", "room_members", "rooms"):
+            db.execute(f"DROP TABLE {table}")
+
+    def drop_evidence_lifecycle(self, db):
+        for trigger in ("journal_evidence_change", "evidence_provenance_create", "evidence_provenance_verify"):
+            db.execute(f"DROP TRIGGER {trigger}")
+        for table in ("evidence_event_rooms", "evidence_event_sources", "evidence_provenance"):
             db.execute(f"DROP TABLE {table}")
 
     def restore_legacy_auth_schema(self, db, version):
@@ -1118,6 +1214,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         # Recreate the v6 projection boundary while retaining the actual legacy
         # records, dependency edges, and room memberships.
         with closing(sqlite3.connect(self.store.path)) as db, db:
+            self.drop_evidence_lifecycle(db)
             db.execute("DROP TABLE legacy_room_versions")
             db.execute("DELETE FROM publication_dependencies")
             db.execute("DELETE FROM publication_versions")
