@@ -50,8 +50,13 @@ def handler(store):
                 except (ValueError, RecursionError):
                     raise Problem(400, "invalid_json") from None
                 route = parts[3:]
+                authorization = self.headers.get("Authorization")
+                if len(route) == 3 and route[0] == "contexts" and route[-1] == "validate":
+                    result = store.validate(parts[2], authorization, route[1], body)
+                    self.reply(200, result)
+                    return
                 with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history", "list", "identity"}) as db:
-                    actor = store.authenticate(db, parts[2], self.headers.get("Authorization"))
+                    actor = store.authenticate(db, parts[2], authorization)
                     if route in (["evidence"], ["memories"], ["tasks"], ["proposals"]) or route[-1] in {"claim", "contribute", "adopt", "feedback"}:
                         result = self.publish_once(db, actor, route, body)
                     else:
@@ -114,6 +119,12 @@ def dispatch(store, db, actor, route, body):
     match route:
         case ["identity"]:
             return dict(actor)
+        case ["credentials"] | ["credentials", "revoke"]:
+            if actor["role"] != "admin":
+                raise Problem(403, "credential_admin_required")
+            if len(route) == 1:
+                return store.issue_credential(db, actor["workspace"], body.get("principal"), body.get("label"))
+            return store.revoke_credential(db, actor["workspace"], body.get("credential_id"))
         case ["evidence"]:
             return store.evidence(db, actor, body)
         case ["evidence", ref, "read"]:
@@ -158,8 +169,8 @@ def dispatch(store, db, actor, route, body):
             return workspace.contribution(db, actor, task_id, body, store)
         case ["contexts"]:
             return store.build(db, actor, body)
-        case ["contexts", ref, "validate" | "refresh" as action]:
-            return store.check(db, actor, ref, body, refresh=action == "refresh")
+        case ["contexts", ref, "refresh"]:
+            return store.check(db, actor, ref, body, refresh=True)
         case _:
             raise Problem(404, "not_found")
 
@@ -175,6 +186,13 @@ def main():
     revoke = commands.add_parser("revoke-member", help="Disable a principal's workspace credential")
     revoke.add_argument("workspace")
     revoke.add_argument("principal")
+    device = commands.add_parser("issue-credential", help="Add a device credential for an existing member")
+    device.add_argument("workspace")
+    device.add_argument("principal")
+    device.add_argument("label")
+    device_revoke = commands.add_parser("revoke-credential", help="Revoke a single device credential")
+    device_revoke.add_argument("workspace")
+    device_revoke.add_argument("credential_id")
     attest = commands.add_parser("attest-local-artifacts", help="Verify content-addressed files and issue a receipt")
     for name in ("workspace", "principal", "task_id", "rule_version", "contribution"):
         attest.add_argument(name)
@@ -210,6 +228,16 @@ def main():
             cli.exit(1, f"{error.code}\n")
     elif args.command == "revoke-member":
         print(encode({"revoked": store.revoke_member(args.workspace, args.principal)}))
+    elif args.command in {"issue-credential", "revoke-credential"}:
+        try:
+            with store.transaction(write=True) as db:
+                if args.command == "issue-credential":
+                    result = store.issue_credential(db, args.workspace, args.principal, args.label)
+                else:
+                    result = store.revoke_credential(db, args.workspace, args.credential_id)
+            print(encode(result))
+        except Problem as error:
+            cli.exit(1, f"{error.code}\n")
     elif args.command == "attest-local-artifacts":
         if not hasattr(os, "O_NOFOLLOW"):
             cli.error("attest-local-artifacts requires a Unix host")

@@ -82,6 +82,27 @@ class WorkspaceTest(unittest.TestCase):
         self.post(new_token, f"evidence/{source}/read", {})
         self.post(self.alice, route, version, status=401)
 
+    def test_device_credentials_coexist_and_revoke_independently(self):
+        admin = self.store.member("project", "operator", "admin")
+        other_admin = self.store.member("other", "operator", "admin")
+        body = {"principal": "alice", "label": "desktop"}
+        self.post(self.bob, "credentials", body, status=403)
+        desktop = self.post(admin, "credentials", body)
+        laptop = self.post(admin, "credentials", {**body, "label": "laptop"})
+        for token in (self.alice, desktop["token"], laptop["token"]):
+            self.assertEqual(self.post(token, "identity", {})["principal"], "alice")
+        view = self.post(laptop["token"], "contexts", {"query": "migration"})
+        revoke = {"credential_id": laptop["credential_id"]}
+        self.post(other_admin, "credentials/revoke", revoke, workspace="other", status=404)
+        self.assertTrue(self.post(admin, "credentials/revoke", revoke)["revoked"])
+        self.post(laptop["token"], "identity", {}, status=401)
+        self.assertEqual(self.post(desktop["token"], f"contexts/{view['context_id']}/validate",
+                                   {"generation": 1})["status"], "valid")
+        with self.store.transaction() as db:
+            stored = db.execute("SELECT token_hash FROM credentials WHERE id=?",
+                                (desktop["credential_id"],)).fetchone()[0]
+        self.assertEqual(stored, sha256(desktop["token"].encode()).hexdigest())
+
     def test_provenance_kind_comes_from_import_metadata(self):
         evidence = self.post(self.alice, "evidence", {
             "source": "quotemem:claimed-revision", "quote": "registered by a client", "scope": "team",
@@ -647,6 +668,51 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         self.post(self.bob, "tasks", {"title": "Review next release", "labels": [selector["label"]]})
         self.assertEqual(self.post(self.alice, f"tasks/{task_id}/read", {})["state"], "done")
 
+    def test_validate_checkpoints_unchanged_view_and_keeps_generation(self):
+        actor = {"workspace": "project", "principal": "alice", "role": "member"}
+        source = self.source(self.alice)
+        view = self.post(self.bob, "contexts", {"query": "migration"})
+        ref = view["context_id"]
+
+        def publish_batch(start, size):
+            with self.store.transaction(write=True) as db:
+                for index in range(start, start + size):
+                    self.store.publish(db, actor, {"scope": "team", "key": f"note-{index}",
+                                                   "evidence_id": source, "assertion": "gardening"})
+
+        with patch.object(Store, "select", wraps=Store.select) as select:
+            for start in (0, 50, 100):
+                publish_batch(start, 50)
+                self.assertEqual(self.post(self.bob, f"contexts/{ref}/validate", {"generation": 1})["status"],
+                                 "valid")
+            select.assert_not_called()
+            publish_batch(150, 129)
+            self.assertEqual(self.post(self.bob, f"contexts/{ref}/validate", {"generation": 1})["status"],
+                             "valid")
+            select.assert_called_once()
+            select.reset_mock()
+            self.post(self.bob, f"contexts/{ref}/validate", {"generation": 1})
+            select.assert_not_called()
+        with self.store.transaction() as db:
+            self.assertEqual(db.execute("SELECT generation FROM contexts WHERE id=?", (ref,)).fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT checked_through FROM context_checks WHERE context_id=?",
+                                        (ref,)).fetchone()[0], journal.watermark(db, "project"))
+
+    def test_validate_does_not_checkpoint_a_write_after_its_snapshot(self):
+        evidence = self.source(self.alice)
+        view = self.post(self.bob, "contexts", {"query": "migration"})
+        self.memory(self.alice, evidence, "noise", "gardening")
+        route = f"contexts/{view['context_id']}/validate"
+        persist = self.store.persist_validation
+
+        def delayed(actor, ref, generation, sequence):
+            self.memory(self.alice, evidence, "release", "migration approved")
+            persist(actor, ref, generation, sequence)
+
+        with patch.object(self.store, "persist_validation", side_effect=delayed):
+            self.assertEqual(self.post(self.bob, route, {"generation": 1})["status"], "valid")
+        self.assertEqual(self.post(self.bob, route, {"generation": 1})["status"], "refresh_required")
+
     def test_compacted_event_history_forces_correct_reselection(self):
         view = self.post(self.bob, "contexts", {"query": "migration"})
         memory = self.memory(self.alice, self.source(self.alice), "release", "migration")
@@ -848,11 +914,22 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
                 self.assertEqual(Store.prune_contexts(db), 1)
             self.post(self.alice, route, {"generation": 1}, status=404)
 
+    def restore_legacy_auth_schema(self, db, version):
+        db.execute("CREATE TABLE legacy_members(workspace TEXT,principal TEXT,token_hash TEXT UNIQUE,"
+                   "role TEXT NOT NULL,PRIMARY KEY(workspace,principal))")
+        db.execute("INSERT INTO legacy_members SELECT m.workspace,m.principal,c.token_hash,m.role "
+                   "FROM members m LEFT JOIN credentials c ON c.workspace=m.workspace "
+                   "AND c.principal=m.principal AND c.revoked_at IS NULL")
+        db.execute("DROP TABLE credentials")
+        db.execute("DROP TABLE members")
+        db.execute("ALTER TABLE legacy_members RENAME TO members")
+        db.execute(f"PRAGMA user_version={version}")
+
     def test_schema_bootstrap_is_versioned_and_preserves_legacy_workspace(self):
         evidence = self.source(self.alice)
         memory = self.memory(self.alice, evidence, "legacy", "migration")
         with closing(sqlite3.connect(self.store.path)) as db, db:
-            db.execute("PRAGMA user_version=0")
+            self.restore_legacy_auth_schema(db, 0)
             db.execute("PRAGMA application_id=0")
         Store(self.store.path)
         with closing(sqlite3.connect(self.store.path)) as db, db:
@@ -868,7 +945,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         view = self.post(self.alice, "contexts", {"query": "migration"})
         with closing(sqlite3.connect(self.store.path)) as db, db:
             db.execute("DROP TABLE context_roles")
-            db.execute("PRAGMA user_version=1")
+            self.restore_legacy_auth_schema(db, 1)
         Store(self.store.path)
         route = f"contexts/{view['context_id']}/refresh"
         with patch.object(Store, "select", wraps=Store.select) as select:
@@ -885,12 +962,33 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         with patch.object(Store, "select", return_value=[]):
             view = self.post(self.bob, "contexts", {"query": "数据库迁移", "max_items": 1})
         with closing(sqlite3.connect(self.store.path)) as db, db:
-            db.execute("PRAGMA user_version=3")
+            self.restore_legacy_auth_schema(db, 3)
         Store(self.store.path)
         route = f"contexts/{view['context_id']}/refresh"
         delta = self.post(self.bob, route, {"generation": 1})
         self.assertEqual(delta["order"], [memory["revision_id"]])
         self.assertEqual(delta["generation"], 2)
+
+    def test_credentials_migration_preserves_tokens_and_rolls_back_on_failure(self):
+        retired = self.store.member("project", "retired", "member")
+        self.store.revoke_member("project", "retired")
+        with closing(sqlite3.connect(self.store.path)) as db, db:
+            self.restore_legacy_auth_schema(db, 4)
+            db.execute("CREATE TABLE credentials(collision TEXT)")
+        with self.assertRaisesRegex(sqlite3.OperationalError, "credentials already exists"):
+            Store(self.store.path)
+        with closing(sqlite3.connect(self.store.path)) as db, db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("SELECT token_hash FROM members WHERE principal='alice'").fetchone()[0],
+                             sha256(self.alice.encode()).hexdigest())
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='members_v4'").fetchone())
+            db.execute("DROP TABLE credentials")
+        Store(self.store.path)
+        self.assertEqual(self.post(self.alice, "identity", {})["principal"], "alice")
+        self.post(retired, "identity", {}, status=401)
+        with self.store.transaction() as db:
+            self.assertEqual([row["name"] for row in db.execute("PRAGMA table_info(members)")],
+                             ["workspace", "principal", "role"])
 
     def test_store_wont_initialize_an_unrelated_database(self):
         other = str(self.store.path) + ".external"

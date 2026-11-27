@@ -1,5 +1,22 @@
 # Implementation acceptance record
 
+## Room iteration phase 0
+
+- A migrated credential keeps its token and principal. The schema migration
+  rolls back the member rename if a later statement fails.
+- Two credentials for one principal can access the same context. Revoking one
+  leaves the other active. Another workspace cannot revoke either credential.
+- Unchanged validation checkpoints its read snapshot without incrementing the
+  context generation. A full check still handles a burst of 129 unseen
+  events. The following validate reuses the checkpoint. A write between the
+  read and checkpoint is detected by the next validation.
+
+Run `python3 -m examples.benchmark_validate_checkpoint --rounds 60` to
+compare with the previous read-only behavior. A local run measured p50
+of 0.795 ms after 129 unrelated events and 0.855 ms after 1,000 with a warm
+checkpoint. The previous path took 1.665 ms and 5.717 ms respectively. The
+measurements include SQLite reads and exclude HTTP transport.
+
 This record maps the design scenarios to the current implementation. It
 reports local software conformance and distinguishes it from deployment and
 model-behavior results.

@@ -5,7 +5,7 @@ import time
 from uuid import uuid4
 
 from . import verification
-from .store import Problem, text
+from .store import Problem, Store, text
 from .visibility import BLOCKED_TASKS
 
 
@@ -202,10 +202,7 @@ def claim(db, actor, task_id, body):
     if task["state"] == "done":
         raise Problem(409, "task_closed")
     assignee = text(assignee, 120)
-    member = db.execute(
-        "SELECT 1 FROM members WHERE workspace=? AND principal=? AND token_hash IS NOT NULL",
-        (actor["workspace"], assignee),
-    ).fetchone()
+    member = Store.active_member(db, actor["workspace"], assignee)
     if not member:
         raise Problem(404, "not_found")
     db.execute(

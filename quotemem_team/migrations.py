@@ -3,7 +3,7 @@
 import sqlite3
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -23,6 +23,25 @@ CREATE INDEX IF NOT EXISTS task_labels_lookup ON task_labels(workspace,label,tas
     # A cached cutoff and event watermark can only prove results under the
     # ranking that produced them. Force a complete selection on first refresh.
     4: "DELETE FROM context_checks;",
+    5: """
+ALTER TABLE members RENAME TO members_v4;
+CREATE TABLE members(
+    workspace TEXT NOT NULL, principal TEXT NOT NULL, role TEXT NOT NULL,
+    PRIMARY KEY(workspace,principal)
+);
+CREATE TABLE credentials(
+    id TEXT NOT NULL UNIQUE, token_hash TEXT NOT NULL PRIMARY KEY,
+    workspace TEXT NOT NULL, principal TEXT NOT NULL, label TEXT NOT NULL,
+    created_at REAL NOT NULL, revoked_at REAL,
+    FOREIGN KEY(workspace,principal) REFERENCES members(workspace,principal)
+);
+CREATE INDEX credentials_principal ON credentials(workspace,principal) WHERE revoked_at IS NULL;
+INSERT INTO members SELECT workspace,principal,role FROM members_v4;
+INSERT INTO credentials(id,token_hash,workspace,principal,label,created_at)
+SELECT lower(hex(randomblob(16))),token_hash,workspace,principal,'legacy',CAST(strftime('%s','now') AS REAL)
+FROM members_v4 WHERE token_hash IS NOT NULL;
+DROP TABLE members_v4;
+""",
 }
 
 

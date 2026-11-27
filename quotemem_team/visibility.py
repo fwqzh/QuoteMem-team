@@ -10,9 +10,10 @@ def scoped(actor):
             "role_scope": role_scope(actor)}
 
 
-def visible_sql(alias):
-    return (f"({alias}.scope='team' OR {alias}.scope=:role_scope "
-            f"OR ({alias}.scope='private' AND {alias}.owner=:owner))")
+def visible(alias, *, scope=":role_scope", owner=":owner", private="1"):
+    """Return the SQL audience predicate for a reader or a derived record."""
+    return (f"({alias}.scope='team' OR ({alias}.scope={scope} AND {alias}.scope<>'private') "
+            f"OR ({alias}.scope='private' AND {alias}.owner={owner} AND ({private})))")
 
 
 def permits_derivation(target_scope, source_scope):

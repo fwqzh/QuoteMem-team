@@ -57,6 +57,21 @@ private state. Use a new principal name for a different agent.
 Pass the intended `--role` when reissuing a nondefault role. Clients rebuild
 their context if the role associated with a handle changes.
 
+To add a device without interrupting existing clients, issue a labeled
+credential for the same principal. Save both the token and its public
+credential ID in the operator's secret records.
+
+```sh
+quotemem-team --db "$TEAM_DB" issue-credential review alice macbook-pi
+quotemem-team --db "$TEAM_DB" revoke-credential review CREDENTIAL_ID
+```
+
+The issued token is returned once. `revoke-credential` disables only the
+selected device. The `member` and `revoke-member` commands rotate or revoke
+all devices for that principal. Workspace admins can also use
+`POST /credentials` with `principal` and `label` and
+`POST /credentials/revoke` with `credential_id`.
+
 ## Back up and verify
 
 Use the SQLite online backup API or stop the workspace service and maintenance

@@ -12,7 +12,7 @@ from uuid import uuid4
 from . import journal
 from .migrations import migrate
 from .search import rank, selected_cutoff, terms
-from .visibility import BLOCKED_TASKS, permits_derivation, role_scope, scoped, visible_sql
+from .visibility import BLOCKED_TASKS, permits_derivation, role_scope, scoped, visible
 
 
 class Problem(Exception):
@@ -98,11 +98,8 @@ CREATE INDEX IF NOT EXISTS context_expiry_time ON context_expiry(expires_at);
 """
 
 
-UNREADABLE_SOURCE = """
-    e.withdrawn=1 OR (
-        e.scope<>'team' AND (e.scope<>m.scope OR (e.scope='private' AND m.owner<>e.owner))
-    )
-"""
+SOURCE_AUDIENCE = visible("e", scope="m.scope", owner="m.owner", private="m.scope='private'")
+UNREADABLE_SOURCE = f"e.withdrawn=1 OR NOT {SOURCE_AUDIENCE}"
 
 INACCESSIBLE_REVISIONS = BLOCKED_TASKS + f""", invalid(id) AS (
     SELECT v.id FROM versions v JOIN memories m ON m.id=v.memory_id
@@ -150,8 +147,8 @@ class Store:
             db.close()
 
     @contextmanager
-    def transaction(self, *, write=False):
-        db = sqlite3.connect(self.path, timeout=5, isolation_level=None)
+    def transaction(self, *, write=False, timeout=5):
+        db = sqlite3.connect(self.path, timeout=timeout, isolation_level=None)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         try:
@@ -167,30 +164,65 @@ class Store:
     def member(self, workspace, principal, role):
         if not isinstance(role, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", role):
             raise Problem(422, "invalid_role")
-        token = secrets.token_urlsafe(32)
         with self.transaction(write=True) as db:
             db.execute(
-                "INSERT INTO members VALUES (?, ?, ?, ?) "
-                "ON CONFLICT(workspace,principal) DO UPDATE SET token_hash=excluded.token_hash,role=excluded.role",
-                (workspace, principal, sha256(token.encode()).hexdigest(), role),
+                "INSERT INTO members VALUES (?,?,?) "
+                "ON CONFLICT(workspace,principal) DO UPDATE SET role=excluded.role",
+                (workspace, principal, role),
             )
-        return token
+            self.revoke_credentials(db, workspace, principal)
+            return self.issue_credential(db, workspace, principal, "primary")["token"]
 
     def revoke_member(self, workspace, principal):
         with self.transaction(write=True) as db:
-            return bool(db.execute(
-                "UPDATE members SET token_hash=NULL "
-                "WHERE workspace=? AND principal=? AND token_hash IS NOT NULL",
-                (workspace, principal),
-            ).rowcount)
+            return self.revoke_credentials(db, workspace, principal)
 
     @staticmethod
-    def local_actor(db, workspace, principal):
-        actor = db.execute(
-            "SELECT workspace,principal,role FROM members "
-            "WHERE workspace=? AND principal=? AND token_hash IS NOT NULL",
+    def revoke_credentials(db, workspace, principal):
+        return bool(db.execute(
+            "UPDATE credentials SET revoked_at=? "
+            "WHERE workspace=? AND principal=? AND revoked_at IS NULL",
+            (time.time(), workspace, principal),
+        ).rowcount)
+
+    @staticmethod
+    def issue_credential(db, workspace, principal, label):
+        principal, label = text(principal, 120), text(label, 120)
+        if db.execute("SELECT 1 FROM members WHERE workspace=? AND principal=?",
+                      (workspace, principal)).fetchone() is None:
+            raise Problem(404, "not_found")
+        ref = uuid4().hex
+        token = secrets.token_urlsafe(32)
+        db.execute(
+            "INSERT INTO credentials(id,token_hash,workspace,principal,label,created_at) VALUES (?,?,?,?,?,?)",
+            (ref, sha256(token.encode()).hexdigest(), workspace, principal, label, time.time()),
+        )
+        return {"credential_id": ref, "principal": principal, "label": label, "token": token}
+
+    @staticmethod
+    def revoke_credential(db, workspace, ref):
+        ref = text(ref, 64)
+        found = db.execute(
+            "UPDATE credentials SET revoked_at=coalesce(revoked_at,?) WHERE workspace=? AND id=?",
+            (time.time(), workspace, ref),
+        ).rowcount
+        if not found:
+            raise Problem(404, "not_found")
+        return {"credential_id": ref, "revoked": True}
+
+    @staticmethod
+    def active_member(db, workspace, principal):
+        return db.execute(
+            "SELECT m.workspace,m.principal,m.role FROM members m "
+            "WHERE m.workspace=? AND m.principal=? AND EXISTS ("
+            "SELECT 1 FROM credentials c WHERE c.workspace=m.workspace AND c.principal=m.principal "
+            "AND c.revoked_at IS NULL)",
             (workspace, principal),
         ).fetchone()
+
+    @classmethod
+    def local_actor(cls, db, workspace, principal):
+        actor = cls.active_member(db, workspace, principal)
         if actor is None:
             raise Problem(404, "member_not_found")
         return actor
@@ -206,7 +238,9 @@ class Store:
             raise Problem(401, "unauthorized")
         token_hash = sha256(authorization[7:].encode()).hexdigest()
         actor = db.execute(
-            "SELECT workspace, principal, role FROM members WHERE workspace=? AND token_hash=?",
+            "SELECT m.workspace,m.principal,m.role FROM credentials c JOIN members m "
+            "ON m.workspace=c.workspace AND m.principal=c.principal "
+            "WHERE c.workspace=? AND c.token_hash=? AND c.revoked_at IS NULL",
             (workspace, token_hash),
         ).fetchone()
         if actor is None:
@@ -232,7 +266,7 @@ class Store:
         row = db.execute(
             "SELECT e.id AS evidence_id,e.scope,e.quote,e.source,b.memory_id,b.revision_id,b.quote_index "
             "FROM evidence e LEFT JOIN quotemem_bindings b ON b.evidence_id=e.id "
-            "WHERE e.workspace=:workspace AND e.id=:id AND e.withdrawn=0 AND " + visible_sql("e"),
+            "WHERE e.workspace=:workspace AND e.id=:id AND e.withdrawn=0 AND " + visible("e"),
             {**scoped(actor), "id": evidence_id},
         ).fetchone()
         if row is None:
@@ -249,7 +283,7 @@ class Store:
     def history(db, actor, memory_id):
         parent = db.execute(
             "SELECT m.key,m.current FROM memories m WHERE m.workspace=:workspace AND m.id=:id AND "
-            + visible_sql("m"), {**scoped(actor), "id": memory_id},
+            + visible("m"), {**scoped(actor), "id": memory_id},
         ).fetchone()
         if parent is None:
             raise Problem(404, "not_found")
@@ -269,7 +303,7 @@ class Store:
         row = db.execute(
             INACCESSIBLE_REVISIONS +
             "SELECT m.scope,m.owner FROM versions v JOIN memories m ON m.id=v.memory_id "
-            "WHERE m.workspace=:workspace AND v.id=:revision AND " + visible_sql("m") +
+            "WHERE m.workspace=:workspace AND v.id=:revision AND " + visible("m") +
             " AND v.id NOT IN (SELECT id FROM invalid)",
             {**scoped(actor), "revision": revision},
         ).fetchone()
@@ -326,7 +360,7 @@ class Store:
             raise Problem(422, "invalid_scope")
         evidence = db.execute(
             "SELECT e.scope FROM evidence e WHERE e.workspace=:workspace AND e.id=:id AND e.withdrawn=0 "
-            "AND " + visible_sql("e"), {**scoped(actor), "id": evidence_id},
+            "AND " + visible("e"), {**scoped(actor), "id": evidence_id},
         ).fetchone()
         if not evidence:
             raise Problem(404, "not_found")
@@ -348,7 +382,7 @@ class Store:
             parent = db.execute(
                 INVALID_REVISIONS
                 + "SELECT m.id,m.scope FROM versions v JOIN memories m ON m.id=v.memory_id "
-                "WHERE m.workspace=:workspace AND v.id=:dep AND " + visible_sql("m") +
+                "WHERE m.workspace=:workspace AND v.id=:dep AND " + visible("m") +
                 " AND v.id NOT IN (SELECT id FROM invalid)",
                 {**scoped(actor), "dep": dep},
             ).fetchone()
@@ -395,7 +429,7 @@ class Store:
             "e.id AS evidence_id,e.quote,e.source,l.applicability,l.limitations FROM memories m "
             "JOIN versions v ON v.id=m.current JOIN evidence e ON e.id=v.evidence_id "
             "LEFT JOIN lesson_specs l ON l.revision_id=v.id "
-            "WHERE m.workspace=:workspace AND " + visible_sql("m") +
+            "WHERE m.workspace=:workspace AND " + visible("m") +
             " AND v.id NOT IN (SELECT id FROM invalid)",
             scoped(actor),
         )
@@ -536,3 +570,36 @@ class Store:
                 "remove": sorted(previous - set(revisions)),
                 "upsert": [item for item in items if item["revision_id"] not in previous],
                 "order": revisions}
+
+    def validate(self, workspace, authorization, ref, body):
+        with self.transaction() as db:
+            actor = self.authenticate(db, workspace, authorization)
+            result = self.check(db, actor, ref, body, refresh=False)
+            if result["status"] != "valid":
+                return result
+            sequence = journal.watermark(db, workspace)
+            checked = db.execute("SELECT checked_through FROM context_checks WHERE context_id=?",
+                                 (ref,)).fetchone()
+            advance = checked is None or checked[0] < sequence
+        if advance:
+            self.persist_validation(actor, ref, result["generation"], sequence)
+        return result
+
+    def persist_validation(self, actor, ref, generation, sequence):
+        # The caller verified this exact snapshot. The writer must not sample a
+        # newer event sequence or attach the proof to a refreshed generation.
+        try:
+            with self.transaction(write=True, timeout=0.05) as db:
+                context = db.execute(
+                    "SELECT 1 FROM contexts c JOIN context_roles p ON p.id=c.id "
+                    "JOIN members m ON m.workspace=c.workspace AND m.principal=c.owner "
+                    "LEFT JOIN context_expiry e ON e.id=c.id "
+                    "WHERE c.id=? AND c.workspace=? AND c.owner=? AND c.generation=? "
+                    "AND p.role=? AND m.role=p.role AND (e.expires_at IS NULL OR e.expires_at>?)",
+                    (ref, actor["workspace"], actor["principal"], generation, actor["role"], time.time()),
+                ).fetchone()
+                if context:
+                    journal.record_check(db, ref, sequence)
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode & 0xff not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise

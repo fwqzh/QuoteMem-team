@@ -3,7 +3,7 @@
 from uuid import uuid4
 
 from .store import Problem, Store, text
-from .visibility import permits_derivation, scoped, visible_sql
+from .visibility import permits_derivation, scoped, visible
 
 
 SCHEMA = """
@@ -52,7 +52,7 @@ def feedback(db, actor, revision, read_task, *, only=None):
         "SELECT f.id AS feedback_id,f.task_id,f.author,f.outcome,f.evidence_id "
         "FROM lesson_feedback f JOIN evidence e ON e.id=f.evidence_id "
         "WHERE f.workspace=:workspace AND f.revision_id=:revision AND e.withdrawn=0 "
-        "AND (e.scope='team' OR e.scope=:lesson_scope) AND " + visible_sql("e") +
+        "AND " + visible("e", scope=":lesson_scope", private=":lesson_scope='private'") +
         " AND (:only IS NULL OR f.id=:only) ORDER BY f.rowid DESC",
         {**scoped(actor), "revision": revision, "lesson_scope": lesson["scope"], "only": only},
     )

@@ -1,7 +1,7 @@
 """Event-backed conservative context validation."""
 
 from .search import rank, terms
-from .visibility import scoped, visible_sql
+from .visibility import scoped, visible
 
 
 SCHEMA = """
@@ -100,7 +100,8 @@ def compact(db, workspace, keep):
 def record_check(db, context, sequence):
     db.execute(
         "INSERT INTO context_checks VALUES (?,?) "
-        "ON CONFLICT(context_id) DO UPDATE SET checked_through=excluded.checked_through",
+        "ON CONFLICT(context_id) DO UPDATE SET checked_through=excluded.checked_through "
+        "WHERE context_checks.checked_through<excluded.checked_through",
         (context, sequence),
     )
 
@@ -121,7 +122,7 @@ def needs_selection(db, actor, context, task_id, query, selected, cutoff, requir
         "LEFT JOIN versions before ON before.id=h.previous_revision "
         "LEFT JOIN versions after ON after.id=h.next_revision "
         "WHERE e.workspace=:workspace AND e.seq>:since AND ("
-        "(e.kind IN ('memory','evidence') AND " + visible_sql("e") + ") OR "
+        "(e.kind IN ('memory','evidence') AND " + visible("e") + ") OR "
         "(e.kind IN ('task','artifact') AND e.task_id=:task_id) OR "
         "e.kind NOT IN ('memory','evidence','task','artifact')) ORDER BY e.seq LIMIT 129",
         {**scoped(actor), "since": check["checked_through"], "task_id": task_id},
