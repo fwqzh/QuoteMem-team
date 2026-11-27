@@ -1,5 +1,30 @@
 # Implementation acceptance record
 
+## v2 P0 onboarding and validation
+
+- `join` provisions all requested identities in one SQLite transaction and
+  emits a separate DSH stdio configuration for each identity. A conflict rolls
+  back the whole batch while existing credentials retain access. The demo uses
+  five MCP processes and the existing role audience for the four read and
+  withdrawal checks. Project-room acceptance follows in P1 and P2.
+- Unchanged validation advances through the sequence it read. Its short write
+  transaction matches the context generation and never moves a proof backward.
+  A write committed between the read and the checkpoint is checked on the next
+  request. Schema migration 5 adds source IDs and replaces the evidence event
+  triggers atomically, with a failure-injection test for rollback.
+- A known withdrawal or restriction can skip full selection when the cutoff
+  exists and the source is independent of the selected revisions and their
+  transitive dependencies. A missing cutoff, a legacy event with no source ID,
+  or evidence feeding a task lineage requires a full selection.
+- Local validation over 150 repetitions after catch-up measured p50 of 0.777 ms
+  at zero unrelated events and 0.828 ms at 130 events, a 6.6% increase. The
+  read-only control measured 1.791 ms at 130 events. At 1,000 events, p50 was
+  0.872 ms with the checkpoint and 6.102 ms for the read-only control. These
+  timings exclude HTTP transport.
+- All 46 Python tests, including live Pi, Caddy and QuoteMem processes, passed
+  locally. Seed 742 compared 1,100 context results with full selection and found
+  no differences, missed changes or unauthorized records.
+
 This record maps the design scenarios to the current implementation. It
 reports local software conformance and distinguishes it from deployment and
 model-behavior results.

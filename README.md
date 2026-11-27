@@ -161,6 +161,17 @@ Task and artifact records currently use workspace-wide visibility.
 
 ## MCP client
 
+An operator can provision a group in one transaction.
+
+```sh
+quotemem-team --db team.sqlite3 join demo --members alice:member bob:member --url http://127.0.0.1:8770
+```
+
+The command prints one JSON line per participant with a new token and a DSH
+stdio MCP configuration. Give each participant only their own line through a
+private channel. The configured `quotemem-team-mcp` executable must be on the
+participant's local PATH. A conflicting principal rolls the entire batch back.
+
 Start the HTTP service, then configure the host to launch the stdio bridge
 with a separate member credential per Agent:
 
@@ -176,6 +187,14 @@ watching and applying context changes in the host; the bridge carries tools
 over stdio and does not edit the host's model prompt.
 
 ## Validation benchmark
+
+Run `python3 -m examples.five_minutes` to provision five disposable clients and
+check visibility, indistinguishable errors, cascading withdrawal and private
+isolation. This stage exercises those four checks using a legacy role audience.
+
+Run `python3 -m examples.benchmark_validate_checkpoint` to compare warm
+validation after 0, 130 and 1,000 unrelated writes. The first check after a
+large unseen burst can reselect before the next check uses the saved watermark.
 
 Run `python3 -m examples.replay_validation` for 1,100 mixed-write checks
 against full selection and a workspace-watermark comparison. See the

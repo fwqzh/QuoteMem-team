@@ -2,8 +2,10 @@
 
 import sqlite3
 
+from .journal import EVIDENCE_EVENT_MIGRATION
 
-SCHEMA_VERSION = 4
+
+SCHEMA_VERSION = 5
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -23,6 +25,7 @@ CREATE INDEX IF NOT EXISTS task_labels_lookup ON task_labels(workspace,label,tas
     # A cached cutoff and event watermark can only prove results under the
     # ranking that produced them. Force a complete selection on first refresh.
     4: "DELETE FROM context_checks;",
+    5: EVIDENCE_EVENT_MIGRATION,
 }
 
 

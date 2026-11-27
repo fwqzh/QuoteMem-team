@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 from . import journal, lessons, verification, workspace
+from .client import WorkspaceClient
 from .quotemem import enqueue_withdrawal, read_quote, reconcile, run_withdrawals
 from .store import Problem, Store, digest, encode, text
 
@@ -50,8 +51,12 @@ def handler(store):
                 except (ValueError, RecursionError):
                     raise Problem(400, "invalid_json") from None
                 route = parts[3:]
+                authorization = self.headers.get("Authorization")
+                if len(route) == 3 and route[0] == "contexts" and route[-1] == "validate":
+                    self.reply(200, store.validate(parts[2], authorization, route[1], body))
+                    return
                 with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history", "list", "identity"}) as db:
-                    actor = store.authenticate(db, parts[2], self.headers.get("Authorization"))
+                    actor = store.authenticate(db, parts[2], authorization)
                     if route in (["evidence"], ["memories"], ["tasks"], ["proposals"]) or route[-1] in {"claim", "contribute", "adopt", "feedback"}:
                         result = self.publish_once(db, actor, route, body)
                     else:
@@ -172,6 +177,10 @@ def main():
     member.add_argument("workspace")
     member.add_argument("principal")
     member.add_argument("--role", default="member")
+    join = commands.add_parser("join", help="Create member credentials and print one MCP configuration per member")
+    join.add_argument("workspace")
+    join.add_argument("--members", nargs="+", required=True, metavar="PRINCIPAL:ROLE")
+    join.add_argument("--url", default="http://127.0.0.1:8770")
     revoke = commands.add_parser("revoke-member", help="Disable a principal's workspace credential")
     revoke.add_argument("workspace")
     revoke.add_argument("principal")
@@ -210,6 +219,19 @@ def main():
             cli.exit(1, f"{error.code}\n")
     elif args.command == "revoke-member":
         print(encode({"revoked": store.revoke_member(args.workspace, args.principal)}))
+    elif args.command == "join":
+        try:
+            WorkspaceClient(args.url, args.workspace, "")
+            entries = store.join(args.workspace, args.members)
+        except ValueError:
+            cli.exit(1, "invalid_workspace_endpoint\n")
+        except Problem as error:
+            cli.exit(1, f"{error.code}\n")
+        for principal, role, token in entries:
+            env = {"TEAM_URL": args.url, "TEAM_WORKSPACE": args.workspace, "TEAM_TOKEN": token}
+            config = {"serverName": "quotemem-team", "transport": "stdio", "command": "quotemem-team-mcp",
+                      "failOnStartupError": True, "env": env}
+            print(encode({"principal": principal, "role": role, "token": token, "mcp_config": config}))
     elif args.command == "attest-local-artifacts":
         if not hasattr(os, "O_NOFOLLOW"):
             cli.error("attest-local-artifacts requires a Unix host")

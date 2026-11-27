@@ -150,8 +150,8 @@ class Store:
             db.close()
 
     @contextmanager
-    def transaction(self, *, write=False):
-        db = sqlite3.connect(self.path, timeout=5, isolation_level=None)
+    def transaction(self, *, write=False, timeout=5):
+        db = sqlite3.connect(self.path, timeout=timeout, isolation_level=None)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         try:
@@ -175,6 +175,27 @@ class Store:
                 (workspace, principal, sha256(token.encode()).hexdigest(), role),
             )
         return token
+
+    def join(self, workspace, members):
+        entries = []
+        for member in members:
+            principal, _, role = member.partition(":")
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", principal):
+                raise Problem(422, "invalid_principal")
+            if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", role):
+                raise Problem(422, "invalid_role")
+            entries.append((principal, role, secrets.token_urlsafe(32)))
+        if len({entry[0] for entry in entries}) != len(entries):
+            raise Problem(422, "duplicate_principal")
+        with self.transaction(write=True) as db:
+            for principal, role, token in entries:
+                inserted = db.execute(
+                    "INSERT INTO members VALUES (?,?,?,?) ON CONFLICT(workspace,principal) DO NOTHING",
+                    (workspace, principal, sha256(token.encode()).hexdigest(), role),
+                )
+                if not inserted.rowcount:
+                    raise Problem(409, "member_already_exists")
+        return entries
 
     def revoke_member(self, workspace, principal):
         with self.transaction(write=True) as db:
@@ -536,3 +557,33 @@ class Store:
                 "remove": sorted(previous - set(revisions)),
                 "upsert": [item for item in items if item["revision_id"] not in previous],
                 "order": revisions}
+
+    def validate(self, workspace, authorization, ref, body):
+        with self.transaction() as db:
+            actor = self.authenticate(db, workspace, authorization)
+            result = self.check(db, actor, ref, body, refresh=False)
+            if result["status"] != "valid":
+                return result
+            sequence = journal.watermark(db, workspace)
+            checked = db.execute("SELECT checked_through FROM context_checks WHERE context_id=?", (ref,)).fetchone()
+        if checked is None or checked[0] < sequence:
+            self.persist_validation(actor, ref, result["generation"], sequence)
+        return result
+
+    def persist_validation(self, actor, ref, generation, sequence):
+        # Persist the verified read snapshot, never the writer's current watermark.
+        try:
+            with self.transaction(write=True, timeout=0.05) as db:
+                context = db.execute(
+                    "SELECT 1 FROM contexts c JOIN context_roles r ON r.id=c.id "
+                    "JOIN members m ON m.workspace=c.workspace AND m.principal=c.owner "
+                    "LEFT JOIN context_expiry e ON e.id=c.id WHERE c.id=? AND c.workspace=? "
+                    "AND c.owner=? AND c.generation=? AND r.role=? AND m.role=r.role AND m.token_hash IS NOT NULL "
+                    "AND (e.expires_at IS NULL OR e.expires_at>?)",
+                    (ref, actor["workspace"], actor["principal"], generation, actor["role"], time.time()),
+                ).fetchone()
+                if context:
+                    journal.record_check(db, ref, sequence)
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode & 0xff not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
