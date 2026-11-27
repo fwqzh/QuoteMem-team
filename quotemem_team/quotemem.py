@@ -91,12 +91,16 @@ def read_quote(url, user_id, memory_id, revision_id, quote_index):
         if data["redacted"] or not 0 <= quote_index < len(data["quotes"]):
             raise QuoteUnavailable()
         item = data["quotes"][quote_index]
-        if item["byte_end"] - item["byte_start"] != len(item["quote"].encode()):
+        start, end = item["byte_start"], item["byte_end"]
+        proof = item["evidence_id"]
+        quote = item["quote"]
+        if (type(start) is not int or type(end) is not int or start < 0
+                or not isinstance(proof, str) or not proof
+                or not isinstance(quote, str) or end - start != len(quote.encode())):
             raise ValueError
         return {
-            "quote": text(item["quote"], 4000),
-            "source": f"quotemem:{memory_id}:{revision_id}:{item['evidence_id']}:"
-                      f"{item['byte_start']}-{item['byte_end']}",
+            "quote": text(quote, 4000),
+            "source": f"quotemem:{memory_id}:{revision_id}:{proof}:{start}-{end}",
         }
     except (KeyError, TypeError, ValueError, UnicodeError):
         raise Problem(502, "quotemem_provenance_unavailable") from None

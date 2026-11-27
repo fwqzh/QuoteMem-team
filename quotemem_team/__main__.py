@@ -47,7 +47,7 @@ def handler(store):
                     encode(body).encode("utf-8")
                     if not isinstance(body, dict):
                         raise ValueError
-                except (ValueError, UnicodeError):
+                except (ValueError, RecursionError):
                     raise Problem(400, "invalid_json") from None
                 route = parts[3:]
                 with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history", "list", "identity"}) as db:
@@ -221,15 +221,24 @@ def main():
             if len(data) > 65536:
                 raise ValueError
             contribution = json.loads(data)
+            if not isinstance(contribution, dict):
+                raise ValueError
             encode(contribution).encode("utf-8")
         except (OSError, ValueError, UnicodeError, RecursionError):
             cli.exit(1, "invalid_contribution_file\n")
         try:
-            verification.check_local_artifacts(args.artifact_dir, contribution, args.max_bytes)
+            requirements = contribution.get("requires_artifacts", [])
+            with store.transaction() as db:
+                actor = store.local_actor(db, args.workspace, args.principal)
+                verification.require_admin(actor)
+                workspace.get_task(db, actor, args.task_id)
+                inputs = workspace.required_artifacts(db, actor, requirements)
+            verification.check_local_artifacts(args.artifact_dir, contribution, args.max_bytes, inputs.values())
             with store.transaction(write=True) as db:
                 actor = store.local_actor(db, args.workspace, args.principal)
                 verification.require_admin(actor)
                 workspace.get_task(db, actor, args.task_id)
+                workspace.required_artifacts(db, actor, requirements)
                 result = verification.attest(db, actor, args.task_id, {
                     "rule_version": args.rule_version, "contribution": contribution,
                 })

@@ -39,6 +39,16 @@ def digest(value):
     return sha256(encode(value).encode()).hexdigest()
 
 
+def context_memory(row):
+    item = dict(row)
+    item.pop("scope")
+    applicability = item.pop("applicability")
+    limitations = item.pop("limitations")
+    if applicability is not None:
+        item["lesson"] = {"applicability": applicability, "limitations": limitations}
+    return item
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS members(
     workspace TEXT, principal TEXT, token_hash TEXT UNIQUE, role TEXT NOT NULL,
@@ -220,13 +230,20 @@ class Store:
     @staticmethod
     def read_evidence(db, actor, evidence_id):
         row = db.execute(
-            "SELECT e.id AS evidence_id,e.scope,e.quote,e.source FROM evidence e "
+            "SELECT e.id AS evidence_id,e.scope,e.quote,e.source,b.memory_id,b.revision_id,b.quote_index "
+            "FROM evidence e LEFT JOIN quotemem_bindings b ON b.evidence_id=e.id "
             "WHERE e.workspace=:workspace AND e.id=:id AND e.withdrawn=0 AND " + visible_sql("e"),
             {**scoped(actor), "id": evidence_id},
         ).fetchone()
         if row is None:
             raise Problem(404, "not_found")
-        return dict(row)
+        result = {name: row[name] for name in ("evidence_id", "scope", "quote", "source")}
+        if row["memory_id"] is None:
+            result["provenance"] = {"kind": "declared"}
+        else:
+            result["provenance"] = {"kind": "quotemem", "memory_id": row["memory_id"],
+                                    "revision_id": row["revision_id"], "quote_index": row["quote_index"]}
+        return result
 
     @staticmethod
     def history(db, actor, memory_id):
@@ -283,6 +300,16 @@ class Store:
         cls.require_evidence_owner(db, actor, evidence_id)
         db.execute("UPDATE evidence SET withdrawn=1 WHERE id=?", (evidence_id,))
         return {"evidence_id": evidence_id, "withdrawn": True}
+
+    @staticmethod
+    def require_live_publications(db, actor, revisions):
+        arguments = {f"id{i}": value for i, value in enumerate(revisions)}
+        placeholders = ",".join(f":{key}" for key in arguments)
+        if db.execute(
+            INVALID_REVISIONS + f"SELECT 1 FROM invalid WHERE id IN ({placeholders}) LIMIT 1",
+            {**arguments, "workspace": actor["workspace"]},
+        ).fetchone():
+            raise Problem(409, "dependency_replaced_by_write")
 
     @staticmethod
     def publish(db, actor, body):
@@ -357,12 +384,7 @@ class Store:
         # the old head. Independent publications already checked their source
         # under the same write transaction, so they need no graph traversal.
         if current and dependencies:
-            invalid = db.execute(
-                INVALID_REVISIONS + "SELECT 1 FROM invalid WHERE id=:revision",
-                {"workspace": actor["workspace"], "revision": revision},
-            ).fetchone()
-            if invalid:
-                raise Problem(409, "dependency_replaced_by_write")
+            Store.require_live_publications(db, actor, [revision])
         return {"memory_id": memory_id, "revision_id": revision}
 
     @staticmethod
@@ -385,18 +407,12 @@ class Store:
         }
         ranked = []
         for row in rows:
-            item = dict(row)
-            scope = item.pop("scope")
-            applicability = item.pop("applicability")
-            limitations = item.pop("limitations")
-            if applicability is not None:
-                item["lesson"] = {"applicability": applicability, "limitations": limitations}
-            if scope == "team" and row["key"] in required:
-                required[row["key"]] = {"kind": "required_memory", **item}
+            if row["scope"] == "team" and row["key"] in required:
+                required[row["key"]] = {"kind": "required_memory", **context_memory(row)}
                 continue
             position = rank(query_terms, row["key"], row["memory_id"], row["assertion"])
             if position is not None:
-                ranked.append((*position, item))
+                ranked.append((position, row))
         items = []
         if task_id is not None:
             from .workspace import task_context
@@ -407,7 +423,8 @@ class Store:
             code = "task_context_exceeds_budget" if task_id else "required_context_exceeds_budget"
             raise Problem(422, code)
         selected = 0
-        for _, _, _, item in sorted(ranked):
+        for _, row in sorted(ranked):
+            item = context_memory(row)
             size = len(encode(item).encode()) + bool(items)
             if size <= remaining:
                 items.append(item)

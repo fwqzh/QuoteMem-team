@@ -257,6 +257,29 @@ def head(db, workspace, task_id, name):
     return row["version"] if row else None
 
 
+def required_artifacts(db, actor, requirements):
+    if not isinstance(requirements, list) or len(requirements) > 32:
+        raise Problem(422, "invalid_contribution")
+    references = {}
+    for entry in requirements:
+        if not isinstance(entry, dict):
+            raise Problem(422, "invalid_contribution")
+        task_id = text(entry.get("task_id"), 64)
+        name = text(entry.get("name"), 120)
+        revision = text(entry.get("revision_id"), 64)
+        get_task(db, actor, task_id)
+        current = db.execute(
+            "SELECT v.locator,v.sha256 FROM artifact_heads h JOIN artifact_versions v "
+            "ON v.workspace=h.workspace AND v.id=h.version "
+            "WHERE h.workspace=? AND h.task_id=? AND h.name=? AND h.version=?",
+            (actor["workspace"], task_id, name, revision),
+        ).fetchone()
+        if current is None:
+            raise Problem(409, "artifact_dependency_changed")
+        references[(task_id, name, revision)] = dict(current)
+    return references
+
+
 def require_no_unfinished_tasks(db, actor, task_id, labels):
     if not labels:
         return
@@ -284,12 +307,10 @@ def contribution(db, actor, task_id, body, store):
     proposals = body.get("artifacts", [])
     memories = body.get("memories", [])
     done = body.get("complete", False)
-    requirements = body.get("requires_artifacts", [])
     if (not isinstance(proposals, list) or len(proposals) > verification.MAX_ARTIFACTS
         or not isinstance(memories, list) or len(memories) > 10
-        or not isinstance(requirements, list) or len(requirements) > 32
         or type(done) is not bool or not (proposals or memories or done)
-        or not all(isinstance(item, dict) for item in proposals + memories + requirements)):
+        or not all(isinstance(item, dict) for item in proposals + memories)):
         raise Problem(422, "invalid_contribution")
 
     verification.verify(db, actor, task_id, body)
@@ -301,15 +322,7 @@ def contribution(db, actor, task_id, body, store):
         for dependency in task["requires_tasks"]:
             if get_task(db, actor, dependency)["state"] != "done":
                 raise Problem(409, "task_prerequisite_incomplete")
-    parents = set()
-    for entry in requirements:
-        parent_task = text(entry.get("task_id"), 64)
-        name = text(entry.get("name"), 120)
-        version = text(entry.get("revision_id"), 64)
-        get_task(db, actor, parent_task)
-        if head(db, workspace, parent_task, name) != version:
-            raise Problem(409, "artifact_dependency_changed")
-        parents.add((parent_task, name, version))
+    parents = required_artifacts(db, actor, body.get("requires_artifacts", []))
 
     revisions = []
     names = set()
@@ -358,6 +371,8 @@ def contribution(db, actor, task_id, body, store):
         "INSERT INTO version_task_origins VALUES (?,?,?)",
         [(memory["revision_id"], workspace, task_id) for memory in memory_versions],
     )
+    if len(memory_versions) > 1:
+        store.require_live_publications(db, actor, [memory["revision_id"] for memory in memory_versions])
     db.execute(
         "UPDATE tasks SET state=?,generation=generation+1 WHERE workspace=? AND id=?",
         ("done" if done else "active", workspace, task_id),

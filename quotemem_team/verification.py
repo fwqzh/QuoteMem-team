@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS verification_receipts(
 MAX_ARTIFACTS = 20
 
 
-def check_local_artifacts(directory, contribution, max_bytes):
+def check_local_artifacts(directory, contribution, max_bytes, inputs):
     """Read content-addressed objects from an operator-selected, immutable store."""
     if not isinstance(contribution, dict):
         raise Problem(422, "invalid_verification_input")
@@ -31,7 +31,7 @@ def check_local_artifacts(directory, contribution, max_bytes):
     if not isinstance(artifacts, list) or not 1 <= len(artifacts) <= MAX_ARTIFACTS:
         raise Problem(422, "invalid_verification_input")
     keys = set()
-    for artifact in artifacts:
+    for artifact in [*artifacts, *inputs]:
         if not isinstance(artifact, dict):
             raise Problem(422, "invalid_verification_input")
         expected = artifact.get("sha256")

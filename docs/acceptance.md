@@ -9,22 +9,22 @@ model-behavior results.
 | T1 Selective sharing | Separate credentials and team, private, and named-role scopes. Evidence, memory, history and lesson feedback use the current audience. Derivation rejects broader publication. | Multiple roles per principal and per-object grants. |
 | T2 Concurrent correction | Threaded same-revision CAS test and evidence/memory replay. A writer process exits after SQLite commits and before sending the HTTP response; replay returns the existing revision without a second event. | Machine or disk loss outside SQLite's local durability model. |
 | T3 Supersession and restriction | History includes superseded authorized revisions. Restriction removes evidence, history and active context. | More fine-grained per-role evidence policies. |
-| T4 New contender | Fresh and lower-ranked contenders, hidden documents, exact byte budget, refresh differentials and a required key that becomes available after a team publish. | Alternative ranking policies. |
+| T4 New contender | Fresh and lower-ranked contenders, hidden documents, exact byte budget, refresh differentials, bilingual ranking and a required key that becomes available after a team publish. | Alternative ranking policies. |
 | T5 Withdrawal cascade | Recursive local withdrawal plus real QuoteMem add, provenance, forget and reconciliation with local providers. A worker exits after upstream forget and before committing its local receipt. A second process waits for the lease to expire and recognizes the already forgotten source. | Concurrent lease rollover with a still-running worker. |
-| T6 Read boundaries | SQLite transaction snapshot, context expiration, journal-compaction fallback, and one full revalidation after migrating a legacy context. A role change requires a new context. | External projection epochs and configurable selection-policy upgrades. |
+| T6 Read boundaries | SQLite transaction snapshot, context expiration, journal-compaction fallback and full revalidation after a ranking upgrade. A role change requires a new context. | External projection epochs and configurable selection policies. |
 | T7 Runtime interoperability | A separate stdio MCP writer changes shared state between two real Pi model requests. Pi receives exactly one current block. Stale generation rejection and adapter failure behavior are covered. | Real validation of other optional host adapters. |
 | T8 Top-K replacement | Exact cutoff reuse for later insertions and full selection fallback after a selected item is removed. | Retained candidate-buffer refill and exhaustion proof in the service. |
 | T9 Guarded writes | Completed prerequisites and absence of unfinished visible tasks with specified labels are checked inside task commit. Tests cover a blocker committed before a contribution, a new task created afterward, and a hidden blocker. | Custom registered predicates and other aggregate types. |
-| T10 Restrict then replace | History and evidence routes enforce current authorization; existing contexts are refreshed. A disabled credential cannot refresh an existing context or write. Rotation preserves the principal's private state. | Systematic concurrent privilege-transition interleavings. |
+| T10 Restrict then replace | A snapshot opened before role loss sees only old content even after newer content commits. Fresh calls enforce the current role and refuse disabled credentials. Rotation preserves the principal's private state. | Policies with multiple role assignments or per-object grants. |
 | T11 Shared workspace | Independent clients exchange task and artifact versions. A local Caddy process accepts separately credentialed clients over verified TLS, including a separate MCP process. | Separate physical machines and external artifact resolution drill. |
-| T12 Task reassignment | Generation and expiring assignment lease fence stale contributions before and after takeover. Missing or corrupted local artifact bytes cannot obtain a verification receipt. | Previously published external object disappearance and connector gap handling. |
-| T13 Independent contributions | Separate tasks commit concurrently without rejecting an unrelated update. | Workload-level baseline comparison. |
-| T14 Combined conflict | Conflicting artifact heads rejected transactionally. Explicit retirement clears dependents and affected task memories. | Verified multi-artifact replacement as one composite operation. |
+| T12 Task reassignment | Generation and expiring assignment lease fence stale contributions before and after takeover. Missing or corrupted local input or output bytes prevent attestation. | Automated revocation after external object loss. |
+| T13 Independent contributions | Separate tasks commit concurrently without rejecting an unrelated update. In a paired replay, dependency-aware commit accepts both and a workspace-clock control accepts one. | Timing comparison under concurrent agent workloads. |
+| T14 Combined conflict | Both report/data commit orders prevent a stale report. A write-key-only control exposes the stale report in both orders. A batch that invalidates one of its own memories rolls back. Explicit retirement clears dependent heads and affected task memories. | Verified multi-artifact replacement as one composite operation. |
 | T15 Lost reply | Contribution replay deduplicates by operation ID; failed writes roll back. An HTTP memory write is replayed across a forced process exit. | External artifact orphan cleanup and machine loss. |
 | T16 Proposal adoption | One task per proposal and authorization over source and replay. An MCP process discovers shared tasks; the HTTP path filters restricted and foreign tasks before pagination and supports claiming a visible result. | Product workflow with more hosts and roles. |
 | T17 Reusable lessons | Lesson applicability and limitations appear in context. A second task records feedback for the exact old revision. After the lesson is updated, the context changes while feedback remains versioned and access-controlled. | Broader evaluation of whether consumers correctly apply applicability criteria. |
 | T18 Receipt after restriction | Replays reauthorize task, source, exact memory revision, proposal and feedback. Role loss denies replay of a contribution containing a restricted memory. | Partial replay of visible fields and retention testing. |
-| T19 Verification reuse | Unrelated change preserves exact receipt. Request or rule change requires revalidation. A Unix operator CLI hashes real files and obtains a receipt for an exact proposal; the HTTP client publishes it and a second member reads its locator. | External CI attestation and additional stale-input interleavings. |
+| T19 Verification reuse | Unrelated change preserves exact receipt. Request or rule change requires revalidation. A Unix operator CLI hashes real input and output files. Retiring an input after issuance invalidates the contribution. | External CI attestation. |
 
 ## Reproduce
 
@@ -32,6 +32,7 @@ model-behavior results.
 python3 -m unittest discover -s tests -v
 node --test adapters/pi/test.mjs
 python3 -m examples.two_agents
+python3 -m examples.compare_contributions
 python3 -m examples.replay_validation --seed 742
 python3 -m examples.replay_validation --seed 3619
 python3 -m examples.benchmark_validation --records 1000 --rounds 30
@@ -72,11 +73,29 @@ contains its five allowed items.
 
 | Initial memories | Median refresh | Median full selection |
 |---:|---:|---:|
-| 1,000 | 0.337 ms | 6.326 ms |
-| 10,000 | 0.361 ms | 67.148 ms |
-| 50,000 | 0.388 ms | 410.667 ms |
+| 1,000 | 0.418 ms | 6.894 ms |
+| 10,000 | 0.415 ms | 65.721 ms |
+| 50,000 | 0.383 ms | 372.374 ms |
 
 Run `python3 -m examples.benchmark_validation --records 50000 --rounds 30`
 to reproduce the largest point. Both paths run in the same process and
 transaction per round. These timings measure the cutoff optimization and
 full selection in this workload.
+
+## Publication controls
+
+The replay starts both writers from the same workspace state. It compares
+actual commits with a policy that rejects stale workspace clocks and a
+simulation that checks only written heads and omits the report's declared read
+dependency. The two last columns count cases that publish a report based on a
+superseded dataset.
+
+| Commit policy | Independent commits accepted | Report first with stale report | Dataset first with stale report |
+|---|---:|---:|---:|
+| Declared dependencies | 2 / 2 | 0 / 1 | 0 / 1 |
+| Entire workspace clock | 1 / 2 | 0 / 1 | 0 / 1 |
+| Write-key-only control | 2 / 2 | 1 / 1 | 1 / 1 |
+
+The dependency-aware path rejects the dataset write when the existing report
+would become inconsistent. If the dataset commits first, it rejects the report
+whose declared input has changed.

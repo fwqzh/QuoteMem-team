@@ -26,12 +26,26 @@ TOOLS = {
                           {"quote": STRING, "source": STRING, "scope": STRING}, ["quote", "source"]),
     "evidence_read": ("Read authorized evidence.", "evidence/{evidence_id}/read",
                       {"evidence_id": STRING}, ["evidence_id"]),
+    "evidence_restrict": ("Restrict a shared evidence binding to its owner.", "evidence/{evidence_id}/restrict",
+                          {"evidence_id": STRING}, ["evidence_id"]),
+    "evidence_withdraw": ("Withdraw local evidence and invalidate dependent memories.",
+                          "evidence/{evidence_id}/withdraw", {"evidence_id": STRING}, ["evidence_id"]),
     "memory_history": ("Read authorized memory history.", "memories/{memory_id}/history",
                        {"memory_id": STRING}, ["memory_id"]),
     "memory_publish": ("Publish a version of a memory.", "memories",
                        {"key": STRING, "assertion": STRING, "evidence_id": STRING,
                         "scope": STRING, "expected_revision_id": STRING, "depends_on": ARRAY, "lesson": {"type": "object"}},
                        ["key", "assertion", "evidence_id"]),
+    "proposal_create": ("Propose a task with team-visible evidence.", "proposals",
+                        {"title": STRING, "evidence_id": STRING}, ["title", "evidence_id"]),
+    "proposal_adopt": ("Adopt a proposal as a shared task. Requires a workspace administrator.",
+                       "proposals/{proposal_id}/adopt", {"proposal_id": STRING}, ["proposal_id"]),
+    "lesson_feedback": ("Record a task outcome against an exact lesson revision.",
+                        "lessons/{revision_id}/feedback",
+                        {"revision_id": STRING, "task_id": STRING, "evidence_id": STRING, "outcome": STRING},
+                        ["revision_id", "task_id", "evidence_id", "outcome"]),
+    "lesson_feedback_read": ("Read authorized outcomes for a lesson revision.",
+                             "lessons/{revision_id}/feedback/read", {"revision_id": STRING}, ["revision_id"]),
     "task_create": ("Create a workspace task.", "tasks",
                     {"title": STRING, "requires_tasks": ARRAY, "labels": ARRAY}, ["title"]),
     "task_list": ("Discover visible tasks by state. Defaults to open tasks.", "tasks/list",
@@ -51,17 +65,23 @@ TOOLS = {
                          "verification_receipt": STRING, "no_unfinished_tasks_with_labels": ARRAY},
                         ["task_id", "expected_generation"]),
 }
-WRITES = {"evidence_register", "memory_publish", "task_create", "task_claim", "task_contribute"}
+DEDUPLICATED_WRITES = {
+    "evidence_register", "memory_publish", "proposal_create", "proposal_adopt", "lesson_feedback",
+    "task_create", "task_claim", "task_contribute",
+}
 
 
 def list_tools():
     for name, (description, _, properties, required) in TOOLS.items():
         properties = dict(properties)
-        if name in WRITES:
+        if name in DEDUPLICATED_WRITES:
             properties["operation_id"] = STRING
-        yield {"name": name, "description": description,
-               "inputSchema": {"type": "object", "properties": properties,
-                               "required": required, "additionalProperties": False}}
+        tool = {"name": name, "description": description,
+                "inputSchema": {"type": "object", "properties": properties,
+                                "required": required, "additionalProperties": False}}
+        if name in {"evidence_restrict", "evidence_withdraw"}:
+            tool["annotations"] = {"destructiveHint": True, "idempotentHint": True, "openWorldHint": False}
+        yield tool
 
 
 class Bridge(WorkspaceClient):
@@ -72,7 +92,7 @@ class Bridge(WorkspaceClient):
             raise ValueError
         _, route, fields, required = TOOLS[name]
         args = args.copy()
-        allowed = fields.keys() | ({"operation_id"} if name in WRITES else set())
+        allowed = fields.keys() | ({"operation_id"} if name in DEDUPLICATED_WRITES else set())
         if args.keys() - allowed or set(required) - args.keys():
             raise ValueError
         for key in re.findall(r"\{(\w+)\}", route):

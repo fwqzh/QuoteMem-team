@@ -2,10 +2,31 @@
 
 
 import re
+from unicodedata import normalize
+
+
+WORDS = re.compile(r"\w+")
+# Capture runs so a product name next to Han text remains a separate token.
+HAN_RUNS = re.compile(
+    r"([\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+    r"\U00020000-\U0002a6df\U0002a700-\U0002ee5f"
+    r"\U0002f800-\U0002fa1f\U00030000-\U0003347f]+)"
+)
 
 
 def terms(value):
-    return set(re.findall(r"\w+", value.casefold()))
+    value = normalize("NFKC", value).casefold()
+    if value.isascii():
+        return set(WORDS.findall(value))
+    result = set()
+    for word in WORDS.findall(value):
+        for index, run in enumerate(HAN_RUNS.split(word)):
+            if index % 2:
+                result.update(run)
+                result.update(run[i:i + 2] for i in range(len(run) - 1))
+            elif run:
+                result.add(run)
+    return result
 
 
 def score(query_terms, key, assertion):

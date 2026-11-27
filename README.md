@@ -82,7 +82,10 @@ python3 -m quotemem_team import-quote demo alice USER_ID MEMORY_ID REVISION_ID
 ```
 
 The command verifies the returned revision and UTF-8 byte span before creating
-an evidence binding. It returns an evidence ID for publishing a memory. Imported
+an evidence binding. It returns an evidence ID for publishing a memory. Reading
+that binding returns structured QuoteMem provenance, including the memory and
+revision identifiers and quote index. Directly registered evidence is marked
+`declared`. Imported
 evidence defaults to private. Use `--scope team` for evidence approved for the
 receiving workspace. The importer copies the quote into SQLite.
 Managed full-memory withdrawals hide local copies immediately and are
@@ -90,7 +93,12 @@ retriable upstream. Use reconciliation to detect upstream changes.
 
 ## Implementation status
 
-The service uses lexical ranking and recomputes context from one snapshot when a relevant event arrives. A transactionally recorded event watermark lets it skip selection for unchanged views and views affected only by private writes from other principals or unrelated task events. It also skips shared memory changes when neither revision matches the query and no declared dependents could be affected.
+The service uses deterministic lexical ranking with Unicode normalization and
+Han-character matching for Chinese and mixed-language queries. It recomputes
+context from one snapshot when a relevant event arrives. A recorded event
+watermark lets it skip selection for unchanged views and views affected only by
+inaccessible or unrelated writes. A ranking migration clears old check
+watermarks so existing handles are fully reselected before reuse.
 Shared current versions use compare-and-swap. Evidence withdrawal or replacement
 of a prerequisite invalidates dependent revisions recursively. It does not recall
 data a client already received. The client is responsible for replacing its
@@ -162,7 +170,8 @@ TEAM_WORKSPACE=demo TEAM_TOKEN="$ALICE_TOKEN" python3 -m quotemem_team.mcp
 
 Set `TEAM_URL` to a custom loopback HTTP or HTTPS endpoint as needed. Set
 `TEAM_CA_FILE` to a PEM certificate bundle if the site uses a private CA. The bridge
-uses the same workspace API and offers memory, context and task tools. Keep
+uses the same workspace API and offers memory, evidence withdrawal, context,
+task, proposal and lesson feedback tools. Keep
 watching and applying context changes in the host; the bridge carries tools
 over stdio and does not edit the host's model prompt.
 
@@ -171,6 +180,8 @@ over stdio and does not edit the host's model prompt.
 Run `python3 -m examples.replay_validation` for 1,100 mixed-write checks
 against full selection and a workspace-watermark comparison. See the
 [acceptance record](docs/acceptance.md) for the measured counts.
+Run `python3 -m examples.compare_contributions` to compare two independent
+writes and the two commit orders for a report with a versioned input.
 
 Run `python3 -m examples.benchmark_validation` from the repository root. It checks
 the refreshed result against full selection after each shared write. This workload
@@ -259,11 +270,12 @@ quotemem-team --db "$TEAM_DB" attest-local-artifacts \
 Store each output as a regular file named by its lowercase SHA-256 and use
 `urn:sha256:<digest>` as its locator. The command checks the actual bytes
 before entering the receipt transaction. It checks up to 128 MiB of distinct
-output files per request by default. Choose `--max-bytes` for larger objects.
+output files and declared input files per request by default. Choose
+`--max-bytes` for larger objects.
 Use an artifact store that enforces immutability and retains committed objects.
 Clients resolve these locators through their own access to the same store.
-The workspace verifies declared dependency heads at commit. The verifier
-checks output bytes at issuance time, while retention and subsequent access
+The workspace verifies declared dependency heads at issuance and at commit.
+The verifier checks the identified bytes at issuance time. Retention and subsequent access
 to the objects remain the responsibility of the artifact store.
 
 If a published artifact needs replacing while other artifacts still use its

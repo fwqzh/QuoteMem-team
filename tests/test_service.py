@@ -82,6 +82,13 @@ class WorkspaceTest(unittest.TestCase):
         self.post(new_token, f"evidence/{source}/read", {})
         self.post(self.alice, route, version, status=401)
 
+    def test_provenance_kind_comes_from_import_metadata(self):
+        evidence = self.post(self.alice, "evidence", {
+            "source": "quotemem:claimed-revision", "quote": "registered by a client", "scope": "team",
+        })
+        read = self.post(self.bob, f"evidence/{evidence['evidence_id']}/read", {})
+        self.assertEqual(read["provenance"], {"kind": "declared"})
+
     def test_role_scoped_reads_and_replay_follow_current_membership(self):
         author = self.store.member("project", "alice", "reviewer")
         reviewer = self.store.member("project", "carol", "reviewer")
@@ -141,6 +148,27 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(peer_delta["order"], [])
         self.assertEqual(len(peer_delta["remove"]), 2)
         self.post(reviewer, history, {}, status=404)
+
+    def test_read_snapshot_cannot_mix_old_role_with_new_content(self):
+        author = self.store.member("project", "alice", "reviewer")
+        reviewer = self.store.member("project", "carol", "reviewer")
+        source = self.post(author, "evidence", {
+            "scope": "role:reviewer", "source": "review:1", "quote": "migration notes",
+        })["evidence_id"]
+        first = self.memory(author, source, "release", "migration first", scope="role:reviewer")
+        with self.store.transaction() as db:
+            pinned = self.store.authenticate(db, "project", f"Bearer {reviewer}")
+            downgraded = self.store.member("project", "carol", "member")
+            current = self.memory(author, source, "release", "migration second", scope="role:reviewer",
+                                  expected_revision_id=first["revision_id"])
+            old_snapshot = self.store.select(db, pinned, "migration", 4096)
+            self.assertEqual([item["revision_id"] for item in old_snapshot], [first["revision_id"]])
+
+        self.post(reviewer, "contexts", {"query": "migration"}, status=401)
+        self.assertEqual(self.post(downgraded, "contexts", {"query": "migration"})["items"], [])
+        peer = self.store.member("project", "peer", "reviewer")
+        newer = self.post(peer, "contexts", {"query": "migration"})
+        self.assertEqual([item["revision_id"] for item in newer["items"]], [current["revision_id"]])
 
     def test_new_candidate_refresh_and_private_data(self):
         visible = self.source(self.alice)
@@ -331,6 +359,26 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             results = list(pool.map(publish, [(self.alice, first, a), (self.bob, second, b)]))
         self.assertEqual({result["task"]["id"] for result in results}, {first, second})
 
+    def test_contribution_rejects_a_batch_that_invalidates_its_own_memory(self):
+        task_id, task = self.task(self.alice, "Publish review and input")
+        route = f"tasks/{task_id}"
+        evidence = self.source(self.alice)
+        old = self.memory(self.alice, evidence, "input", "migration input")
+        derived = {"key": "review", "assertion": "migration review", "evidence_id": evidence,
+                   "scope": "team", "depends_on": [old["revision_id"]]}
+        replacement = {"key": "input", "assertion": "migration input revised", "evidence_id": evidence,
+                       "scope": "team", "expected_revision_id": old["revision_id"]}
+        body = {"expected_generation": task["generation"], "complete": True,
+                "artifacts": [self.artifact("report")], "memories": [derived, replacement]}
+        failure = self.post(self.alice, route + "/contribute", body, status=409)
+        self.assertEqual(failure, {"error": "dependency_replaced_by_write"})
+        self.assertEqual(self.post(self.bob, route + "/read", {}), task)
+        self.assertEqual(self.post(self.bob, route + "/artifacts", {})["items"], [])
+        view = self.post(self.bob, "contexts", {"query": "migration"})
+        self.assertEqual([item["revision_id"] for item in view["items"]], [old["revision_id"]])
+        repaired = self.post(self.alice, route + "/contribute", {**body, "memories": [derived]})
+        self.assertEqual(repaired["task"]["state"], "done")
+
     def test_assignment_fence_and_atomic_rollback(self):
         task_id, task = self.task(self.alice, "Handoff")
         admin = self.store.member("project", "operator", "admin")
@@ -368,6 +416,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             select.assert_called_once()
 
     def test_mcp_worker_and_http_client_share_workspace(self):
+        evidence = self.source(self.alice)
         commands = [
             {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
             {"method": "notifications/initialized"},
@@ -376,6 +425,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
              "params": {"name": "task_create", "arguments": {"title": "MCP task"}}},
             {"id": 4, "method": "tools/call", "params": {"name": "workspace_identity"}},
             {"id": 5, "method": "tools/call", "params": {"name": "task_list"}},
+            {"id": 6, "method": "tools/call",
+             "params": {"name": "evidence_withdraw", "arguments": {"evidence_id": evidence}}},
         ]
         env = {**os.environ, "TEAM_WORKSPACE": "project", "TEAM_TOKEN": self.alice,
                "TEAM_URL": self.base.removesuffix("/v1/workspaces")}
@@ -384,7 +435,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
                 encode({"jsonrpc": "2.0", **command}) + "\n" for command in commands
             ), env=env, text=True, capture_output=True, check=True, timeout=10,
         )
-        init, tools, result, identity, listing = map(json.loads, output.stdout.splitlines())
+        init, tools, result, identity, listing, withdrawal = map(json.loads, output.stdout.splitlines())
         self.assertEqual(init["result"]["protocolVersion"], "2025-11-25")
         self.assertIn("task_create", {tool["name"] for tool in tools["result"]["tools"]})
         task = result["result"]["structuredContent"]
@@ -392,6 +443,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
                          {"workspace": "project", "principal": "alice", "role": "member"})
         self.assertEqual(listing["result"]["structuredContent"]["items"][0]["id"], task["id"])
         self.assertEqual(self.post(self.bob, f"tasks/{task['id']}/read", {}), task)
+        self.assertTrue(withdrawal["result"]["structuredContent"]["withdrawn"])
+        self.post(self.bob, f"evidence/{evidence}/read", {}, status=404)
 
     def test_task_discovery_filters_before_paginating_and_supports_claim(self):
         admin = self.store.member("project", "operator", "admin")
@@ -501,6 +554,21 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             apply_context_patch(view, {**delta, "order": []})
         with self.assertRaisesRegex(ValueError, "same context generation"):
             apply_context_patch(view, {**delta, "generation": 1})
+
+    def test_bilingual_selection_and_invalidation_use_the_same_tokens(self):
+        evidence = self.source(self.alice)
+        partial = self.memory(self.alice, evidence, "draft", "已完成数据库迁移前置核对")
+        view = self.post(self.bob, "contexts", {"query": "PostgreSQL数据库迁移", "max_items": 1})
+        self.assertEqual(view["items"][0]["revision_id"], partial["revision_id"])
+        leader = self.memory(self.alice, evidence, "verified", "已通过ＰｏｓｔｇｒｅＳＱＬ数据库迁移验收")
+        route = f"contexts/{view['context_id']}"
+        delta = self.post(self.bob, route + "/refresh", {"generation": 1})
+        view = apply_context_patch(view, delta)
+        self.assertEqual([item["revision_id"] for item in view["items"]], [leader["revision_id"]])
+        self.memory(self.alice, evidence, "future", "保存数据库配置")
+        with patch.object(Store, "select", wraps=Store.select) as select:
+            self.assertEqual(self.post(self.bob, route + "/validate", {"generation": 2})["status"], "valid")
+            select.assert_not_called()
 
     def test_topk_cutoff_skips_later_candidates_and_rechecks_removal(self):
         evidence = self.source(self.alice)
@@ -656,11 +724,10 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             manifest = catalog / "contribution.json"
             manifest.write_text(encode(proposal))
             artifact = catalog / checksum
-            command = [sys.executable, "-m", "quotemem_team", "--db", self.store.path,
-                       "attest-local-artifacts", "project", "operator", task_id, rule["version"],
-                       str(manifest), "--artifact-dir", str(catalog)]
-
-            def run(*flags):
+            def run(*flags, for_task=task_id):
+                command = [sys.executable, "-m", "quotemem_team", "--db", self.store.path,
+                           "attest-local-artifacts", "project", "operator", for_task, rule["version"],
+                           str(manifest), "--artifact-dir", str(catalog)]
                 return subprocess.run([*command, *flags], capture_output=True, text=True, timeout=5)
 
             self.assertEqual(run().stderr.strip(), "artifact_unavailable")
@@ -682,6 +749,32 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             remote = self.post(self.bob, route + "/artifacts", {})["items"]
             self.assertEqual(remote[0]["locator"], content["locator"])
             self.assertEqual((catalog / remote[0]["sha256"]).read_bytes(), data)
+
+            next_id, next_task = self.task(self.bob, "Publish summary")
+            summary = b"summary of the original report\n"
+            summary_hash = sha256(summary).hexdigest()
+            (catalog / summary_hash).write_bytes(summary)
+            summary_request = {
+                "expected_generation": next_task["generation"], "complete": True,
+                "artifacts": [{"name": "summary", "locator": f"urn:sha256:{summary_hash}",
+                               "sha256": summary_hash}],
+                "requires_artifacts": [{"task_id": task_id, "name": "report",
+                                        "revision_id": remote[0]["revision_id"]}],
+            }
+            manifest.write_text(encode(summary_request))
+            artifact.unlink()
+            self.assertEqual(run(for_task=next_id).stderr.strip(), "artifact_unavailable")
+            artifact.write_bytes(data)
+            result = run(for_task=next_id)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            signed = {**summary_request, "verification_receipt": json.loads(result.stdout)["verification_receipt"]}
+            self.post(admin, route + "/retire-artifact", {
+                "name": "report", "expected_revision_id": remote[0]["revision_id"],
+            })
+            self.assertEqual(
+                self.post(self.bob, f"tasks/{next_id}/contribute", signed, status=409)["error"],
+                "artifact_dependency_changed",
+            )
 
     def test_lesson_feedback_tracks_its_exact_version_and_scope(self):
         binding = self.source(self.alice)
@@ -784,6 +877,20 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             select.reset_mock()
             self.post(self.alice, route, {"generation": 1})
             select.assert_not_called()
+
+    def test_ranking_migration_invalidates_old_cutoff_proofs(self):
+        evidence = self.source(self.alice)
+        memory = self.memory(self.alice, evidence, "review", "已完成数据库迁移")
+        # A v3 view saw this continuous sentence as a different token.
+        with patch.object(Store, "select", return_value=[]):
+            view = self.post(self.bob, "contexts", {"query": "数据库迁移", "max_items": 1})
+        with closing(sqlite3.connect(self.store.path)) as db, db:
+            db.execute("PRAGMA user_version=3")
+        Store(self.store.path)
+        route = f"contexts/{view['context_id']}/refresh"
+        delta = self.post(self.bob, route, {"generation": 1})
+        self.assertEqual(delta["order"], [memory["revision_id"]])
+        self.assertEqual(delta["generation"], 2)
 
     def test_store_wont_initialize_an_unrelated_database(self):
         other = str(self.store.path) + ".external"

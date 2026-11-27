@@ -3,7 +3,7 @@
 import sqlite3
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS task_labels(
 );
 CREATE INDEX IF NOT EXISTS task_labels_lookup ON task_labels(workspace,label,task_id);
 """,
+    # A cached cutoff and event watermark can only prove results under the
+    # ranking that produced them. Force a complete selection on first refresh.
+    4: "DELETE FROM context_checks;",
 }
 
 
