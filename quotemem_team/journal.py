@@ -124,7 +124,11 @@ def needs_selection(db, actor, context, task_id, query, selected, cutoff, requir
         "WHERE e.workspace=:workspace AND e.seq>:since AND ("
         "(e.kind IN ('memory','evidence') AND " + visible("e") + ") OR "
         "(e.kind IN ('task','artifact') AND e.task_id=:task_id) OR "
-        "e.kind NOT IN ('memory','evidence','task','artifact')) ORDER BY e.seq LIMIT 129",
+        "(e.kind='publication' AND EXISTS (SELECT 1 FROM room_members r "
+        "WHERE r.workspace=e.workspace AND r.room_id=e.owner AND r.principal=:owner)) OR "
+        "(e.kind='room_membership' AND e.owner=:owner) OR "
+        "e.kind NOT IN ('memory','evidence','task','artifact','publication','room_membership')) "
+        "ORDER BY e.seq LIMIT 129",
         {**scoped(actor), "since": check["checked_through"], "task_id": task_id},
     ).fetchall()
     if len(events) > 128:

@@ -3,7 +3,7 @@
 import sqlite3
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -56,7 +56,7 @@ def apply_statements(db, script):
         raise ValueError("Incomplete migration SQL")
 
 
-def migrate(db, initial_schema):
+def migrate(db, initial_schema, room_schema):
     # executescript() can implicitly commit a connection. Execute each complete
     # DDL statement on the same transaction as the version update instead.
     db.execute("BEGIN IMMEDIATE")
@@ -74,7 +74,13 @@ def migrate(db, initial_schema):
             if tables and not {"members", "evidence", "contexts"} <= tables:
                 raise RuntimeError("Database is not a recognized workspace")
         for version in range(current + 1, SCHEMA_VERSION + 1):
-            apply_statements(db, initial_schema if version == 1 else MIGRATIONS[version])
+            if version == 1:
+                script = initial_schema
+            elif version == 6:
+                script = room_schema
+            else:
+                script = MIGRATIONS[version]
+            apply_statements(db, script)
             db.execute(f"PRAGMA user_version={version}")
         db.execute(f"PRAGMA application_id={APPLICATION_ID}")
         db.commit()

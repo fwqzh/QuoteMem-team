@@ -72,6 +72,21 @@ all devices for that principal. Workspace admins can also use
 `POST /credentials` with `principal` and `label` and
 `POST /credentials/revoke` with `credential_id`.
 
+## Manage room membership
+
+The first principal in a new workspace maintains the default `team` room.
+List your rooms using `POST /rooms/list`. A maintainer can create another
+room and grant access through the local operator CLI.
+
+```sh
+quotemem-team --db "$TEAM_DB" room-create review alice partner --kind external
+quotemem-team --db "$TEAM_DB" room-member review alice ROOM_ID bob member
+quotemem-team --db "$TEAM_DB" room-member review alice ROOM_ID bob remove
+```
+
+The argument immediately after the workspace identifies the acting maintainer. Use
+`maintainer` instead of `member` to delegate room management.
+
 ## Back up and verify
 
 Use the SQLite online backup API or stop the workspace service and maintenance

@@ -7,9 +7,13 @@ import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from . import journal, lessons, verification, workspace
+from . import journal, lessons, publications, rooms, verification, workspace
 from .quotemem import enqueue_withdrawal, read_quote, reconcile, run_withdrawals
 from .store import Problem, Store, digest, encode, text
+
+
+IDEMPOTENT_CREATES = {"evidence", "memories", "tasks", "proposals", "publications"}
+IDEMPOTENT_ACTIONS = {"claim", "contribute", "adopt", "feedback", "confirm"}
 
 
 def handler(store):
@@ -57,7 +61,7 @@ def handler(store):
                     return
                 with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history", "list", "identity"}) as db:
                     actor = store.authenticate(db, parts[2], authorization)
-                    if route in (["evidence"], ["memories"], ["tasks"], ["proposals"]) or route[-1] in {"claim", "contribute", "adopt", "feedback"}:
+                    if (len(route) == 1 and route[0] in IDEMPOTENT_CREATES) or route[-1] in IDEMPOTENT_ACTIONS:
                         result = self.publish_once(db, actor, route, body)
                     else:
                         result = dispatch(store, db, actor, route, body)
@@ -100,6 +104,8 @@ def authorize_receipt(store, db, actor, route, result):
             store.read_evidence(db, actor, result["evidence_id"])
         case ["memories"]:
             store.authorized_revision(db, actor, result["revision_id"])
+        case ["publications"] | ["publications", _, "confirm"] | ["publications", "versions", _, "confirm"]:
+            publications.version(db, actor, result["version_id"])
         case ["proposals"]:
             workspace.visible_proposal(db, actor, result["proposal_id"])
         case ["proposals", _, "adopt"]:
@@ -119,6 +125,20 @@ def dispatch(store, db, actor, route, body):
     match route:
         case ["identity"]:
             return dict(actor)
+        case ["rooms"]:
+            return rooms.create_room(db, actor, body)
+        case ["rooms", "list"]:
+            return rooms.list_rooms(db, actor)
+        case ["publications"]:
+            return publications.publish(db, actor, body)
+        case ["publications", ref, "read"]:
+            return publications.read(db, actor, ref)
+        case ["publications", ref, "history"]:
+            return publications.history(db, actor, ref)
+        case ["publications", ref, "confirm" | "withdraw" as action] | [
+            "publications", "versions", ref, "confirm" | "withdraw" as action,
+        ]:
+            return publications.manage(db, actor, ref, confirm=action == "confirm")
         case ["credentials"] | ["credentials", "revoke"]:
             if actor["role"] != "admin":
                 raise Problem(403, "credential_admin_required")
@@ -193,6 +213,15 @@ def main():
     device_revoke = commands.add_parser("revoke-credential", help="Revoke a single device credential")
     device_revoke.add_argument("workspace")
     device_revoke.add_argument("credential_id")
+    room_new = commands.add_parser("room-create", help="Create a managed room")
+    room_new.add_argument("workspace")
+    room_new.add_argument("actor")
+    room_new.add_argument("name")
+    room_new.add_argument("--kind", choices=["team", "project", "external"], default="project")
+    room_member = commands.add_parser("room-member", help="Set or remove a room member")
+    for name in ("workspace", "actor", "room_id", "principal"):
+        room_member.add_argument(name)
+    room_member.add_argument("room_role", choices=["member", "maintainer", "remove"])
     attest = commands.add_parser("attest-local-artifacts", help="Verify content-addressed files and issue a receipt")
     for name in ("workspace", "principal", "task_id", "rule_version", "contribution"):
         attest.add_argument(name)
@@ -235,6 +264,17 @@ def main():
                     result = store.issue_credential(db, args.workspace, args.principal, args.label)
                 else:
                     result = store.revoke_credential(db, args.workspace, args.credential_id)
+            print(encode(result))
+        except Problem as error:
+            cli.exit(1, f"{error.code}\n")
+    elif args.command in {"room-create", "room-member"}:
+        try:
+            with store.transaction(write=True) as db:
+                actor = store.local_actor(db, args.workspace, args.actor)
+                if args.command == "room-create":
+                    result = rooms.create_room(db, actor, {"name": args.name, "kind": args.kind})
+                else:
+                    result = rooms.set_room_member(db, actor, args.room_id, args.principal, args.room_role)
             print(encode(result))
         except Problem as error:
             cli.exit(1, f"{error.code}\n")

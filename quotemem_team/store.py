@@ -133,7 +133,9 @@ class Store:
     def __init__(self, path):
         self.path = path
         from .lessons import SCHEMA as LESSON_SCHEMA
+        from .publications import SCHEMA as PUBLICATION_SCHEMA
         from .quotemem import SCHEMA as QUOTEMEM_SCHEMA
+        from .rooms import SCHEMA as ROOM_SCHEMA
         from .verification import SCHEMA as VERIFICATION_SCHEMA
         from .workspace import SCHEMA as WORKSPACE_SCHEMA
 
@@ -141,7 +143,7 @@ class Store:
         try:
             db.execute("PRAGMA foreign_keys=ON")
             migrate(db, SCHEMA + WORKSPACE_SCHEMA + journal.SCHEMA
-                    + QUOTEMEM_SCHEMA + VERIFICATION_SCHEMA + LESSON_SCHEMA)
+                    + QUOTEMEM_SCHEMA + VERIFICATION_SCHEMA + LESSON_SCHEMA, ROOM_SCHEMA + PUBLICATION_SCHEMA)
             db.execute("PRAGMA journal_mode=WAL")
         finally:
             db.close()
@@ -162,6 +164,8 @@ class Store:
             db.close()
 
     def member(self, workspace, principal, role):
+        from .rooms import bootstrap_team
+
         if not isinstance(role, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", role):
             raise Problem(422, "invalid_role")
         with self.transaction(write=True) as db:
@@ -170,6 +174,7 @@ class Store:
                 "ON CONFLICT(workspace,principal) DO UPDATE SET role=excluded.role",
                 (workspace, principal, role),
             )
+            bootstrap_team(db, workspace, principal)
             self.revoke_credentials(db, workspace, principal)
             return self.issue_credential(db, workspace, principal, "primary")["token"]
 
@@ -423,6 +428,8 @@ class Store:
 
     @staticmethod
     def select(db, actor, query, budget, task_id=None, max_items=None, required_keys=()):
+        from .publications import current_items
+
         rows = db.execute(
             INVALID_REVISIONS +
             "SELECT m.id AS memory_id,m.key,m.scope,v.id AS revision_id,v.assertion,"
@@ -447,6 +454,10 @@ class Store:
             position = rank(query_terms, row["key"], row["memory_id"], row["assertion"])
             if position is not None:
                 ranked.append((position, row))
+        for item in current_items(db, actor):
+            position = rank(query_terms, item["key"], item["publication_id"], item["assertion"])
+            if position is not None:
+                ranked.append((position, item))
         items = []
         if task_id is not None:
             from .workspace import task_context
@@ -458,7 +469,7 @@ class Store:
             raise Problem(422, code)
         selected = 0
         for _, row in sorted(ranked):
-            item = context_memory(row)
+            item = row if "publication_id" in row.keys() else context_memory(row)
             size = len(encode(item).encode()) + bool(items)
             if size <= remaining:
                 items.append(item)

@@ -7,11 +7,18 @@ def role_scope(actor):
 
 def scoped(actor):
     return {"workspace": actor["workspace"], "owner": actor["principal"],
-            "role_scope": role_scope(actor)}
+            "role_scope": role_scope(actor), "is_admin": actor["role"] == "admin"}
 
 
-def visible(alias, *, scope=":role_scope", owner=":owner", private="1"):
+def visible(alias, *, scope=":role_scope", owner=":owner", private="1", publication=None):
     """Return the SQL audience predicate for a reader or a derived record."""
+    if publication is not None:
+        return (
+            "(EXISTS (SELECT 1 FROM room_members audience "
+            f"WHERE audience.workspace={publication}.workspace AND audience.room_id={publication}.room_id "
+            f"AND audience.principal=:owner) AND {alias}.state<>'withdrawn' "
+            f"AND ({alias}.state='confirmed' OR {alias}.author=:owner OR :is_admin))"
+        )
     return (f"({alias}.scope='team' OR ({alias}.scope={scope} AND {alias}.scope<>'private') "
             f"OR ({alias}.scope='private' AND {alias}.owner={owner} AND ({private})))")
 

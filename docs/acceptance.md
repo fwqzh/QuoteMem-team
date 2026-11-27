@@ -17,6 +17,27 @@ of 0.795 ms after 129 unrelated events and 0.855 ms after 1,000 with a warm
 checkpoint. The previous path took 1.665 ms and 5.717 ms respectively. The
 measurements include SQLite reads and exclude HTTP transport.
 
+## Room iteration phase 1 development checkpoint
+
+The room path has its own tested publication flow. Existing workspace members
+are enrolled in the default team room at migration. Fresh workspaces add the
+first principal as maintainer; subsequent room grants are explicit.
+
+- Confirmed room snapshots enter member contexts. A principal outside the room
+  sees no publication in context, reads, or history.
+- Sharing a private version keeps a fixed snapshot when the author updates the
+  private original. Room readers cannot retrieve that original.
+- Sharing a publication owned by another author through its version reference
+  returns `resale_denied`.
+- Removing a member refreshes their existing context. Withdrawing a source
+  publication clears dependent publications and leaves the private copy intact.
+- Each evidence mode stores only the shareable fields. A declared reference
+  can be published with no evidence copy on the workspace server.
+
+Phase 1 acceptance also requires converting existing team memories and
+closing the legacy shared write path. Those changes are required before
+deploying Phase 1.
+
 This record maps the design scenarios to the current implementation. It
 reports local software conformance and distinguishes it from deployment and
 model-behavior results.

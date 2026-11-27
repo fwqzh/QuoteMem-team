@@ -18,7 +18,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from quotemem_team import journal
+from quotemem_team import journal, rooms
 from quotemem_team.__main__ import handler
 from quotemem_team.client import apply_context_patch
 from quotemem_team.migrations import SCHEMA_VERSION
@@ -102,6 +102,146 @@ class WorkspaceTest(unittest.TestCase):
             stored = db.execute("SELECT token_hash FROM credentials WHERE id=?",
                                 (desktop["credential_id"],)).fetchone()[0]
         self.assertEqual(stored, sha256(desktop["token"].encode()).hexdigest())
+
+    def test_rooms_require_explicit_membership_and_maintainer_grants(self):
+        team = self.post(self.alice, "rooms/list", {})["items"]
+        self.assertEqual([(room["name"], room["role"]) for room in team], [("team", "maintainer")])
+        self.assertEqual(self.post(self.bob, "rooms/list", {})["items"], [])
+        self.post(self.bob, "rooms", {"name": "Unauthorized"}, status=403)
+        room = self.post(self.alice, "rooms", {"name": "Partner", "kind": "external"})
+        self.assertEqual(room["kind"], "external")
+        command = [sys.executable, "-m", "quotemem_team", "--db", self.store.path, "room-member", "project"]
+        invisible = subprocess.run(command + ["bob", room["room_id"], "bob", "member"],
+                                   capture_output=True, text=True, timeout=10)
+        self.assertEqual(invisible.stderr.strip(), "not_found")
+        removed_maintainer = subprocess.run(command + ["alice", room["room_id"], "alice", "remove"],
+                                            capture_output=True, text=True, timeout=10)
+        self.assertEqual(removed_maintainer.stderr.strip(), "last_room_maintainer")
+        subprocess.run(command + ["alice", room["room_id"], "bob", "member"],
+                       check=True, capture_output=True, text=True, timeout=10)
+        visible = self.post(self.bob, "rooms/list", {})["items"]
+        self.assertEqual([(row["room_id"], row["role"]) for row in visible], [(room["room_id"], "member")])
+        denied = subprocess.run(command + ["bob", room["room_id"], "bob", "maintainer"],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(denied.stderr.strip(), "room_maintenance_denied")
+        subprocess.run(command + ["alice", room["room_id"], "bob", "remove"],
+                       check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual(self.post(self.bob, "rooms/list", {})["items"], [])
+
+    def test_room_migration_enrolls_existing_members_in_team(self):
+        admin = self.store.member("project", "operator", "admin")
+        with closing(sqlite3.connect(self.store.path)) as db, db:
+            db.execute("DROP TABLE room_members")
+            db.execute("DROP TABLE rooms")
+            db.execute("PRAGMA user_version=5")
+        Store(self.store.path)
+        member_room = self.post(self.bob, "rooms/list", {})["items"]
+        admin_room = self.post(admin, "rooms/list", {})["items"]
+        self.assertEqual([(row["name"], row["role"]) for row in member_room], [("team", "member")])
+        self.assertEqual([(row["name"], row["role"]) for row in admin_room], [("team", "maintainer")])
+        self.assertEqual(member_room[0]["room_id"], admin_room[0]["room_id"])
+
+    def test_room_publication_snapshot_visibility_and_cascade(self):
+        outsider = self.store.member("project", "carol", "admin")
+        alice = {"workspace": "project", "principal": "alice", "role": "member"}
+        team = self.post(self.alice, "rooms/list", {})["items"][0]["room_id"]
+        partner = self.post(self.alice, "rooms", {"name": "Partner", "kind": "external"})["room_id"]
+        with self.store.transaction(write=True) as db:
+            rooms.set_room_member(db, alice, team, "bob", "member")
+            rooms.set_room_member(db, alice, partner, "bob", "member")
+        proof = self.post(self.alice, "evidence", {
+            "source": "test:approved", "quote": "migration approved; confidential note",
+        })["evidence_id"]
+        private = self.memory(self.alice, proof, "migration", "migration approved", scope="private")
+        publication = self.post(self.alice, "publications", {
+            "room_id": team, "key": "migration", "kind": "decision",
+            "source_revision_id": private["revision_id"],
+        }, operation="share")
+        pid, ref = publication["publication_id"], publication["version_id"]
+        self.assertEqual(publication["state"], "proposed")
+        self.assertEqual(publication["evidence_mode"], "reference")
+        self.assertNotIn("quote", publication)
+        self.post(self.bob, f"publications/{pid}/history", {}, status=404)
+        self.post(self.bob, f"publications/{ref}/read", {}, status=404)
+        self.assertEqual(self.post(self.bob, "contexts", {"query": "migration"})["items"], [])
+        self.post(self.alice, f"publications/versions/{ref}/confirm", {})
+        current = self.post(self.bob, f"publications/{pid}/read", {})
+        self.assertEqual(current["source"], "test:approved")
+        self.assertNotIn("quote", current)
+        self.post(self.bob, f"evidence/{proof}/read", {}, status=404)
+        self.post(self.bob, f"memories/{private['memory_id']}/history", {}, status=404)
+        self.post(outsider, f"publications/{pid}/read", {}, status=404)
+        self.post(outsider, f"publications/{pid}/history", {}, status=404)
+        self.assertEqual(self.post(outsider, "contexts", {"query": "migration"})["items"], [])
+        resale = self.post(self.bob, "publications", {
+            "room_id": partner, "key": "migration", "assertion": "migration approved",
+            "source_publication_version_id": ref,
+        }, status=403)
+        self.assertEqual(resale, {"error": "resale_denied"})
+
+        revised = self.memory(self.alice, proof, "migration", "migration paused", scope="private",
+                              expected_revision_id=private["revision_id"])
+        self.assertEqual(self.post(self.bob, f"publications/{pid}/read", {})["assertion"], "migration approved")
+        attestation = self.post(self.bob, "publications", {
+            "room_id": team, "key": "follow-up", "assertion": "migration ready for review",
+            "evidence_mode": "attestation", "depends_on": [ref],
+        })
+        attestation_id = attestation["version_id"]
+        self.post(self.bob, f"publications/{attestation_id}/confirm", {})
+        item = self.post(self.alice, f"publications/{attestation_id}/read", {})
+        self.assertFalse({"quote", "source", "evidence_ref"} & item.keys())
+
+        view = self.post(self.bob, "contexts", {"query": "migration"})
+        route = f"contexts/{view['context_id']}/refresh"
+        self.assertEqual({item["revision_id"] for item in view["items"]}, {ref, attestation_id})
+        with self.store.transaction(write=True) as db:
+            rooms.set_room_member(db, alice, team, "bob", "remove")
+        removal = self.post(self.bob, route, {"generation": 1})
+        self.assertEqual(set(removal["remove"]), {ref, attestation_id})
+        self.post(self.bob, f"publications/{pid}/history", {}, status=404)
+        with self.store.transaction(write=True) as db:
+            rooms.set_room_member(db, alice, team, "bob", "member")
+        view = self.post(self.bob, "contexts", {"query": "migration"})
+        self.post(self.alice, f"publications/{ref}/withdraw", {})
+        delta = self.post(self.bob, f"contexts/{view['context_id']}/refresh", {"generation": 1})
+        self.assertEqual(set(delta["remove"]), {ref, attestation_id})
+        self.assertEqual([item["revision_id"] for item in self.post(self.alice, "contexts", {
+            "query": "migration",
+        })["items"]], [revised["revision_id"]])
+
+    def test_quote_publication_only_exposes_explicit_excerpt(self):
+        alice = {"workspace": "project", "principal": "alice", "role": "member"}
+        room = self.post(self.alice, "rooms/list", {})["items"][0]["room_id"]
+        with self.store.transaction(write=True) as db:
+            rooms.set_room_member(db, alice, room, "bob", "member")
+        source = self.post(self.alice, "evidence", {
+            "quote": "Release approved. Private rationale.", "source": "memo:4",
+        })
+        body = {"room_id": room, "key": "approval", "assertion": "release approval",
+                "evidence_mode": "quote", "evidence_ref": source["evidence_id"]}
+        self.post(self.alice, "publications", {**body, "excerpt": "Invented quote"}, status=422)
+        published = self.post(self.alice, "publications", {**body, "excerpt": "Release approved."})
+        self.post(self.alice, f"publications/{published['version_id']}/confirm", {})
+        view = self.post(self.bob, "contexts", {"query": "release"})
+        self.assertEqual(view["items"][0]["quote"], "Release approved.")
+        self.assertNotIn("Private rationale", encode(view))
+        with self.store.transaction() as db:
+            stored = db.execute("SELECT quote FROM publication_versions WHERE id=?",
+                                (published["version_id"],)).fetchone()[0]
+        self.assertEqual(stored, "Release approved.")
+
+    def test_reference_publication_can_keep_original_off_the_workspace_server(self):
+        room = self.post(self.alice, "rooms/list", {})["items"][0]["room_id"]
+        result = self.post(self.alice, "publications", {
+            "room_id": room, "key": "approval", "assertion": "release approved",
+            "source": "private-book:review-4",
+        })
+        self.assertEqual((result["evidence_mode"], result["source"]), ("reference", "private-book:review-4"))
+        with self.store.transaction() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM evidence").fetchone()[0], 0)
+            snapshot = db.execute("SELECT evidence_ref,quote FROM publication_versions WHERE id=?",
+                                  (result["version_id"],)).fetchone()
+            self.assertEqual(tuple(snapshot), (None, None))
 
     def test_provenance_kind_comes_from_import_metadata(self):
         evidence = self.post(self.alice, "evidence", {
@@ -915,6 +1055,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             self.post(self.alice, route, {"generation": 1}, status=404)
 
     def restore_legacy_auth_schema(self, db, version):
+        db.execute("DROP TABLE room_members")
+        db.execute("DROP TABLE rooms")
         db.execute("CREATE TABLE legacy_members(workspace TEXT,principal TEXT,token_hash TEXT UNIQUE,"
                    "role TEXT NOT NULL,PRIMARY KEY(workspace,principal))")
         db.execute("INSERT INTO legacy_members SELECT m.workspace,m.principal,c.token_hash,m.role "
