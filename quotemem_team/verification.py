@@ -1,5 +1,10 @@
 """Trusted verification receipts bound to exact contribution inputs."""
 
+import hashlib
+import os
+import re
+import stat
+from pathlib import Path
 from uuid import uuid4
 
 from .store import Problem, digest, text
@@ -13,6 +18,49 @@ CREATE TABLE IF NOT EXISTS verification_receipts(
     rule TEXT NOT NULL, verifier TEXT NOT NULL, fingerprint TEXT NOT NULL
 );
 """
+
+
+MAX_ARTIFACTS = 20
+
+
+def check_local_artifacts(directory, contribution, max_bytes):
+    """Read content-addressed objects from an operator-selected, immutable store."""
+    if not isinstance(contribution, dict):
+        raise Problem(422, "invalid_verification_input")
+    artifacts = contribution.get("artifacts")
+    if not isinstance(artifacts, list) or not 1 <= len(artifacts) <= MAX_ARTIFACTS:
+        raise Problem(422, "invalid_verification_input")
+    keys = set()
+    for artifact in artifacts:
+        if not isinstance(artifact, dict):
+            raise Problem(422, "invalid_verification_input")
+        expected = artifact.get("sha256")
+        if (not isinstance(expected, str) or not re.fullmatch("[0-9a-f]{64}", expected)
+                or artifact.get("locator") != f"urn:sha256:{expected}"):
+            raise Problem(422, "invalid_local_artifact_locator")
+        keys.add(expected)
+    for expected in sorted(keys):
+        path = Path(directory) / expected
+        try:
+            # The digest is a flat name. Reject symlinks and avoid blocking on
+            # special files even if the store directory has been misconfigured.
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            with open(path, "rb", opener=lambda name, _: os.open(name, flags)) as source:
+                info = os.fstat(source.fileno())
+                if not stat.S_ISREG(info.st_mode):
+                    raise Problem(409, "artifact_unavailable")
+                if info.st_size > max_bytes:
+                    raise Problem(422, "artifact_verification_budget_exceeded")
+                checksum = hashlib.sha256()
+                while chunk := source.read(min(1024 * 1024, max_bytes + 1)):
+                    max_bytes -= len(chunk)
+                    if max_bytes < 0:
+                        raise Problem(422, "artifact_verification_budget_exceeded")
+                    checksum.update(chunk)
+        except OSError:
+            raise Problem(409, "artifact_unavailable") from None
+        if checksum.hexdigest() != expected:
+            raise Problem(409, "artifact_digest_mismatch")
 
 
 def require_admin(actor):

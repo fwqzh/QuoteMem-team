@@ -65,11 +65,10 @@ python3 -m quotemem_team import-quote demo alice USER_ID MEMORY_ID REVISION_ID
 
 The command verifies the returned revision and UTF-8 byte span before creating
 an evidence binding. It returns an evidence ID for publishing a memory. Imported
-evidence defaults to private. Use `--scope team` only for evidence approved for
-the receiving workspace. The importer currently copies the quote into SQLite.
-For a managed deployment, withdraw the corresponding evidence here before
-changing or removing it upstream. Continuous upstream invalidation and physical
-erasure are outside this first release.
+evidence defaults to private. Use `--scope team` for evidence approved for the
+receiving workspace. The importer copies the quote into SQLite.
+Managed full-memory withdrawals hide local copies immediately and are
+retriable upstream. Use reconciliation to detect upstream changes.
 
 ## Implementation status
 
@@ -77,8 +76,8 @@ The service uses lexical ranking and recomputes context from one snapshot when a
 Shared current versions use compare-and-swap. Evidence withdrawal or replacement
 of a prerequisite invalidates dependent revisions recursively. It does not recall
 data a client already received. The client is responsible for replacing its
-managed prompt block. Additional native prompt-management hooks,
-upstream withdrawal propagation, and incremental query acceleration are follow-up work.
+managed prompt block. Pi replaces that block before each model request.
+The managed upstream withdrawal queue and reconciliation commands are described below.
 
 Run the test suite with:
 
@@ -125,8 +124,9 @@ generation. Use an `Idempotency-Key` to retry after a lost response. Artifact
 replacements require the expected head revision. Optional `requires_artifacts`
 entries name a task ID, artifact name and required revision. The service rejects
 a change that would leave any currently published artifact pointing to a
-different dependency head. Artifact bytes are stored and verified by the
-client or its artifact store. Locator and digest are declarations in this version.
+different dependency head. The external artifact store retains the bytes.
+Workspaces can require a verification receipt before accepting artifact
+pointers.
 
 List heads with `POST /tasks/{id}/artifacts`, or include `task_id` when building
 a context to make the task summary and its artifact heads mandatory items.
@@ -222,8 +222,25 @@ Call `POST /tasks/{id}/verify` with the `rule_version` and full
 `contribution` object, then add the returned `verification_receipt`
 to that exact contribution. The service binds the receipt to the task,
 rule version and proposed request content. It checks declared artifact
-heads again in the commit transaction. The service does not execute a
-verification pipeline or independently hash external bytes.
+heads again in the commit transaction.
+
+For a Unix deployment with an immutable, content-addressed filesystem, a local
+administrator can hash proposal files and issue the same receipt:
+
+```sh
+quotemem-team --db "$TEAM_DB" attest-local-artifacts \
+  demo operator TASK_ID RULE_VERSION contribution.json --artifact-dir /srv/team/objects
+```
+
+Store each output as a regular file named by its lowercase SHA-256 and use
+`urn:sha256:<digest>` as its locator. The command checks the actual bytes
+before entering the receipt transaction. It checks up to 128 MiB of distinct
+output files per request by default. Choose `--max-bytes` for larger objects.
+Use an artifact store that enforces immutability and retains committed objects.
+Clients resolve these locators through their own access to the same store.
+The workspace verifies declared dependency heads at commit. The verifier
+checks output bytes at issuance time, while retention and subsequent access
+to the objects remain the responsibility of the artifact store.
 
 If a published artifact needs replacing while other artifacts still use its
 revision, an administrator can call `POST /tasks/{id}/retire-artifact` with

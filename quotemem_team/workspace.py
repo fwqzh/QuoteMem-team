@@ -244,7 +244,7 @@ def contribution(db, actor, task_id, body, store):
     memories = body.get("memories", [])
     done = body.get("complete", False)
     requirements = body.get("requires_artifacts", [])
-    if (not isinstance(proposals, list) or len(proposals) > 20
+    if (not isinstance(proposals, list) or len(proposals) > verification.MAX_ARTIFACTS
         or not isinstance(memories, list) or len(memories) > 10
         or not isinstance(requirements, list) or len(requirements) > 32
         or type(done) is not bool or not (proposals or memories or done)

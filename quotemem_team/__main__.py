@@ -156,6 +156,11 @@ def main():
     revoke = commands.add_parser("revoke-member", help="Disable a principal's workspace credential")
     revoke.add_argument("workspace")
     revoke.add_argument("principal")
+    attest = commands.add_parser("attest-local-artifacts", help="Verify content-addressed files and issue a receipt")
+    for name in ("workspace", "principal", "task_id", "rule_version", "contribution"):
+        attest.add_argument(name)
+    attest.add_argument("--artifact-dir", required=True)
+    attest.add_argument("--max-bytes", type=int, default=128 * 1024 * 1024)
     import_quote = commands.add_parser("import-quote", help="Import an exact QuoteMem revision")
     for name in ("workspace", "principal", "user_id", "memory_id", "revision_id"):
         import_quote.add_argument(name)
@@ -183,17 +188,37 @@ def main():
         print(store.member(args.workspace, args.principal, args.role))
     elif args.command == "revoke-member":
         print(encode({"revoked": store.revoke_member(args.workspace, args.principal)}))
+    elif args.command == "attest-local-artifacts":
+        if not hasattr(os, "O_NOFOLLOW"):
+            cli.error("attest-local-artifacts requires a Unix host")
+        if args.max_bytes < 1:
+            cli.error("--max-bytes must be positive")
+        try:
+            with open(args.contribution, "rb") as source:
+                data = source.read(65537)
+            if len(data) > 65536:
+                raise ValueError
+            contribution = json.loads(data)
+            encode(contribution).encode("utf-8")
+        except (OSError, ValueError, UnicodeError, RecursionError):
+            cli.exit(1, "invalid_contribution_file\n")
+        try:
+            verification.check_local_artifacts(args.artifact_dir, contribution, args.max_bytes)
+            with store.transaction(write=True) as db:
+                actor = store.local_actor(db, args.workspace, args.principal)
+                verification.require_admin(actor)
+                workspace.get_task(db, actor, args.task_id)
+                result = verification.attest(db, actor, args.task_id, {
+                    "rule_version": args.rule_version, "contribution": contribution,
+                })
+            print(encode(result))
+        except Problem as error:
+            cli.exit(1, f"{error.code}\n")
     elif args.command == "import-quote":
         try:
             quote = read_quote(args.url, args.user_id, args.memory_id, args.revision_id, args.index)
             with store.transaction(write=True) as db:
-                actor = db.execute(
-                    "SELECT workspace,principal,role FROM members "
-                    "WHERE workspace=? AND principal=? AND token_hash IS NOT NULL",
-                    (args.workspace, args.principal),
-                ).fetchone()
-                if actor is None:
-                    raise Problem(404, "member_not_found")
+                actor = store.local_actor(db, args.workspace, args.principal)
                 target = (args.url.rstrip("/"), args.user_id, args.memory_id)
                 withdrawal = db.execute(
                     "SELECT 1 FROM quote_withdrawals WHERE endpoint=? AND user_id=? AND memory_id=?",

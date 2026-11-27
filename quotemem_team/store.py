@@ -167,6 +167,17 @@ class Store:
             ).rowcount)
 
     @staticmethod
+    def local_actor(db, workspace, principal):
+        actor = db.execute(
+            "SELECT workspace,principal,role FROM members "
+            "WHERE workspace=? AND principal=? AND token_hash IS NOT NULL",
+            (workspace, principal),
+        ).fetchone()
+        if actor is None:
+            raise Problem(404, "member_not_found")
+        return actor
+
+    @staticmethod
     def prune_contexts(db):
         return db.execute("DELETE FROM contexts WHERE id IN "
                           "(SELECT id FROM context_expiry WHERE expires_at<=?)", (time.time(),)).rowcount

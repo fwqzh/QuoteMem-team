@@ -8,7 +8,9 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -470,6 +472,48 @@ class WorkspaceTest(unittest.TestCase):
                   "expected_version": policy["version"]})
         self.post(self.bob, route + "/contribute",
                   {**delivery, "verification_receipt": receipt}, status=409)
+
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "local artifact verifier requires Unix")
+    def test_local_artifact_receipt_checks_bytes_before_publication(self):
+        admin = self.store.member("project", "operator", "admin")
+        rule = self.post(admin, "rules/verification", {"label": "Local content store"})
+        task_id, task = self.task(self.alice, "Publish report")
+        route = f"tasks/{task_id}"
+        data = b"reproducible report\n"
+        checksum = sha256(data).hexdigest()
+        content = {"name": "report", "locator": f"urn:sha256:{checksum}", "sha256": checksum}
+        proposal = {"expected_generation": task["generation"], "artifacts": [content], "complete": True}
+        with tempfile.TemporaryDirectory() as directory:
+            catalog = Path(directory)
+            manifest = catalog / "contribution.json"
+            manifest.write_text(encode(proposal))
+            artifact = catalog / checksum
+            command = [sys.executable, "-m", "quotemem_team", "--db", self.store.path,
+                       "attest-local-artifacts", "project", "operator", task_id, rule["version"],
+                       str(manifest), "--artifact-dir", str(catalog)]
+
+            def run(*flags):
+                return subprocess.run([*command, *flags], capture_output=True, text=True, timeout=5)
+
+            self.assertEqual(run().stderr.strip(), "artifact_unavailable")
+            artifact.symlink_to(manifest)
+            self.assertEqual(run().stderr.strip(), "artifact_unavailable")
+            artifact.unlink()
+            artifact.write_bytes(b"corrupt")
+            self.assertEqual(run().stderr.strip(), "artifact_digest_mismatch")
+            artifact.write_bytes(data)
+            self.assertEqual(run("--max-bytes", "4").stderr.strip(), "artifact_verification_budget_exceeded")
+            self.assertEqual(self.post(self.bob, route + "/artifacts", {})["items"], [])
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            receipt = json.loads(result.stdout)["verification_receipt"]
+            self.post(self.alice, route + "/contribute", {
+                **proposal, "verification_receipt": receipt, "complete": False,
+            }, status=409)
+            self.post(self.alice, route + "/contribute", {**proposal, "verification_receipt": receipt})
+            remote = self.post(self.bob, route + "/artifacts", {})["items"]
+            self.assertEqual(remote[0]["locator"], content["locator"])
+            self.assertEqual((catalog / remote[0]["sha256"]).read_bytes(), data)
 
     def test_lesson_feedback_tracks_its_exact_version_and_scope(self):
         binding = self.source(self.alice)

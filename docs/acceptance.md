@@ -17,14 +17,14 @@ model-behavior results.
 | T9 Guarded writes | Completed prerequisites checked inside task commit. | General registered predicates, authorized aggregates, both concurrency orders. |
 | T10 Restrict then replace | History and evidence routes enforce current authorization; existing contexts are refreshed. A disabled credential cannot refresh an existing context or write. Rotation preserves the principal's private state. | Systematic concurrent privilege-transition interleavings. |
 | T11 Shared workspace | Independent clients exchange task and artifact versions. A local Caddy process accepts separately credentialed clients over verified TLS, including a separate MCP process. | Separate physical machines and external artifact resolution drill. |
-| T12 Task reassignment | Generation and expiring assignment lease fence stale contributions before and after takeover. | External connector delay and lifecycle test. |
+| T12 Task reassignment | Generation and expiring assignment lease fence stale contributions before and after takeover. Missing or corrupted local artifact bytes cannot obtain a verification receipt. | Previously published external object disappearance and connector gap handling. |
 | T13 Independent contributions | Separate tasks commit concurrently without rejecting an unrelated update. | Workload-level baseline comparison. |
 | T14 Combined conflict | Conflicting artifact heads rejected transactionally. Explicit retirement clears dependents and affected task memories. | Verified multi-artifact replacement as one composite operation. |
 | T15 Lost reply | Contribution replay deduplicates by operation ID; failed writes roll back. | Process or machine loss and external artifact orphan cleanup. |
 | T16 Proposal adoption | One task per proposal and authorization over source and replay. An MCP process discovers shared tasks; the HTTP path filters restricted and foreign tasks before pagination and supports claiming a visible result. | Product workflow with more hosts and roles. |
 | T17 Reusable lessons | Lesson applicability and limitations appear in context. A second task records feedback for the exact old revision. After the lesson is updated, the context changes while feedback remains versioned and access-controlled. | Broader evaluation of whether consumers correctly apply applicability criteria. |
 | T18 Receipt after restriction | Recorded task result is reauthorized before replay; covered by proposal restriction test. | More granular receipt-field masking and retention testing. |
-| T19 Verification reuse | Unrelated change preserves exact receipt. Request or rule change requires revalidation. | Real artifact resolver/CI attestation and stale input success/failure interleavings. |
+| T19 Verification reuse | Unrelated change preserves exact receipt. Request or rule change requires revalidation. A Unix operator CLI hashes real files and obtains a receipt for an exact proposal; the HTTP client publishes it and a second member reads its locator. | External CI attestation and additional stale-input interleavings. |
 
 ## Reproduce
 
