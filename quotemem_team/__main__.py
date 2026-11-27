@@ -61,6 +61,8 @@ def handler(store):
                     return
                 with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history", "list", "identity"}) as db:
                     actor = store.authenticate(db, parts[2], authorization)
+                    if route == ["memories"] and body.get("scope", "private") != "private":
+                        raise Problem(422, "use_room_publication")
                     if (len(route) == 1 and route[0] in IDEMPOTENT_CREATES) or route[-1] in IDEMPOTENT_ACTIONS:
                         result = self.publish_once(db, actor, route, body)
                     else:
@@ -101,7 +103,7 @@ def handler(store):
 def authorize_receipt(store, db, actor, route, result):
     match route:
         case ["evidence"]:
-            store.read_evidence(db, actor, result["evidence_id"])
+            store.read_evidence(db, actor, result["evidence_id"], owner_only=True)
         case ["memories"]:
             store.authorized_revision(db, actor, result["revision_id"])
         case ["publications"] | ["publications", _, "confirm"] | ["publications", "versions", _, "confirm"]:
@@ -138,7 +140,8 @@ def dispatch(store, db, actor, route, body):
         case ["publications", ref, "confirm" | "withdraw" as action] | [
             "publications", "versions", ref, "confirm" | "withdraw" as action,
         ]:
-            return publications.manage(db, actor, ref, confirm=action == "confirm")
+            return publications.manage(db, actor, ref, confirm=action == "confirm",
+                                       by_publication=action == "withdraw" and len(route) == 3)
         case ["credentials"] | ["credentials", "revoke"]:
             if actor["role"] != "admin":
                 raise Problem(403, "credential_admin_required")
@@ -148,7 +151,7 @@ def dispatch(store, db, actor, route, body):
         case ["evidence"]:
             return store.evidence(db, actor, body)
         case ["evidence", ref, "read"]:
-            return store.read_evidence(db, actor, ref)
+            return store.read_evidence(db, actor, ref, owner_only=True)
         case ["evidence", ref, "restrict"]:
             return store.restrict_evidence(db, actor, ref)
         case ["memories", ref, "history"]:
@@ -156,7 +159,7 @@ def dispatch(store, db, actor, route, body):
         case ["evidence", ref, "withdraw"]:
             return store.withdraw(db, actor, ref)
         case ["memories"]:
-            return store.publish(db, actor, body)
+            return store.publish(db, actor, body, owner_evidence=True)
         case ["proposals"]:
             return workspace.propose(db, actor, body, store)
         case ["proposals", ref, "adopt"]:

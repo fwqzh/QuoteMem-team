@@ -132,6 +132,7 @@ INVALID_REVISIONS = BLOCKED_TASKS + f""", invalid(id) AS (
 class Store:
     def __init__(self, path):
         self.path = path
+        from .legacy_rooms import upgrade as upgrade_rooms
         from .lessons import SCHEMA as LESSON_SCHEMA
         from .publications import SCHEMA as PUBLICATION_SCHEMA
         from .quotemem import SCHEMA as QUOTEMEM_SCHEMA
@@ -140,10 +141,12 @@ class Store:
         from .workspace import SCHEMA as WORKSPACE_SCHEMA
 
         db = sqlite3.connect(path, timeout=5, isolation_level=None)
+        db.row_factory = sqlite3.Row
         try:
             db.execute("PRAGMA foreign_keys=ON")
             migrate(db, SCHEMA + WORKSPACE_SCHEMA + journal.SCHEMA
-                    + QUOTEMEM_SCHEMA + VERIFICATION_SCHEMA + LESSON_SCHEMA, ROOM_SCHEMA + PUBLICATION_SCHEMA)
+                    + QUOTEMEM_SCHEMA + VERIFICATION_SCHEMA + LESSON_SCHEMA,
+                    ROOM_SCHEMA + PUBLICATION_SCHEMA, upgrade_rooms)
             db.execute("PRAGMA journal_mode=WAL")
         finally:
             db.close()
@@ -267,11 +270,12 @@ class Store:
         return {"evidence_id": ref}
 
     @staticmethod
-    def read_evidence(db, actor, evidence_id):
+    def read_evidence(db, actor, evidence_id, *, owner_only=False):
         row = db.execute(
             "SELECT e.id AS evidence_id,e.scope,e.quote,e.source,b.memory_id,b.revision_id,b.quote_index "
             "FROM evidence e LEFT JOIN quotemem_bindings b ON b.evidence_id=e.id "
-            "WHERE e.workspace=:workspace AND e.id=:id AND e.withdrawn=0 AND " + visible("e"),
+            "WHERE e.workspace=:workspace AND e.id=:id AND e.withdrawn=0 AND "
+            + visible("e", legacy=True, owner_only=owner_only),
             {**scoped(actor), "id": evidence_id},
         ).fetchone()
         if row is None:
@@ -287,8 +291,8 @@ class Store:
     @staticmethod
     def history(db, actor, memory_id):
         parent = db.execute(
-            "SELECT m.key,m.current FROM memories m WHERE m.workspace=:workspace AND m.id=:id AND "
-            + visible("m"), {**scoped(actor), "id": memory_id},
+            "SELECT m.key,m.current FROM memories m WHERE m.workspace=:workspace AND m.id=:id "
+            "AND m.scope='private' AND " + visible("m"), {**scoped(actor), "id": memory_id},
         ).fetchone()
         if parent is None:
             raise Problem(404, "not_found")
@@ -308,7 +312,7 @@ class Store:
         row = db.execute(
             INACCESSIBLE_REVISIONS +
             "SELECT m.scope,m.owner FROM versions v JOIN memories m ON m.id=v.memory_id "
-            "WHERE m.workspace=:workspace AND v.id=:revision AND " + visible("m") +
+            "WHERE m.workspace=:workspace AND v.id=:revision AND " + visible("m", legacy=True) +
             " AND v.id NOT IN (SELECT id FROM invalid)",
             {**scoped(actor), "revision": revision},
         ).fetchone()
@@ -325,8 +329,9 @@ class Store:
     @staticmethod
     def require_evidence_owner(db, actor, evidence_id):
         row = db.execute(
-            "SELECT owner,scope FROM evidence WHERE workspace=? AND id=?",
-            (actor["workspace"], evidence_id),
+            "SELECT e.owner,e.scope FROM evidence e WHERE e.workspace=:workspace AND e.id=:id "
+            "AND (e.owner=:owner OR " + visible("e", legacy=True) + ")",
+            {**scoped(actor), "id": evidence_id},
         ).fetchone()
         if not row or not (
             (row["owner"] == actor["principal"] and row["scope"] in ("private", "team", role_scope(actor)))
@@ -351,7 +356,7 @@ class Store:
             raise Problem(409, "dependency_replaced_by_write")
 
     @staticmethod
-    def publish(db, actor, body):
+    def publish(db, actor, body, *, owner_evidence=False):
         key = text(body.get("key"), 120)
         assertion = text(body.get("assertion"), 4000)
         lesson = body.get("lesson")
@@ -363,9 +368,11 @@ class Store:
         scope = body.get("scope", "private")
         if scope not in ("private", "team", role_scope(actor)):
             raise Problem(422, "invalid_scope")
+        source_access = visible("e", owner_only=owner_evidence, legacy=True)
         evidence = db.execute(
             "SELECT e.scope FROM evidence e WHERE e.workspace=:workspace AND e.id=:id AND e.withdrawn=0 "
-            "AND " + visible("e"), {**scoped(actor), "id": evidence_id},
+            "AND (e.owner=:owner OR " + source_access + ")",
+            {**scoped(actor), "id": evidence_id},
         ).fetchone()
         if not evidence:
             raise Problem(404, "not_found")
@@ -387,7 +394,7 @@ class Store:
             parent = db.execute(
                 INVALID_REVISIONS
                 + "SELECT m.id,m.scope FROM versions v JOIN memories m ON m.id=v.memory_id "
-                "WHERE m.workspace=:workspace AND v.id=:dep AND " + visible("m") +
+                "WHERE m.workspace=:workspace AND v.id=:dep AND " + visible("m", legacy=True) +
                 " AND v.id NOT IN (SELECT id FROM invalid)",
                 {**scoped(actor), "dep": dep},
             ).fetchone()
@@ -424,6 +431,9 @@ class Store:
         # under the same write transaction, so they need no graph traversal.
         if current and dependencies:
             Store.require_live_publications(db, actor, [revision])
+        if scope == "team":
+            from .legacy_rooms import project_team_write
+            project_team_write(db, actor, revision)
         return {"memory_id": memory_id, "revision_id": revision}
 
     @staticmethod
@@ -436,7 +446,7 @@ class Store:
             "e.id AS evidence_id,e.quote,e.source,l.applicability,l.limitations FROM memories m "
             "JOIN versions v ON v.id=m.current JOIN evidence e ON e.id=v.evidence_id "
             "LEFT JOIN lesson_specs l ON l.revision_id=v.id "
-            "WHERE m.workspace=:workspace AND " + visible("m") +
+            "WHERE m.workspace=:workspace AND m.scope='private' AND " + visible("m") +
             " AND v.id NOT IN (SELECT id FROM invalid)",
             scoped(actor),
         )
@@ -448,13 +458,13 @@ class Store:
         }
         ranked = []
         for row in rows:
-            if row["scope"] == "team" and row["key"] in required:
-                required[row["key"]] = {"kind": "required_memory", **context_memory(row)}
-                continue
             position = rank(query_terms, row["key"], row["memory_id"], row["assertion"])
             if position is not None:
                 ranked.append((position, row))
-        for item in current_items(db, actor):
+        for item, default_team in current_items(db, actor):
+            if default_team and item["key"] in required:
+                required[item["key"]] = {**item, "kind": "required_memory"}
+                continue
             position = rank(query_terms, item["key"], item["publication_id"], item["assertion"])
             if position is not None:
                 ranked.append((position, item))

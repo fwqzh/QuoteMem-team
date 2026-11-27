@@ -3,14 +3,15 @@
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from quotemem_team import publications, rooms
 from quotemem_team.__main__ import handler
+from quotemem_team.client import WorkspaceClient
 from quotemem_team.store import Store
 
 
@@ -26,14 +27,15 @@ class LivePiTest(unittest.TestCase):
         read_file = root / "fixture.txt"
         read_file.write_text("safe local fixture")
         store = Store(root / "team.sqlite3")
-        reader = store.member("demo", "reader", "member")
         writer = store.member("demo", "author", "member")
-        author = {"workspace": "demo", "role": "member", "principal": "author"}
+        reader = store.member("demo", "reader", "member")
         with store.transaction(write=True) as db:
-            source = store.evidence(db, author, {"scope": "team", "quote": "fixture",
-                                                "source": "test"})
-            body = {**source, "scope": "team", "key": "migration", "assertion": "migration FIRST_VALUE"}
-            first = store.publish(db, author, body)
+            author = store.authenticate(db, "demo", f"Bearer {writer}")
+            room = rooms.list_rooms(db, author)["items"][0]["room_id"]
+            rooms.set_room_member(db, author, room, "reader", "member")
+            body = {"room_id": room, "source": "test", "key": "migration", "assertion": "migration FIRST_VALUE"}
+            first = publications.publish(db, author, body)
+            publications.manage(db, author, first["version_id"], confirm=True)
         requests = []
         case = self
 
@@ -45,7 +47,7 @@ class LivePiTest(unittest.TestCase):
                 payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 requests.append(payload["messages"])
                 if len(requests) == 1:
-                    publish_from_mcp()
+                    publish_next()
                     delta = {"role": "assistant", "tool_calls": [{
                         "index": 0, "id": "call_read", "type": "function",
                         "function": {"name": "read", "arguments": json.dumps({"path": str(read_file)})},
@@ -67,24 +69,11 @@ class LivePiTest(unittest.TestCase):
 
         team = self.start(handler(store))
 
-        def publish_from_mcp():
-            protocol = [
-                {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
-                {"method": "notifications/initialized"},
-                {"id": 2, "method": "tools/call", "params": {"name": "memory_publish", "arguments": {
-                    **body, "assertion": "migration SECOND_VALUE",
-                    "expected_revision_id": first["revision_id"],
-                }}},
-            ]
-            bridge = subprocess.run(
-                [sys.executable, "-m", "quotemem_team.mcp"], timeout=10, check=True,
-                env={**os.environ, "TEAM_URL": team, "TEAM_WORKSPACE": "demo", "TEAM_TOKEN": writer},
-                input="".join(json.dumps({"jsonrpc": "2.0", **line}) + "\n" for line in protocol),
-                capture_output=True, text=True,
-            )
-            _, receipt = map(json.loads, bridge.stdout.splitlines())
-            case.assertFalse(receipt["result"]["isError"])
-            case.assertIn("revision_id", receipt["result"]["structuredContent"])
+        def publish_next():
+            client = WorkspaceClient(team, "demo", writer)
+            receipt = client.post("publications", {**body, "assertion": "migration SECOND_VALUE",
+                                                  "expected_version_id": first["version_id"]})
+            client.post(f"publications/versions/{receipt['version_id']}/confirm", {})
 
         provider = self.start(Model)
         (config / "models.json").write_text(json.dumps({"providers": {"local": {

@@ -17,7 +17,7 @@ of 0.795 ms after 129 unrelated events and 0.855 ms after 1,000 with a warm
 checkpoint. The previous path took 1.665 ms and 5.717 ms respectively. The
 measurements include SQLite reads and exclude HTTP transport.
 
-## Room iteration phase 1 development checkpoint
+## Room iteration phase 1
 
 The room path has its own tested publication flow. Existing workspace members
 are enrolled in the default team room at migration. Fresh workspaces add the
@@ -34,9 +34,17 @@ first principal as maintainer; subsequent room grants are explicit.
 - Each evidence mode stores only the shareable fields. A declared reference
   can be published with no evidence copy on the workspace server.
 
-Phase 1 acceptance also requires converting existing team memories and
-closing the legacy shared write path. Those changes are required before
-deploying Phase 1.
+- The v7 migration copies valid team heads and their dependency edges into
+  the default room. Existing members retain access and a workspace admin who
+  is outside the room cannot retrieve migrated content. A failed copy rolls
+  back the migration, including its version and projection tables.
+- `POST /memories` writes private records and rejects shared scope. Task and
+  lesson lineage retains its legacy revision IDs. Existing task writes by
+  team members project into the default room without replacing room-native
+  heads. Legacy context handles expire at the upgrade boundary.
+- The native room replay checks 2,200 patch results against full selection in
+  the same snapshot, including 12 changes in room membership across two runs.
+  It observed zero divergent results and zero unauthorized revisions.
 
 This record maps the design scenarios to the current implementation. It
 reports local software conformance and distinguishes it from deployment and

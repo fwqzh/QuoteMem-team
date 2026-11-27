@@ -3,7 +3,7 @@
 from uuid import uuid4
 
 from .rooms import require_room
-from .store import Problem, Store, digest, text
+from .store import INVALID_REVISIONS, Problem, Store, digest, text
 from .visibility import scoped, visible
 
 
@@ -39,10 +39,26 @@ CREATE INDEX IF NOT EXISTS publication_dependencies_parent ON publication_depend
 """
 
 
-ROWS = """
-SELECT v.*,p.workspace,p.room_id,p.key,p.current_version_id
+UNAVAILABLE = INVALID_REVISIONS + """, unavailable_publications(id) AS (
+    SELECT v.id FROM publication_versions v JOIN publications p ON p.id=v.publication_id
+    LEFT JOIN legacy_room_versions l ON l.publication_version_id=v.id
+    LEFT JOIN evidence e ON e.id=v.evidence_ref
+    WHERE p.workspace=:workspace AND
+        (v.state='withdrawn' OR e.withdrawn=1 OR l.version_id IN (SELECT id FROM invalid))
+    UNION
+    SELECT d.child FROM publication_dependencies d JOIN unavailable_publications u ON u.id=d.parent
+)
+"""
+
+
+ROWS = UNAVAILABLE + """
+SELECT v.*,p.workspace,p.room_id,p.key,p.current_version_id,r.name AS room_name,r.kind AS room_kind,
+       legacy.version_id AS legacy_revision,lesson.applicability,lesson.limitations
 FROM publication_versions v JOIN publications p ON p.id=v.publication_id
-WHERE p.workspace=:workspace AND
+JOIN rooms r ON r.id=p.room_id
+LEFT JOIN legacy_room_versions legacy ON legacy.publication_version_id=v.id
+LEFT JOIN lesson_specs lesson ON lesson.revision_id=legacy.version_id
+WHERE p.workspace=:workspace AND v.id NOT IN (SELECT id FROM unavailable_publications) AND
 """ + visible("v", publication="p")
 
 
@@ -86,7 +102,13 @@ def history(db, actor, ref):
 def current_items(db, actor):
     rows = db.execute(ROWS + " AND v.state='confirmed' AND p.current_version_id=v.id", scoped(actor))
     for row in rows:
-        yield {"revision_id": row["id"], **public_version(row)}
+        item = {"revision_id": row["id"], **public_version(row)}
+        if row["legacy_revision"] is not None:
+            item["memory_id"] = row["publication_id"]
+            item["evidence_id"] = row["evidence_ref"]
+            if row["applicability"] is not None:
+                item["lesson"] = {"applicability": row["applicability"], "limitations": row["limitations"]}
+        yield item, (row["room_name"] == "team" and row["room_kind"] == "team")
 
 
 def private_source(db, actor, ref):
@@ -197,7 +219,7 @@ def publish(db, actor, body):
     return public_version(version(db, actor, ref))
 
 
-def retire(db, ref):
+def retire(db, ref, *, covered_room=None):
     affected = db.execute(
         "WITH RECURSIVE retired(id) AS (SELECT ? UNION "
         "SELECT d.child FROM publication_dependencies d JOIN retired r ON r.id=d.parent) "
@@ -211,27 +233,33 @@ def retire(db, ref):
         db.execute("UPDATE publications SET current_version_id=NULL WHERE id=? AND current_version_id=?",
                    (row["publication_id"], row["id"]))
     for workspace, room in sorted({(row["workspace"], row["room_id"]) for row in affected}):
-        event(db, workspace, room)
+        if room != covered_room:
+            event(db, workspace, room)
 
 
-def manage(db, actor, ref, *, confirm):
+def manage(db, actor, ref, *, confirm, by_publication=False):
     # Maintainers can act on proposed versions when given their IDs. The
     # ordinary read predicate still hides other authors' pending content.
     row = db.execute(
         "SELECT v.*,p.workspace,p.room_id,p.key,p.current_version_id,m.role "
         "FROM publication_versions v JOIN publications p ON p.id=v.publication_id "
         "JOIN room_members m ON m.workspace=p.workspace AND m.room_id=p.room_id "
-        "WHERE p.workspace=? AND m.principal=? AND v.id=? AND v.state<>'withdrawn' "
+        "WHERE p.workspace=? AND m.principal=? "
+        "AND (v.id=? OR (? AND p.id=? AND p.current_version_id=v.id)) AND v.state<>'withdrawn' "
         "AND (v.author=? OR m.role='maintainer')",
-        (actor["workspace"], actor["principal"], ref, actor["principal"]),
+        (actor["workspace"], actor["principal"], ref, by_publication, ref, actor["principal"]),
     ).fetchone()
     if row is None:
         raise Problem(404, "not_found")
+    ref = row["id"]
     if not confirm:
         retire(db, ref)
         return {"version_id": ref, "state": "withdrawn"}
     if row["state"] == "confirmed":
-        return public_version(row)
+        return public_version(version(db, actor, ref))
+    if db.execute(UNAVAILABLE + "SELECT 1 FROM unavailable_publications WHERE id=:ref",
+                  {"workspace": actor["workspace"], "ref": ref}).fetchone():
+        raise Problem(404, "not_found")
     previous = row["current_version_id"]
     if row["supersedes"] != previous:
         raise Problem(409, "publication_version_conflict")

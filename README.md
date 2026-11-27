@@ -51,21 +51,26 @@ Send `Authorization: Bearer <member-token>` and JSON to
 |---|---|
 | `/identity` | Empty JSON object. Returns the authenticated workspace, principal and role. |
 | `/evidence` | `scope`, `source` and `quote`. Creates a source binding. |
-| `/memories` | `key`, `assertion`, `scope`, `evidence_id` and optional `depends_on` revision IDs. The current author or an administrator can replace an existing keyed memory using `expected_revision_id`. |
-| `/contexts` | `query`, optional `max_items`, `budget_bytes`, `required_keys` and `ttl_seconds`. Required keys resolve team-visible memory and preserve an explicit unavailable slot. Returns items and a context generation. The budget covers the canonical JSON items array. |
+| `/memories` | Writes a private memory from `key`, `assertion`, an owned `evidence_id`, and optional `depends_on` revision IDs. Replace a version using `expected_revision_id`. |
+| `/rooms/list` | Lists rooms the caller belongs to. |
+| `/publications` | Propose a room snapshot using `room_id`, `key`, and either an explicit assertion or an owned `source_revision_id`. Use `expected_version_id` to replace the current head. |
+| `/publications/versions/{id}/confirm` | Confirm this exact proposal as its author or as a room maintainer. |
+| `/publications/{id}/read`, `/publications/{id}/history` | Read currently authorized versions. |
+| `/publications/{id}/withdraw` | Withdraw the selected version and its derived publications. |
+| `/contexts` | `query`, optional `max_items`, `budget_bytes`, `required_keys` and `ttl_seconds`. Required keys resolve the default team's confirmed publications and preserve an unavailable slot when absent. Returns items and a context generation. The budget covers the canonical JSON items array. |
 | `/contexts/{id}/validate` | `generation`. Reports whether recomputing the same authorized view changes its output. |
 | `/contexts/{id}/refresh` | `generation`. Returns `base_generation`, new `generation`, `remove`, `upsert` and `order`. Apply removals and upserts by revision ID, then use the returned order. If the base generation is stale, rebuild the context. |
-| `/evidence/{id}/read` | Empty JSON object. Returns a currently readable source binding. |
+| `/evidence/{id}/read` | Empty JSON object. The evidence owner can read the original source binding. Room members read the cropped snapshot through its publication. |
 | `/evidence/{id}/restrict` | Empty JSON object. The owner or a team administrator can restrict previously shared evidence to its owner. Dependent assertions then stop appearing in current and historical reads. |
 | `/memories/{id}/history` | Empty JSON object. Returns up to 100 readable versions, newest first. Superseded versions remain readable while their sources are authorized. |
 | `/evidence/{id}/withdraw` | Empty JSON object. The owner or a team administrator can make an eligible source unavailable. |
 
-Private is the default scope. `team` is visible to all members of the workspace.
-`role:reviewer`, for example, is available to members issued a credential with
-`member WORKSPACE PRINCIPAL --role reviewer`. A member can publish to their own
-role, the team, or their private scope. Derived memories can use team material
-and sources and dependencies within that same audience. Administrators can
-moderate shared evidence and read content available to their own role.
+Room membership controls shared reading. A publication defaults to
+`reference`, which copies the source label. Choose `quote` to include a quote
+or an exact `excerpt`, or choose `attestation` to omit source and quote. An
+explicit `source` lets you share a declared reference without sending the
+private original to the workspace. Confirmation puts the version in member
+contexts. Each version remains a snapshot if the author edits the private memory.
 
 Each request derives the workspace, principal and role from the registered
 credential. If the role changes, rebuild existing contexts on HTTP 410

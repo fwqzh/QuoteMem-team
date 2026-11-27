@@ -10,7 +10,8 @@ def scoped(actor):
             "role_scope": role_scope(actor), "is_admin": actor["role"] == "admin"}
 
 
-def visible(alias, *, scope=":role_scope", owner=":owner", private="1", publication=None):
+def visible(alias, *, scope=":role_scope", owner=":owner", private="1", publication=None,
+            legacy=False, owner_only=False):
     """Return the SQL audience predicate for a reader or a derived record."""
     if publication is not None:
         return (
@@ -18,6 +19,16 @@ def visible(alias, *, scope=":role_scope", owner=":owner", private="1", publicat
             f"WHERE audience.workspace={publication}.workspace AND audience.room_id={publication}.room_id "
             f"AND audience.principal=:owner) AND {alias}.state<>'withdrawn' "
             f"AND ({alias}.state='confirmed' OR {alias}.author=:owner OR :is_admin))"
+        )
+    if owner_only:
+        return f"{alias}.owner={owner}"
+    if legacy:
+        return (
+            f"(({alias}.scope='private' AND {alias}.owner={owner}) OR "
+            f"(({alias}.scope='team' OR {alias}.scope={scope}) AND EXISTS ("
+            "SELECT 1 FROM rooms room JOIN room_members member ON member.room_id=room.id "
+            f"WHERE room.workspace={alias}.workspace AND room.name='team' AND room.kind='team' "
+            f"AND member.principal={owner})))"
         )
     return (f"({alias}.scope='team' OR ({alias}.scope={scope} AND {alias}.scope<>'private') "
             f"OR ({alias}.scope='private' AND {alias}.owner={owner} AND ({private})))")

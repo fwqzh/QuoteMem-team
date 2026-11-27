@@ -8,7 +8,7 @@ import tempfile
 import time
 from collections import Counter
 
-from quotemem_team import journal
+from quotemem_team import journal, publications, rooms
 from quotemem_team.store import Store
 
 
@@ -41,23 +41,47 @@ class Workload:
         self.heads = {}
         self.sources = {}
         self.restricted_versions = {}
+        self.room_versions = set()
+        self.carol_member = False
+        for reader in ("alice", "bob", "carol"):
+            store.member("replay", reader, "member")
+        with store.transaction(write=True) as db:
+            self.room = rooms.list_rooms(db, principal("alice"))["items"][0]["room_id"]
+            rooms.set_room_member(db, principal("alice"), self.room, "bob", "member")
 
     def publish(self, db, actor, scope, key, assertion):
         owner = actor["principal"]
         namespace = scope, key, owner if scope == "private" else ""
-        _, revision = self.heads.get(namespace, (None, None))
-        source = self.store.evidence(db, actor, {
-            "scope": scope, "quote": f"{key} source", "source": f"replay:{key}",
-        })["evidence_id"]
-        result = self.store.publish(db, actor, {
-            "scope": scope, "key": key, "assertion": assertion, "evidence_id": source,
-            "expected_revision_id": revision,
-        })
-        revision = result["revision_id"]
-        self.heads[namespace] = (source, revision)
-        self.sources[source] = actor, revision, scope
-        if scope == "private":
+        previous_source, previous = self.heads.get(namespace, (None, None))
+        if previous_source in self.sources:
+            self.sources.pop(previous_source)
+        if scope == "team":
+            result = publications.publish(db, actor, {
+                "room_id": self.room, "key": key, "assertion": assertion,
+                "source": f"replay:{key}", "expected_version_id": previous,
+            })
+            revision = source = result["version_id"]
+            publications.manage(db, actor, revision, confirm=True)
+            self.room_versions.add(revision)
+        else:
+            source = self.store.evidence(db, actor, {
+                "quote": f"{key} source", "source": f"replay:{key}",
+            })["evidence_id"]
+            result = self.store.publish(db, actor, {
+                "key": key, "assertion": assertion, "evidence_id": source,
+                "expected_revision_id": previous,
+            })
+            revision = result["revision_id"]
             self.restricted_versions[revision] = owner
+        self.heads[namespace] = (source, revision)
+        self.sources[source] = actor, revision, namespace
+
+    def forbidden(self, actor):
+        name = actor["principal"]
+        inactive = {revision for revision, owner in self.restricted_versions.items() if owner != name}
+        if name == "carol" and not self.carol_member:
+            return inactive | self.room_versions
+        return inactive
 
     def apply(self, db, step):
         if step == 3:
@@ -71,21 +95,21 @@ class Workload:
         if step % 41 == 0:
             journal.compact(db, "replay", keep=0)
             return "journal_compacted"
+        if step % 17 == 0 and step % 2 == 1:
+            self.carol_member = not self.carol_member
+            role = "member" if self.carol_member else "remove"
+            rooms.set_room_member(db, principal("alice"), self.room, "carol", role)
+            return "room_membership"
         if step % 17 == 0 and self.sources:
-            # Prefer active sources so restrictions test selection as well as history.
-            restrict = step % 2 == 1
-            candidates = {source: details for source, details in self.sources.items()
-                          if not restrict or details[2] == "team"}
-            if candidates:
-                active = [source for source, _ in self.heads.values() if source in candidates]
-                source = self.random.choice(active or list(candidates))
-                actor, revision, _ = self.sources.pop(source)
-                self.restricted_versions[revision] = None
-                if restrict:
-                    self.store.restrict_evidence(db, actor, source)
-                    return "restrict"
+            source = self.random.choice(list(self.sources))
+            actor, revision, namespace = self.sources.pop(source)
+            self.restricted_versions[revision] = None
+            if namespace[0] == "team":
+                publications.manage(db, actor, revision, confirm=False)
+                self.heads.pop(namespace)
+            else:
                 self.store.withdraw(db, actor, source)
-                return "withdraw"
+            return "withdraw"
         writer = principal(self.random.choice(["alice", "bob", "carol"]))
         scope = self.random.choice(["team", "team", "private"])
         if scope == "team":
@@ -140,8 +164,7 @@ def replay(seed, rounds):
                     checks["full_selections"] += store.selections - prior
                     checks["workspace_watermark_selections"] += sequence != last_sequence
                     # The authorization fixture is independent of the selection oracle.
-                    forbidden = {revision for revision, owner in workload.restricted_versions.items()
-                                 if owner != actor["principal"]}
+                    forbidden = workload.forbidden(actor)
                     if forbidden:
                         checks["reads_with_forbidden_revisions"] += 1
                         checks["unauthorized_outputs"] += bool(forbidden & by_id.keys())

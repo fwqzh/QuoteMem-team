@@ -15,6 +15,7 @@ from http.server import ThreadingHTTPServer
 from urllib.error import URLError
 from urllib.request import urlopen
 
+from quotemem_team import rooms
 from quotemem_team.__main__ import handler
 from quotemem_team.mcp import Bridge
 from quotemem_team.store import Store, encode
@@ -31,6 +32,10 @@ class HTTPSDeploymentTest(unittest.TestCase):
             store = Store(local / "workspace.sqlite3")
             alice = store.member("review", "alice", "member")
             bob = store.member("review", "bob", "member")
+            with store.transaction(write=True) as db:
+                actor = store.authenticate(db, "review", f"Bearer {alice}")
+                room = rooms.list_rooms(db, actor)["items"][0]["room_id"]
+                rooms.set_room_member(db, actor, room, "bob", "member")
             with ThreadingHTTPServer(("127.0.0.1", 0), handler(store)) as backend:
                 worker = threading.Thread(target=backend.serve_forever, daemon=True)
                 worker.start()
@@ -93,11 +98,13 @@ class HTTPSDeploymentTest(unittest.TestCase):
         self.assertEqual(tool(Bridge(url, "review", bob), "context_build", query="review"),
                          {"error": "service_unavailable"})
         writer = Bridge(url, "review", alice, ca_file)
-        for scope in ("private", "team"):
-            proof = tool(writer, "evidence_register", quote=f"{scope} review",
-                         source=f"log:{scope}", scope=scope)
-            tool(writer, "memory_publish", key=scope, assertion=f"{scope} review",
-                 evidence_id=proof["evidence_id"], scope=scope)
+        proof = tool(writer, "evidence_register", quote="private review", source="log:private")
+        tool(writer, "memory_publish", key="private", assertion="private review",
+             evidence_id=proof["evidence_id"])
+        room = writer.post("rooms/list", {})["items"][0]["room_id"]
+        publication = writer.post("publications", {"room_id": room, "key": "team",
+                                                    "assertion": "team review", "source": "log:team"})
+        writer.post(f"publications/versions/{publication['version_id']}/confirm", {})
 
         requests = [
             {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},

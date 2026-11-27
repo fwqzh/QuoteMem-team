@@ -117,7 +117,8 @@ def needs_selection(db, actor, context, task_id, query, selected, cutoff, requir
     events = db.execute(
         "SELECT e.kind,h.key,h.previous_revision,h.next_revision,"
         "before.assertion AS previous_assertion,after.assertion AS next_assertion,after.memory_id,"
-        "EXISTS(SELECT 1 FROM version_dependencies WHERE parent=h.previous_revision) AS has_dependents "
+        "(EXISTS(SELECT 1 FROM version_dependencies WHERE parent=h.previous_revision) OR "
+        "EXISTS(SELECT 1 FROM publication_dependencies WHERE parent=h.previous_revision)) AS has_dependents "
         "FROM workspace_events e LEFT JOIN memory_event_heads h ON h.seq=e.seq "
         "LEFT JOIN versions before ON before.id=h.previous_revision "
         "LEFT JOIN versions after ON after.id=h.next_revision "
