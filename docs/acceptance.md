@@ -31,6 +31,7 @@ model-behavior results.
 ```sh
 python3 -m unittest discover -s tests -v
 node --test adapters/pi/test.mjs
+python3 -m examples.two_agents
 python3 -m examples.replay_validation --seed 742
 python3 -m examples.replay_validation --seed 3619
 python3 -m examples.benchmark_validation --records 1000 --rounds 30

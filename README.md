@@ -7,10 +7,17 @@ and update it using a versioned patch.
 
 ## Run the demo
 
-Requires Python 3.11 or later. You can run directly from a checkout or install with
-`python3 -m pip install .` for the `quotemem-team` and `quotemem-team-mcp` commands.
-From the repository root, create a fresh workspace
-and start the service in a terminal:
+Requires Python 3.11 or later. Run from the repository root:
+
+```sh
+python3 -m examples.two_agents
+```
+
+The demo starts an ephemeral HTTP service, creates two credentials and shows
+task handoff, selective sharing, context refresh and source withdrawal. Install
+with `python3 -m pip install .` for the `quotemem-team` and `quotemem-team-mcp`
+commands. To run the example against a fresh persistent workspace, issue
+credentials and start the service:
 
 ```sh
 export ALICE_TOKEN="$(python3 -m quotemem_team member demo alice)"
@@ -22,7 +29,7 @@ TEAM_PID=$!
 Once the server is listening, use the same shell to run the example:
 
 ```sh
-python3 examples/two_agents.py
+python3 -m examples.two_agents
 kill "$TEAM_PID"
 ```
 
@@ -30,6 +37,10 @@ Use `--db /path/to/file` before the subcommand to select a different database.
 The server listens on loopback. The demo uses synthetic quotes and a fresh
 database. For clients on other machines, follow the
 [single-node HTTPS deployment guide](docs/deployment.md).
+
+Python clients can import `WorkspaceClient` and `apply_context_patch` from
+`quotemem_team.client`. The demo uses both over the same HTTP API available to
+MCP and other hosts.
 
 ## HTTP API
 

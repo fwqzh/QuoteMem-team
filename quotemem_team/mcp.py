@@ -3,13 +3,10 @@
 import json
 import os
 import re
-import ssl
 import sys
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlsplit
-from urllib.request import HTTPSHandler, Request, build_opener
 
-from .quotemem import NoRedirect
+from .client import WorkspaceClient
 from .store import encode
 
 STRING = {"type": "string"}
@@ -67,27 +64,7 @@ def list_tools():
                                "required": required, "additionalProperties": False}}
 
 
-class Bridge:
-    def __init__(self, url, workspace, token, ca_file=None):
-        parsed = urlsplit(url)
-        if parsed.scheme != "https" and (
-            parsed.scheme != "http" or parsed.hostname not in {"localhost", "127.0.0.1", "::1"}
-        ):
-            raise ValueError("Use HTTPS or a loopback HTTP service")
-        if (not parsed.hostname or parsed.username is not None or parsed.query or parsed.fragment
-                or not re.fullmatch(r"[\w.-]+", workspace, re.ASCII) or workspace in {".", ".."}):
-            raise ValueError("Invalid endpoint or workspace")
-        self.base = f"{url.rstrip('/')}/v1/workspaces/{quote(workspace, safe='')}"
-        self.token = token
-        if ca_file:
-            if parsed.scheme != "https":
-                raise ValueError("TEAM_CA_FILE requires HTTPS")
-            context = ssl.create_default_context()
-            context.load_verify_locations(cafile=ca_file)
-            self.opener = build_opener(NoRedirect(), HTTPSHandler(context=context))
-        else:
-            self.opener = build_opener(NoRedirect())
-
+class Bridge(WorkspaceClient):
     def call(self, params):
         name = params.get("name")
         args = params.get("arguments", {})
@@ -103,17 +80,10 @@ class Bridge:
             if not isinstance(identifier, str) or not re.fullmatch(r"[0-9a-f]{32}", identifier):
                 raise ValueError
             route = route.replace("{" + key + "}", identifier)
-        headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
         operation = args.pop("operation_id", None)
-        if operation is not None:
-            if not isinstance(operation, str) or not re.fullmatch(r"[!-~]{1,128}", operation):
-                raise ValueError
-            headers["Idempotency-Key"] = operation
-        request = Request(f"{self.base}/{route}", encode(args).encode(), headers, method="POST")
         failed = False
         try:
-            with self.opener.open(request, timeout=10) as response:
-                data = json.load(response)
+            data = self.post(route, args, operation_id=operation)
         except HTTPError as error:
             with error:
                 try:
@@ -121,7 +91,7 @@ class Bridge:
                 except (ValueError, OSError):
                     data = {"error": "http_error", "status": error.code}
             failed = True
-        except (URLError, ValueError, OSError):
+        except (URLError, json.JSONDecodeError, OSError):
             data = {"error": "service_unavailable"}
             failed = True
         return {"content": [{"type": "text", "text": encode(data)}],

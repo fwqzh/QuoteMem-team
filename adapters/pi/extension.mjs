@@ -47,11 +47,18 @@ export default function configure(pi) {
       throw new Error("Mismatched QuoteMem-team generation");
     }
     const items = new Map(baseView.items.map(item => [item.revision_id, item]));
+    if (delta.remove.some(revision => !items.has(revision))) {
+      throw new Error("Unknown QuoteMem-team revision in removal");
+    }
     for (const revision of delta.remove) items.delete(revision);
     for (const item of delta.upsert) items.set(item.revision_id, item);
     if (new Set(delta.order).size !== items.size || delta.order.length !== items.size ||
         delta.order.some(revision => !items.has(revision))) {
       throw new Error("Incomplete QuoteMem-team patch");
+    }
+    if (delta.generation === baseView.generation && (delta.remove.length || delta.upsert.length ||
+        delta.order.some((revision, index) => revision !== baseView.items[index].revision_id))) {
+      throw new Error("Unexpected change within the same QuoteMem-team generation");
     }
     return {...baseView, generation: delta.generation, items: delta.order.map(id => items.get(id))};
   }

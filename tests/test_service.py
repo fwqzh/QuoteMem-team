@@ -20,6 +20,7 @@ from urllib.request import Request, urlopen
 
 from quotemem_team import journal
 from quotemem_team.__main__ import handler
+from quotemem_team.client import apply_context_patch
 from quotemem_team.migrations import SCHEMA_VERSION
 from quotemem_team.quotemem import read_quote
 from quotemem_team.store import Problem, Store, encode
@@ -474,7 +475,6 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         generator = random.Random(742)
         rows = {}
         view = self.post(self.bob, "contexts", {"query": "migration", "budget_bytes": 800, "max_items": 2})
-        items = {item["revision_id"]: item for item in view["items"]}
         for step in range(40):
             key = str(generator.randrange(8))
             owner, scope, last = rows.get(key, (self.alice, generator.choice(["private", "team"]), None))
@@ -486,12 +486,21 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
                 self.post(owner, f"evidence/{source}/withdraw", {})
             delta = self.post(self.bob, f"contexts/{view['context_id']}/refresh",
                               {"generation": view["generation"]})
-            for revision in delta["remove"]:
-                items.pop(revision)
-            items.update((item["revision_id"], item) for item in delta["upsert"])
-            view["generation"] = delta["generation"]
+            view = apply_context_patch(view, delta)
             oracle = self.post(self.bob, "contexts", {"query": "migration", "budget_bytes": 800, "max_items": 2})
-            self.assertEqual([items[revision] for revision in delta["order"]], oracle["items"])
+            self.assertEqual(view["items"], oracle["items"])
+
+    def test_client_rejects_replayed_or_incomplete_patches(self):
+        view = self.post(self.bob, "contexts", {"query": "migration"})
+        self.memory(self.alice, self.source(self.alice), "release", "migration")
+        delta = self.post(self.bob, f"contexts/{view['context_id']}/refresh", {"generation": 1})
+        updated = apply_context_patch(view, delta)
+        with self.assertRaisesRegex(ValueError, "Mismatched"):
+            apply_context_patch(updated, delta)
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            apply_context_patch(view, {**delta, "order": []})
+        with self.assertRaisesRegex(ValueError, "same context generation"):
+            apply_context_patch(view, {**delta, "generation": 1})
 
     def test_topk_cutoff_skips_later_candidates_and_rechecks_removal(self):
         evidence = self.source(self.alice)
