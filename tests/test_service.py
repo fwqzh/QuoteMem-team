@@ -18,7 +18,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from quotemem_team import journal, rooms
+from quotemem_team import journal, rooms, sharing
 from quotemem_team.__main__ import handler
 from quotemem_team.client import apply_context_patch
 from quotemem_team.migrations import SCHEMA_VERSION, apply_statements
@@ -61,11 +61,14 @@ class WorkspaceTest(unittest.TestCase):
 
     def source(self, actor, scope="team"):
         return self.post(actor, "evidence", {"quote": "Observed migration", "source": "log:12",
-                                               "scope": scope})["evidence_id"]
+                                               "scope": scope, "evidence_mode": "quote"})["evidence_id"]
 
     def memory(self, actor, source, key, assertion, scope="team", **fields):
-        return self.post(actor, "memories", {"key": key, "assertion": assertion,
-                                             "evidence_id": source, "scope": scope, **fields})
+        receipt = self.post(actor, "memories", {"key": key, "assertion": assertion, "allow_declared": True,
+                                                "evidence_id": source, "scope": scope, **fields})
+        if receipt.get("state") == "proposed":
+            self.post(actor, f"memories/{receipt['revision_id']}/confirm", {})
+        return receipt
 
     def test_revoke_and_rotate_workspace_credentials(self):
         source = self.source(self.alice, "private")
@@ -105,18 +108,118 @@ class WorkspaceTest(unittest.TestCase):
         read = self.post(self.bob, f"evidence/{evidence['evidence_id']}/read", {})
         self.assertEqual(read["provenance"], {"kind": "declared"})
 
+    def test_room_proposals_require_verification_or_an_explicit_override_and_hide_drafts(self):
+        author = self.store.member("project", "alice", "admin")
+        self.post(author, "rooms", {"room_id": "backend"})
+        self.post(author, "rooms/backend/members", {"principal": "bob", "role": "member"})
+        scope = "room:backend"
+        proof = self.post(author, "evidence", {"scope": scope, "source": "quotemem:unverified-claim",
+                                              "quote": "Never shared proof text", "evidence_mode": "attestation"})
+        body = {**proof, "scope": scope, "kind": "decision", "key": "migration", "assertion": "migration approved"}
+        task, accepted = self.task(author, "A separate optional task")
+        bypass = self.post(author, f"tasks/{task}/contribute", {"expected_generation": accepted["generation"],
+                                                            "memories": [body]}, status=422)
+        self.assertEqual(bypass, {"error": "room_publication_required"})
+        self.assertEqual(self.post(author, "memories", body, status=422), {"error": "verified_evidence_required"})
+        proposed = self.post(author, "memories", {**body, "allow_declared": True})
+        version, memory = proposed["revision_id"], proposed["memory_id"]
+        self.assertEqual(proposed["state"], "proposed")
+        owned = self.post(author, f"memories/{memory}/history", {})["versions"][0]
+        self.assertEqual((owned["state"], owned["kind"]), ("proposed", "decision"))
+        self.post(self.bob, f"memories/{memory}/history", {}, status=404)
+        confirm = f"memories/{version}/confirm"
+        self.assertEqual(self.post(self.bob, confirm, {}, status=404),
+                         self.post(self.bob, f"memories/{'0' * 32}/confirm", {}, status=404))
+        view = self.post(self.bob, "contexts", {"query": "migration"})
+        self.assertEqual(view["items"], [])
+        receipt = self.post(author, confirm, {})
+        self.assertEqual(receipt["state"], "confirmed")
+        self.assertEqual(self.post(author, confirm, {}), receipt)
+        route = f"contexts/{view['context_id']}/refresh"
+        patch = self.post(self.bob, route, {"generation": 1})
+        item = patch["upsert"][0]
+        self.assertEqual((item["revision_id"], item["memory_kind"], item["evidence_mode"]),
+                         (version, "decision", "attestation"))
+        self.assertFalse(item["evidence_verified"])
+        self.assertFalse({"source", "quote"} & item.keys())
+        self.assertFalse({"source", "quote"} & self.post(self.bob, f"evidence/{proof['evidence_id']}/read", {}).keys())
+
+        verified = self.post(author, "evidence", {"scope": scope, "source": "fixture:verified-reference",
+                                                 "quote": "Separate verified source"})["evidence_id"]
+        with self.store.transaction(write=True) as db:
+            db.execute("INSERT INTO quotemem_bindings VALUES (?,?,?,?,?,?)",
+                       (verified, "http://127.0.0.1:8765", "alice", "memory", "revision", 0))
+        followup = self.post(author, "memories", {**body, "key": "migration-followup", "evidence_id": verified,
+                                                  "depends_on": [version]})
+        self.post(author, f"memories/{followup['revision_id']}/confirm", {})
+        current = self.post(self.bob, route, {"generation": 2})
+        linked = current["upsert"][0]
+        self.assertTrue(linked["evidence_verified"])
+        self.assertEqual(linked["source"], "fixture:verified-reference")
+        self.assertNotIn("quote", linked)
+        self.post(author, f"memories/{version}/withdraw", {})
+        gone = self.post(self.bob, route, {"generation": 3})
+        self.assertEqual(set(gone["remove"]), {version, followup["revision_id"]})
+        self.post(author, confirm, {}, status=404)
+
+    def test_a_private_source_snapshot_stays_fixed_and_withdraws_with_its_source(self):
+        author = self.store.member("project", "alice", "admin")
+        self.post(author, "rooms", {"room_id": "backend"})
+        self.post(author, "rooms/backend/members", {"principal": "bob", "role": "member"})
+        origin = self.source(author, "private")
+        with self.store.transaction(write=True) as db:
+            db.execute("INSERT INTO quotemem_bindings VALUES (?,?,?,?,?,?)",
+                       (origin, "http://127.0.0.1:8765", "alice", "memory", "revision", 0))
+        original = self.memory(author, origin, "internal", "migration original", scope="private")
+        request = {"scope": "room:backend", "key": "migration", "source_revision_id": original["revision_id"]}
+        self.post(self.bob, "memories", request, status=404)
+        draft = self.post(author, "memories", request)
+        snapshot = self.post(author, f"memories/{draft['memory_id']}/history", {})["versions"][0]["evidence_id"]
+        self.post(self.bob, f"evidence/{snapshot}/read", {}, status=404)
+        current = self.post(author, f"memories/{draft['revision_id']}/confirm", {})
+        self.assertEqual(current["state"], "confirmed")
+        proof = self.post(self.bob, f"evidence/{snapshot}/read", {})
+        self.assertEqual(proof["source"], "log:12")
+        self.assertEqual(proof["provenance"], {"kind": "quotemem"})
+        self.assertNotIn("quote", proof)
+        self.post(self.bob, f"evidence/{origin}/read", {}, status=404)
+        self.memory(author, origin, "internal", "migration private edit", scope="private",
+                    expected_revision_id=original["revision_id"])
+        view = self.post(self.bob, "contexts", {"query": "migration", "max_items": 1})
+        self.assertEqual([(item["revision_id"], item["assertion"]) for item in view["items"]],
+                         [(draft["revision_id"], "migration original")])
+        with self.store.transaction() as db:
+            self.assertEqual(db.execute("SELECT quote FROM evidence WHERE id=?", (snapshot,)).fetchone()[0], "")
+        self.post(author, f"evidence/{origin}/withdraw", {})
+        route = f"contexts/{view['context_id']}/refresh"
+        self.assertEqual(self.post(self.bob, route, {"generation": 1})["remove"], [draft["revision_id"]])
+        self.post(self.bob, f"evidence/{snapshot}/read", {}, status=404)
+
+    def test_withdrawal_cannot_reopen_an_earlier_empty_head_for_confirmation(self):
+        proof = self.source(self.alice)
+        body = {"scope": "team", "evidence_id": proof, "key": "migration", "allow_declared": True}
+        first = self.post(self.alice, "memories", {**body, "assertion": "migration stale"})
+        accepted = self.post(self.alice, "memories", {**body, "assertion": "migration accepted"})
+        self.post(self.alice, f"memories/{accepted['revision_id']}/confirm", {})
+        self.post(self.alice, f"memories/{accepted['revision_id']}/withdraw", {})
+        self.assertEqual(self.post(self.alice, f"memories/{first['revision_id']}/confirm", {}, status=409),
+                         {"error": "revision_conflict"})
+        self.assertEqual(self.post(self.bob, "contexts", {"query": "migration"})["items"], [])
+
     def test_role_scoped_reads_and_replay_follow_current_membership(self):
         author = self.store.member("project", "alice", "reviewer")
         reviewer = self.store.member("project", "carol", "reviewer")
         admin = self.store.member("project", "operator", "admin")
         selector = {"query": "migration"}
         unaffected = self.post(self.bob, "contexts", selector)
-        source_body = {"scope": "role:reviewer", "source": "review:1", "quote": "review details"}
+        source_body = {"scope": "role:reviewer", "source": "review:1", "quote": "review details",
+                       "evidence_mode": "quote"}
         source = self.post(author, "evidence", source_body, operation="review-evidence")
         memory_body = {**source, "scope": "role:reviewer", "key": "migration-gate",
                        "assertion": "migration needs review",
-                       "lesson": {"applicability": "staging only"}}
+                       "allow_declared": True, "lesson": {"applicability": "staging only"}}
         memory = self.post(author, "memories", memory_body, operation="review-memory")
+        self.post(author, f"memories/{memory['revision_id']}/confirm", {})
         evidence_route = f"evidence/{source['evidence_id']}/read"
         history = f"memories/{memory['memory_id']}/history"
         self.assertEqual(self.post(reviewer, evidence_route, {})["quote"], "review details")
@@ -270,7 +373,7 @@ class WorkspaceTest(unittest.TestCase):
         private = self.memory(self.alice, secret, "private", "migration draft", scope="private")
         self.post(self.alice, "memories", {"key": "promote", "assertion": "migration",
                   "evidence_id": root_evidence, "scope": "team",
-                  "depends_on": [private["revision_id"]]}, status=422)
+                  "allow_declared": True, "depends_on": [private["revision_id"]]}, status=422)
         ctx = self.post(self.bob, "contexts", {"query": "migration"})
         self.assertEqual(len(ctx["items"]), 4)
         self.post(self.alice, f"evidence/{root_evidence}/withdraw", {})
@@ -281,7 +384,8 @@ class WorkspaceTest(unittest.TestCase):
     @unittest.skipIf(sys.platform == "win32", "pipe readiness requires a Unix host")
     def test_committed_write_replays_after_writer_process_exits_before_reply(self):
         source = self.source(self.alice)
-        body = {"key": "cutover", "scope": "team", "evidence_id": source, "assertion": "migration"}
+        body = {"key": "cutover", "scope": "team", "evidence_id": source, "assertion": "migration",
+                "allow_declared": True}
         script = """
 import os
 import sys
@@ -317,6 +421,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
                     child.kill()
 
         result = self.post(self.alice, "memories", body, operation="lost-write")
+        self.assertEqual(result["state"], "proposed")
+        self.assertEqual(self.post(self.bob, "contexts", {"query": "migration"})["items"], [])
+        self.post(self.alice, f"memories/{result['revision_id']}/confirm", {})
         with self.store.transaction() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM versions").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT count(*) FROM workspace_events WHERE kind='memory'").fetchone()[0], 1)
@@ -325,8 +432,10 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
 
     def test_compare_and_swap_and_idempotency(self):
         evidence = self.source(self.alice)
-        body = {"key": "release", "assertion": "migration", "scope": "team", "evidence_id": evidence}
+        body = {"key": "release", "assertion": "migration", "scope": "team", "evidence_id": evidence,
+                "allow_declared": True}
         original = self.post(self.alice, "memories", body, operation="publish-one")
+        self.post(self.alice, f"memories/{original['revision_id']}/confirm", {})
         self.assertEqual(self.post(self.alice, "memories", body, operation="publish-one"), original)
         self.post(self.alice, "memories", {**body, "assertion": "changed"},
                   operation="publish-one", status=409)
@@ -334,10 +443,13 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         self.post(self.bob, "memories", {**body, **expected}, status=403)
 
         def replace(assertion):
-            return self.post(
+            receipt = self.post(
                 self.alice, "memories", {**body, **expected, "assertion": assertion},
                 status=(200, 409),
             )
+            if "revision_id" not in receipt:
+                return receipt
+            return self.post(self.alice, f"memories/{receipt['revision_id']}/confirm", {}, status=(200, 409))
 
         with ThreadPoolExecutor(2) as pool:
             results = list(pool.map(replace, ("migration A", "migration B")))
@@ -581,11 +693,12 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         head = self.memory(self.alice, evidence, "release", "migration start")
         followup = self.memory(self.alice, evidence, "review", "migration review",
                                depends_on=[head["revision_id"]])
-        result = self.post(self.alice, "memories", {
+        proposed = self.post(self.alice, "memories", {
             "scope": "team", "key": "release", "assertion": "migration selected",
             "evidence_id": evidence, "expected_revision_id": head["revision_id"],
-            "depends_on": [followup["revision_id"]],
-        }, status=409)
+            "allow_declared": True, "depends_on": [followup["revision_id"]],
+        })
+        result = self.post(self.alice, f"memories/{proposed['revision_id']}/confirm", {}, status=409)
         self.assertEqual(result["error"], "dependency_replaced_by_write")
         view = self.post(self.bob, "contexts", {"query": "migration"})
         self.assertEqual({item["revision_id"] for item in view["items"]},
@@ -980,7 +1093,20 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         db.execute("ALTER TABLE workspace_events DROP COLUMN evidence_id")
         apply_statements(db, journal.SCHEMA)
 
+    def restore_v6_sharing(self, db):
+        db.execute("DROP TRIGGER confirmed_current_version")
+        db.execute("DROP TRIGGER withdraw_copied_evidence")
+        db.execute("DROP INDEX copied_evidence_source")
+        db.execute("DROP TRIGGER journal_memory")
+        for field in ("proposed_from", "proposed_epoch", "kind", "state"):
+            db.execute(f"ALTER TABLE versions DROP COLUMN {field}")
+        db.execute("ALTER TABLE memories DROP COLUMN head_epoch")
+        apply_statements(db, journal.SCHEMA)
+        db.execute("ALTER TABLE evidence DROP COLUMN evidence_mode")
+        db.execute("ALTER TABLE evidence DROP COLUMN source_evidence_id")
+
     def restore_v5_rooms(self, db):
+        self.restore_v6_sharing(db)
         for name in ("journal_role_changed", "journal_room_grant", "journal_room_revoke", "journal_room_role_changed"):
             db.execute(f"DROP TRIGGER {name}")
         db.execute("CREATE TABLE context_roles(id TEXT PRIMARY KEY REFERENCES contexts(id) ON DELETE CASCADE,role TEXT NOT NULL)")
@@ -1020,6 +1146,26 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             {"room_id": "team", "name": "team", "kind": "team", "role": "maintainer"},
         ])
         self.assertEqual(self.post(self.bob, "rooms/list", {})["items"][0]["role"], "member")
+
+    def test_sharing_migration_rolls_back_the_pointer_event_schema(self):
+        evidence = self.source(self.alice)
+        legacy = self.memory(self.alice, evidence, "legacy", "migration ready")
+        view = self.post(self.bob, "contexts", {"query": "migration"})
+        with self.store.transaction(write=True) as db:
+            self.restore_v6_sharing(db)
+            db.execute("PRAGMA user_version=6")
+        with patch("quotemem_team.migrations.MIGRATIONS", {7: sharing.MIGRATION + "INVALID;\n"}):
+            with self.assertRaises(sqlite3.OperationalError):
+                Store(self.store.path)
+        with self.store.transaction() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
+            self.assertNotIn("state", {row[1] for row in db.execute("PRAGMA table_info(versions)")})
+            self.assertEqual(db.execute("SELECT next_revision FROM memory_event_heads").fetchone()[0],
+                             legacy["revision_id"])
+        Store(self.store.path)
+        self.post(self.bob, f"contexts/{view['context_id']}/refresh", {"generation": 1}, status=410)
+        rebuilt = self.post(self.bob, "contexts", {"query": "migration"})
+        self.assertEqual(rebuilt["items"][0]["revision_id"], legacy["revision_id"])
 
     def test_schema_bootstrap_is_versioned_and_preserves_legacy_workspace(self):
         evidence = self.source(self.alice)

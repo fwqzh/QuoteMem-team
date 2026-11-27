@@ -4,9 +4,10 @@ import sqlite3
 
 from .journal import EVIDENCE_EVENT_MIGRATION
 from .rooms import MIGRATION as ROOM_MIGRATION
+from .sharing import MIGRATION as SHARING_MIGRATION
 
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -28,6 +29,7 @@ CREATE INDEX IF NOT EXISTS task_labels_lookup ON task_labels(workspace,label,tas
     4: "DELETE FROM context_checks;",
     5: EVIDENCE_EVENT_MIGRATION,
     6: ROOM_MIGRATION,
+    7: SHARING_MIGRATION,
 }
 
 

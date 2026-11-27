@@ -27,13 +27,17 @@ def check_scope(alice, bob, outsider, scope):
     selector = {"query": "migration readiness"}
     missing = "0" * 32
     empty = outsider.post("contexts", selector)
-    proof = alice.post("evidence", {"scope": scope, "quote": "Ready for migration", "source": "demo:decision"})
+    proof = alice.post("evidence", {"scope": scope, "quote": "Ready for migration", "source": "demo:decision",
+                                    "evidence_mode": "quote"})
     decision = alice.post("memories", {**proof, "scope": scope, "key": "migration",
-                                      "assertion": "migration ready"})
+                                      "assertion": "migration ready", "kind": "decision", "allow_declared": True})
+    assert decision["state"] == "proposed" and not bob.post("contexts", selector)["items"]
+    alice.post(f"memories/{decision['revision_id']}/confirm", {})
     source = alice.post("evidence", {"scope": scope, "quote": "Readiness checked", "source": "demo:review"})
     derived = alice.post("memories", {**source, "scope": scope, "key": "readiness",
-                                     "assertion": "migration readiness confirmed",
+                                     "assertion": "migration readiness confirmed", "allow_declared": True,
                                      "depends_on": [decision["revision_id"]]})
+    alice.post(f"memories/{derived['revision_id']}/confirm", {})
     view = bob.post("contexts", selector)
     expected = {decision["revision_id"], derived["revision_id"]}
     assert {item["revision_id"] for item in view["items"]} == expected
@@ -49,7 +53,7 @@ def check_scope(alice, bob, outsider, scope):
     print("2. The outsider received the same response for unavailable and nonexistent records.")
 
     route = f"contexts/{view['context_id']}/refresh"
-    alice.post(f"evidence/{proof['evidence_id']}/withdraw", {})
+    alice.post(f"memories/{decision['revision_id']}/withdraw", {})
     patch = bob.post(route, {"generation": view["generation"]})
     assert set(patch["remove"]) == expected
     view = apply_context_patch(view, patch)

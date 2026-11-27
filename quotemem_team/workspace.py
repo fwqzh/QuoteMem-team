@@ -312,6 +312,8 @@ def contribution(db, actor, task_id, body, store):
         or type(done) is not bool or not (proposals or memories or done)
         or not all(isinstance(item, dict) for item in proposals + memories)):
         raise Problem(422, "invalid_contribution")
+    if any(isinstance(memory.get("scope"), str) and memory["scope"].startswith("room:") for memory in memories):
+        raise Problem(422, "room_publication_required")
 
     verification.verify(db, actor, task_id, body)
     require_no_unfinished_tasks(

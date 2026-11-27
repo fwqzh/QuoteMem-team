@@ -176,7 +176,8 @@ class LiveQuoteMemTest(unittest.TestCase):
         cli = [sys.executable, "-m", "quotemem_team", "--db", str(team_db)]
         importer_env = {**env, "QUOTEMEM_TOKEN": "local-fixture-token"}
         imported = subprocess.run(
-            cli + ["import-quote", "project", "author", "test-user", memory, revision, "--url", url],
+            cli + ["import-quote", "project", "author", "test-user", memory, revision,
+                   "--url", url, "--evidence-mode", "quote"],
             env=importer_env, capture_output=True, text=True, check=True, timeout=10,
         )
         evidence_ref = json.loads(imported.stdout)["evidence_id"]

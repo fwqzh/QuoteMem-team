@@ -157,7 +157,8 @@ def needs_selection(db, actor, context, task_id, query, selected, cutoff, requir
         "WHERE e.workspace=:workspace AND e.seq>:since AND ("
         "(e.kind IN ('memory','evidence') AND " + visible_sql("e") + ") OR "
         "(e.kind IN ('task','artifact') AND e.task_id=:task_id) OR "
-        "e.kind NOT IN ('memory','evidence','task','artifact','room_created','audience_changed')) "
+        "e.kind NOT IN ('memory','evidence','task','artifact','room_created','audience_changed',"
+        "'memory_proposed','memory_withdrawn')) "
         "ORDER BY e.seq LIMIT 129",
         {**scoped(actor), "since": check["checked_through"], "task_id": task_id},
     ).fetchall()

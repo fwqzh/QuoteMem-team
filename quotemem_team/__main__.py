@@ -133,10 +133,12 @@ def dispatch(store, db, actor, route, body):
             return store.restrict_evidence(db, actor, ref)
         case ["memories", ref, "history"]:
             return store.history(db, actor, ref)
+        case ["memories", ref, "confirm" | "withdraw" as action]:
+            return store.manage_version(db, actor, ref, confirm=action == "confirm")
         case ["evidence", ref, "withdraw"]:
             return store.withdraw(db, actor, ref)
         case ["memories"]:
-            return store.publish(db, actor, body)
+            return store.publish(db, actor, body, propose_shared=True)
         case ["proposals"]:
             return workspace.propose(db, actor, body, store)
         case ["proposals", ref, "adopt"]:
@@ -214,6 +216,7 @@ def main():
     import_quote.add_argument("--url", default="http://127.0.0.1:8765")
     import_quote.add_argument("--index", type=int, default=0)
     import_quote.add_argument("--scope", default="private")
+    import_quote.add_argument("--evidence-mode", choices=("quote", "reference", "attestation"), default="reference")
     sync = commands.add_parser("reconcile-quotes", help="Check imported quotes at one upstream")
     sync.add_argument("workspace")
     sync.add_argument("--url", default="http://127.0.0.1:8765")
@@ -313,7 +316,7 @@ def main():
                 ).fetchone()
                 if withdrawal:
                     raise Problem(409, "quotemem_withdrawal_exists")
-                result = store.evidence(db, actor, {**quote, "scope": args.scope})
+                result = store.evidence(db, actor, {**quote, "scope": args.scope, "evidence_mode": args.evidence_mode})
                 db.execute("INSERT INTO quotemem_bindings VALUES (?,?,?,?,?,?)",
                            (result["evidence_id"], args.url.rstrip("/"), args.user_id,
                             args.memory_id, args.revision_id, args.index))

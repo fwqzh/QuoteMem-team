@@ -7,7 +7,7 @@ def role_scope(actor):
 
 def scoped(actor):
     return {"workspace": actor["workspace"], "owner": actor["principal"],
-            "role_scope": role_scope(actor)}
+            "role_scope": role_scope(actor), "is_admin": actor["role"] == "admin"}
 
 
 def visible_sql(alias):

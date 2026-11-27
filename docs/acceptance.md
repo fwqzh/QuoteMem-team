@@ -44,6 +44,27 @@
   compared 1,100 results with full selection, including 14 context rebuilds
   over seven membership changes, with zero divergent or unauthorized results.
 
+## v2 P2 confirmed snapshots and evidence modes
+
+- A proposed room decision appears in the author's history. A peer receives
+  the same response for its unconfirmed ID as for a missing ID. Confirmation
+  promotes the exact version, and a retry does not move the head again.
+  The head epoch rejects old drafts even when a withdrawal leaves the key empty.
+- A declared source cannot justify a shared proposal without an explicit
+  override. A verified binding or an approved declared assertion keeps its
+  provenance for the reader. Attestation responses omit source and quote fields.
+- Sharing an owned private version copies only the permitted evidence fields.
+  The copy becomes visible after confirmation and keeps the old assertion after
+  private edits. Withdrawing the original evidence hides copies and their
+  dependent memories in the same transaction. The project-room write path
+  requires this publication process even when the caller also uses tasks.
+- Migration 7 keeps the existing memories and versions. It rolls back evidence
+  and version fields, the pointer event schema and the schema version on failure.
+- All 52 Python tests passed, including real Pi, Caddy and QuoteMem processes.
+  The five-client demo ran proposal, confirmation and withdrawal through a
+  project room. Seed 742 matched full selection for all 1,100 reads, including
+  14 expected audience rebuilds, with zero unauthorized outputs.
+
 This record maps the design scenarios to the current implementation. It
 reports local software conformance and distinguishes it from deployment and
 model-behavior results.

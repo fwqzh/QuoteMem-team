@@ -54,9 +54,11 @@ class Workload:
         })["evidence_id"]
         result = self.store.publish(db, actor, {
             "scope": scope, "key": key, "assertion": assertion, "evidence_id": source,
-            "expected_revision_id": revision,
-        })
+            "expected_revision_id": revision, "allow_declared": True,
+        }, propose_shared=True)
         revision = result["revision_id"]
+        if result.get("state") == "proposed":
+            self.store.manage_version(db, actor, revision, confirm=True)
         self.heads[namespace] = (source, revision)
         self.sources[source] = actor, revision, scope
         if scope == "private":

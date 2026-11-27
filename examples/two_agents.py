@@ -26,8 +26,9 @@ def handoff(alice, bob):
     })
     first = alice.post("memories", {
         "scope": "team", "key": "database", "assertion": "Migration is supported.",
-        **source,
+        **source, "allow_declared": True,
     })
+    alice.post(f"memories/{first['revision_id']}/confirm", {})
     private = alice.post("evidence", {"quote": "Unshared notes on the migration", "source": "demo:notes"})
     alice.post("memories", {"key": "notes", "assertion": "PostgreSQL migration private notes", **private})
     view = bob.post("contexts", {"query": "PostgreSQL migration"})
@@ -40,8 +41,9 @@ def handoff(alice, bob):
                                     "source": "demo:test-output"})
     new = alice.post("memories", {
         "scope": "team", "key": "test-run", "assertion": "PostgreSQL migration passed.",
-        **result, "depends_on": [first["revision_id"]],
+        **result, "allow_declared": True, "depends_on": [first["revision_id"]],
     })
+    alice.post(f"memories/{new['revision_id']}/confirm", {})
     base = {"generation": view["generation"]}
     status = bob.post(route + "/validate", base)
     assert status["status"] == "refresh_required"

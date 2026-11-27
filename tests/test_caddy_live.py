@@ -96,8 +96,10 @@ class HTTPSDeploymentTest(unittest.TestCase):
         for scope in ("private", "team"):
             proof = tool(writer, "evidence_register", quote=f"{scope} review",
                          source=f"log:{scope}", scope=scope)
-            tool(writer, "memory_publish", key=scope, assertion=f"{scope} review",
-                 evidence_id=proof["evidence_id"], scope=scope)
+            memory = tool(writer, "memory_publish", key=scope, assertion=f"{scope} review",
+                          evidence_id=proof["evidence_id"], scope=scope, allow_declared=True)
+            if scope == "team":
+                self.assertEqual(tool(writer, "memory_confirm", revision_id=memory["revision_id"])["state"], "confirmed")
 
         requests = [
             {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},

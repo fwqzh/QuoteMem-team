@@ -53,8 +53,10 @@ Send `Authorization: Bearer <member-token>` and JSON to
 | `/rooms` | An administrator creates a `room_id`, with optional `name` and `kind`. The creator becomes maintainer. |
 | `/rooms/list` | Empty JSON object. Lists the caller's current room memberships. |
 | `/rooms/{id}/members` | A maintainer sets `principal` to `member`, `maintainer`, or `remove` using the `role` field. |
-| `/evidence` | `scope`, `source` and `quote`. Creates a source binding. |
-| `/memories` | `key`, `assertion`, `scope`, `evidence_id` and optional `depends_on` revision IDs. The current author or an administrator can replace an existing keyed memory using `expected_revision_id`. |
+| `/evidence` | `scope`, `source`, `quote` and optional `evidence_mode`. Creates a source binding. |
+| `/memories` | Writes a private version or proposes a shared version. Pass `key`, `scope`, `kind`, and either an `evidence_id` and `assertion` or an owned `source_revision_id`. Use `expected_revision_id` to replace a current version. |
+| `/memories/{revision_id}/confirm` | The author or an authorized administrator confirms the exact proposed version. |
+| `/memories/{revision_id}/withdraw` | The author or an authorized administrator withdraws the exact version. Dependent memories become unavailable. |
 | `/contexts` | `query`, optional `max_items`, `budget_bytes`, `required_keys` and `ttl_seconds`. Required keys resolve team-visible memory and preserve an explicit unavailable slot. Returns items and a context generation. The budget covers the canonical JSON items array. |
 | `/contexts/{id}/validate` | `generation`. Reports whether recomputing the same authorized view changes its output. |
 | `/contexts/{id}/refresh` | `generation`. Returns `base_generation`, new `generation`, `remove`, `upsert` and `order`. Apply removals and upserts by revision ID, then use the returned order. If the base generation is stale, rebuild the context. |
@@ -72,10 +74,25 @@ scope follows membership in the default room. Independent rooms can have
 different current versions for the same key. Derived room memories can use
 team material and sources or dependencies within their own room.
 
+Shared proposals require a verified QuoteMem binding, with an explicit
+`allow_declared: true` override for declared sources. Recipients can distinguish
+verified and declared evidence. A verified binding establishes that the quote
+exists at the source. The author or an administrator with access confirms the
+conclusion before peers can retrieve it as the current version.
+
+`reference` shows the source label, `quote` includes the original quote, and
+`attestation` omits both fields. `reference` is the default. To share from a
+private version, pass `source_revision_id` and optionally `evidence_mode`.
+The resulting room version has its own assertion and cropped evidence.
+Editing the private version preserves the shared snapshot. Withdrawing the
+original evidence invalidates it. The service controls future reads and
+refreshes. Previously delivered copies remain with their recipients.
+
 Each request derives the workspace, principal and role from the registered
 credential. A role or room membership change invalidates existing contexts.
-Rebuild on HTTP 410 `context_audience_changed`. An optional `Idempotency-Key` deduplicates retries of
-the exact request. Replayed receipts are checked against current access.
+Rebuild on HTTP 410 `context_audience_changed`. An optional `Idempotency-Key`
+deduplicates retries of the exact request. Replayed receipts are checked
+against current access.
 
 ## Import a QuoteMem quote
 
