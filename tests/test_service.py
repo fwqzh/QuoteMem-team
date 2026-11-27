@@ -460,6 +460,30 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(refreshed["upsert"][0]["kind"], "required_memory")
         self.assertEqual(refreshed["order"], [memory["revision_id"]])
 
+    def test_expired_lease_fences_old_worker_and_allows_takeover(self):
+        task = self.post(self.alice, "tasks", {"title": "Leased task"})
+        route = f"tasks/{task['id']}"
+        with patch("quotemem_team.workspace.time.time", return_value=100):
+            created = self.post(self.alice, route + "/claim", {"expected_generation": 1,
+                                                              "lease_seconds": 2})
+            self.assertEqual(created["lease_until"], 102)
+            self.post(self.bob, route + "/claim", {"expected_generation": 2},
+                      status=403)
+        with patch("quotemem_team.workspace.time.time", return_value=101):
+            renewed = self.post(self.alice, route + "/renew", {"expected_generation": 2,
+                                                              "lease_seconds": 3})
+            self.assertEqual(renewed["lease_until"], 104)
+        with patch("quotemem_team.workspace.time.time", return_value=104):
+            self.post(self.alice, route + "/contribute", {"expected_generation": 2,
+                                                         "complete": True}, status=409)
+            self.assertEqual(self.post(self.bob, route + "/claim",
+                                       {"expected_generation": 2})["generation"], 3)
+            self.post(self.alice, route + "/contribute", {"expected_generation": 2,
+                                                         "complete": True}, status=409)
+            self.assertEqual(self.post(self.bob, route + "/contribute", {
+                "expected_generation": 3, "complete": True,
+            })["task"]["state"], "done")
+
     def test_wire_budget(self):
         self.memory(self.alice, self.source(self.alice), "migration", "migration 数据")
         item_list = self.post(self.bob, "contexts", {"query": "migration"})["items"]

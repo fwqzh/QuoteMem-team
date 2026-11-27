@@ -123,6 +123,8 @@ def dispatch(store, db, actor, route, body):
             return workspace.create_task(db, actor, body)
         case ["tasks", task_id, "read"]:
             return workspace.get_task(db, actor, task_id)
+        case ["tasks", task_id, "renew"]:
+            return workspace.renew(db, actor, task_id, body)
         case ["tasks", task_id, "claim"]:
             return workspace.claim(db, actor, task_id, body)
         case ["tasks", task_id, "artifacts"]:

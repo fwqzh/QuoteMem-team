@@ -17,7 +17,7 @@ model-behavior results.
 | T9 Guarded writes | Completed prerequisites checked inside task commit. | General registered predicates, authorized aggregates, both concurrency orders. |
 | T10 Restrict then replace | History and evidence routes enforce current authorization; existing contexts are refreshed. | Systematic concurrent privilege-transition interleavings. |
 | T11 Shared workspace | Independent clients exchange task and artifact versions. | Actual multi-machine deployment and external artifact resolution drill. |
-| T12 Task reassignment | Generation fencing stops stale contributions after handoff. | External connector delay and lifecycle test. |
+| T12 Task reassignment | Generation and expiring assignment lease fence stale contributions before and after takeover. | External connector delay and lifecycle test. |
 | T13 Independent contributions | Separate tasks commit concurrently without rejecting an unrelated update. | Workload-level baseline comparison. |
 | T14 Combined conflict | Conflicting artifact heads rejected transactionally. Explicit retirement clears dependents and affected task memories. | Verified multi-artifact replacement as one composite operation. |
 | T15 Lost reply | Contribution replay deduplicates by operation ID; failed writes roll back. | Process or machine loss and external artifact orphan cleanup. |

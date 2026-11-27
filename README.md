@@ -91,6 +91,11 @@ Workspace members can create a task with `POST /tasks` and a `title`. Read it
 with `POST /tasks/{id}/read`. Claim an open task with
 `POST /tasks/{id}/claim` and its `expected_generation`. An administrator can
 reassign an active task using the same route and an explicit `assignee`.
+Pass `lease_seconds` (1–3,600) on claim to let another member take over after
+expiry. The current assignee can renew an unexpired lease via
+`POST /tasks/{id}/renew` with its current generation and `lease_seconds`.
+Completion checks the lease and generation inside the transaction. A claim
+without a lease remains assigned until completion or explicit reassignment.
 
 The assigned member can submit `POST /tasks/{id}/contribute` with:
 

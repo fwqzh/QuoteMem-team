@@ -1,6 +1,7 @@
 """Workspace tasks, immutable artifact references, and atomic contributions."""
 
 import re
+import time
 from uuid import uuid4
 
 from . import verification
@@ -13,6 +14,10 @@ CREATE TABLE IF NOT EXISTS tasks(
     workspace TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL,
     generation INTEGER NOT NULL, assignee TEXT, state TEXT NOT NULL,
     PRIMARY KEY(workspace,id)
+);
+CREATE TABLE IF NOT EXISTS task_leases(
+    workspace TEXT NOT NULL, task_id TEXT NOT NULL, expires_at REAL NOT NULL,
+    PRIMARY KEY(workspace,task_id)
 );
 CREATE TABLE IF NOT EXISTS task_dependencies(
     workspace TEXT NOT NULL, task_id TEXT NOT NULL, prerequisite TEXT NOT NULL,
@@ -121,11 +126,31 @@ def expect_generation(task, body):
         raise Problem(409, "task_conflict")
 
 
+def get_lease(db, actor, task_id):
+    return db.execute(
+        "SELECT expires_at FROM task_leases WHERE workspace=? AND task_id=?",
+        (actor["workspace"], task_id),
+    ).fetchone()
+
+
+def lease_length(body, *, optional):
+    seconds = body.get("lease_seconds")
+    if seconds is None and optional:
+        return None
+    if type(seconds) is not int or not 1 <= seconds <= 3600:
+        raise Problem(422, "invalid_lease")
+    return seconds
+
+
 def claim(db, actor, task_id, body):
     task = get_task(db, actor, task_id)
     expect_generation(task, body)
     assignee = body.get("assignee", actor["principal"])
-    if actor["role"] != "admin" and (task["state"] != "open" or assignee != actor["principal"]):
+    prev_lease = get_lease(db, actor, task_id)
+    now = time.time()
+    expired = prev_lease is not None and prev_lease["expires_at"] <= now
+    claimable = task["state"] == "open" or (task["state"] == "active" and expired)
+    if actor["role"] != "admin" and (not claimable or assignee != actor["principal"]):
         raise Problem(403, "assignment_denied")
     if task["state"] == "done":
         raise Problem(409, "task_closed")
@@ -140,7 +165,31 @@ def claim(db, actor, task_id, body):
         "UPDATE tasks SET assignee=?,state='active',generation=generation+1 WHERE workspace=? AND id=?",
         (assignee, actor["workspace"], task_id),
     )
-    return get_task(db, actor, task_id)
+    length = lease_length(body, optional=True)
+    params = (actor["workspace"], task_id)
+    task = get_task(db, actor, task_id)
+    if length is None:
+        db.execute("DELETE FROM task_leases WHERE workspace=? AND task_id=?", params)
+        return task
+    expires = now + length
+    db.execute("INSERT INTO task_leases VALUES (?,?,?) "
+               "ON CONFLICT(workspace,task_id) DO UPDATE SET expires_at=excluded.expires_at",
+               (*params, expires))
+    return {**task, "lease_until": expires}
+
+
+def renew(db, actor, task_id, body):
+    task = get_task(db, actor, task_id)
+    expect_generation(task, body)
+    lease = get_lease(db, actor, task_id)
+    now = time.time()
+    if (task["state"] != "active" or task["assignee"] != actor["principal"]
+        or lease is None or lease["expires_at"] <= now):
+        raise Problem(409, "lease_not_held")
+    expires = now + lease_length(body, optional=False)
+    db.execute("UPDATE task_leases SET expires_at=? WHERE workspace=? AND task_id=?",
+               (expires, actor["workspace"], task_id))
+    return {"task_id": task_id, "generation": task["generation"], "lease_until": expires}
 
 
 def artifacts(db, actor, task_id):
@@ -166,6 +215,9 @@ def contribution(db, actor, task_id, body, store):
     expect_generation(task, body)
     if task["state"] != "active" or task["assignee"] != actor["principal"]:
         raise Problem(409, "task_not_assigned")
+    lease = get_lease(db, actor, task_id)
+    if lease is not None and lease["expires_at"] <= time.time():
+        raise Problem(409, "lease_not_held")
     proposals = body.get("artifacts", [])
     memories = body.get("memories", [])
     done = body.get("complete", False)
@@ -244,6 +296,8 @@ def contribution(db, actor, task_id, body, store):
         "UPDATE tasks SET state=?,generation=generation+1 WHERE workspace=? AND id=?",
         ("done" if done else "active", workspace, task_id),
     )
+    if done:
+        db.execute("DELETE FROM task_leases WHERE workspace=? AND task_id=?", (workspace, task_id))
     return {"task": get_task(db, actor, task_id), "artifacts": revisions, "memories": memory_versions}
 
 
