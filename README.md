@@ -44,8 +44,9 @@ Both participants can open their existing Pi installation from this checkout:
 ```
 
 The launcher prompts for the service URL, workspace name and individual device
-credential. It loads the extension for this session. No QuoteMem-team
-configuration file is required.
+credential without echoing it. It loads the extension for this session through
+environment variables. Pi may initialize its own defaults on first run. You can
+complete the connection without editing any configuration files.
 
 1. Alice asks Pi to share a decision in the team room, using a phrase she has
    kept private as the verification marker.

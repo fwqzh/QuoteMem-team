@@ -75,10 +75,15 @@ first principal as maintainer; subsequent room grants are explicit.
 - New shared task notes appear only when the matching task is requested.
   Task writes cannot enter the ordinary room context or supersede a migrated
   snapshot. The explicit publication workflow controls both operations.
-- The launcher accepted prompts for all three connection values in a clean
-  directory without writing a configuration file. The phase 3 suite passed
-  all 56 Python tests including the real process tests, two Node tests,
-  and 2,200 room replay comparisons.
+- An automated run used two isolated, interactive Pi v1.6.1 terminals and a
+  scripted local model. Both participants connected through the launcher
+  prompts. The recipient's model request received the snapshot only after
+  `/team-confirm` approved the exact version in the author's terminal. The
+  launcher masked credentials and left the existing Pi model settings intact.
+  Pi generated its own first-run defaults. A terminal regression test checks
+  that echo is off when the credential prompt appears and is restored afterward.
+- The phase 3 suite passed all 57 Python tests including the real process
+  tests, two Node tests, and 2,200 room replay comparisons.
 - The separate two-person manual sign-off is pending. The automated tests use
   separate principals with a scripted model. Follow the
   [manual acceptance steps](../README.md#connect-two-people) for human sign-off.

@@ -2,11 +2,14 @@
 
 import json
 import os
+import select
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -14,6 +17,45 @@ from quotemem_team import publications, rooms
 from quotemem_team.__main__ import handler
 from quotemem_team.client import WorkspaceClient
 from quotemem_team.store import Store
+
+
+LAUNCHER = Path(__file__).resolve().parents[1] / "adapters/pi/connect.sh"
+
+
+@unittest.skipUnless(os.name == "posix", "the shell launcher needs a POSIX terminal")
+class PiLauncherTest(unittest.TestCase):
+    def test_credential_prompt_disables_echo_before_input_and_restores_the_terminal(self):
+        import termios
+
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            stub = Path(directory) / "pi"
+            stub.write_text('#!/bin/sh\n[ "$TEAM_TOKEN" = "test-device-credential" ]\n')
+            stub.chmod(0o700)
+            master, slave = os.openpty()
+            stack.callback(os.close, master)
+            stack.callback(os.close, slave)
+            original_mode = termios.tcgetattr(slave)
+            self.assertTrue(original_mode[3] & termios.ECHO)
+            env = {**os.environ, "PI_BIN": str(stub), "TEAM_URL": "http://127.0.0.1:8770",
+                   "TEAM_WORKSPACE": "demo", "TEAM_TOKEN": ""}
+            with subprocess.Popen([LAUNCHER], env=env, stdin=slave, stdout=slave, stderr=slave) as process:
+                try:
+                    transcript = bytearray()
+                    deadline = time.monotonic() + 5
+                    while b"Device credential " not in transcript:
+                        ready, _, _ = select.select([master], [], [], max(0, deadline - time.monotonic()))
+                        self.assertTrue(ready, "launcher did not show the device credential prompt")
+                        transcript.extend(os.read(master, 4096))
+                    self.assertFalse(termios.tcgetattr(slave)[3] & termios.ECHO)
+                    os.write(master, b"test-device-credential\n")
+                    self.assertEqual(process.wait(timeout=5), 0)
+                    while select.select([master], [], [], 0)[0]:
+                        transcript.extend(os.read(master, 4096))
+                    self.assertNotIn(b"test-device-credential", transcript)
+                    self.assertEqual(termios.tcgetattr(slave), original_mode)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
 
 
 @unittest.skipUnless(os.environ.get("PI_BIN"), "set PI_BIN to run against a real Pi executable")
@@ -98,9 +140,8 @@ class LivePiTest(unittest.TestCase):
             "baseUrl": f"{provider}/v1", "api": "openai-completions", "apiKey": "fixture",
             "models": [{"id": "fixture"}],
         }}}))
-        launcher = Path(__file__).resolve().parents[1] / "adapters/pi/connect.sh"
         run = subprocess.run(
-            [launcher, "--no-extensions", "--no-session", "--no-mcp", "--provider", "local",
+            [LAUNCHER, "--no-extensions", "--no-session", "--no-mcp", "--provider", "local",
              "--model", "fixture", "-p", "Share a migration handoff observation."],
             env={**os.environ, "PI_CODING_AGENT_DIR": str(config), "TEAM_URL": team,
                  "TEAM_WORKSPACE": "demo", "TEAM_TOKEN": reader, "PI_BIN": pi},
