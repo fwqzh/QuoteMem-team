@@ -535,6 +535,41 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         })
         self.assertEqual(self.post(self.bob, route + "/contribute", body)["task"]["state"], "done")
 
+    def test_absence_guard_checks_visible_blockers_at_commit(self):
+        task_id, task = self.task(self.alice, "Complete review")
+        selector = {"label": "review-blocker"}
+        delivery = {"expected_generation": task["generation"], "complete": True,
+                    "no_unfinished_tasks_with_labels": [selector["label"]]}
+        self.assertEqual(self.post(self.alice, "tasks/list", selector)["items"], [])
+        blocker = self.post(self.bob, "tasks", {"title": "Resolve missing report",
+                                               "labels": [selector["label"]]})
+        self.assertEqual(self.post(self.alice, "tasks/list", selector)["items"][0]["id"], blocker["id"])
+        self.assertEqual(self.post(self.alice, f"tasks/{task_id}/contribute", delivery, status=409),
+                         {"error": "task_blockers_present"})
+        self.assertEqual(self.post(self.alice, f"tasks/{task_id}/read", {})["generation"],
+                         task["generation"])
+        blocker_route = f"tasks/{blocker['id']}"
+        active = self.post(self.bob, blocker_route + "/claim", {"expected_generation": 1})
+        self.post(self.bob, blocker_route + "/contribute",
+                  {"expected_generation": active["generation"], "complete": True})
+        self.assertEqual(self.post(self.alice, f"tasks/{task_id}/contribute", delivery)["task"]["state"],
+                         "done")
+
+        admin = self.store.member("project", "operator", "admin")
+        source = self.source(self.bob)
+        proposal = self.post(self.bob, "proposals", {"title": "Private after review", "evidence_id": source})
+        prerequisite = self.post(admin, f"proposals/{proposal['proposal_id']}/adopt", {})
+        self.post(self.bob, "tasks", {"title": "Hidden blocker", "requires_tasks": [prerequisite["id"]],
+                                     "labels": [selector["label"]]})
+        self.post(self.bob, f"evidence/{source}/restrict", {})
+        task_id, task = self.task(self.alice, "Complete release")
+        self.assertEqual(self.post(self.alice, "tasks/list", selector)["items"], [])
+        self.assertEqual(self.post(self.alice, f"tasks/{task_id}/contribute",
+                                   {**delivery, "expected_generation": task["generation"]})["task"]["state"],
+                         "done")
+        self.post(self.bob, "tasks", {"title": "Review next release", "labels": [selector["label"]]})
+        self.assertEqual(self.post(self.alice, f"tasks/{task_id}/read", {})["state"], "done")
+
     def test_compacted_event_history_forces_correct_reselection(self):
         view = self.post(self.bob, "contexts", {"query": "migration"})
         memory = self.memory(self.alice, self.source(self.alice), "release", "migration")

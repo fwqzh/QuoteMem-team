@@ -60,10 +60,23 @@ def get_task(db, actor, task_id):
     ).fetchone()
     if task is None:
         raise Problem(404, "not_found")
-    return {**dict(task), "requires_tasks": [row[0] for row in db.execute(
+    result = {**dict(task), "requires_tasks": [row[0] for row in db.execute(
         "SELECT prerequisite FROM task_dependencies WHERE workspace=? AND task_id=? ORDER BY prerequisite",
         (actor["workspace"], task_id),
     )]}
+    labels = [row[0] for row in db.execute(
+        "SELECT label FROM task_labels WHERE workspace=? AND task_id=? ORDER BY label",
+        (actor["workspace"], task_id),
+    )]
+    if labels:
+        result["labels"] = labels
+    return result
+
+
+def task_labels(value):
+    if not isinstance(value, list) or len(value) > 16:
+        raise Problem(422, "invalid_task_labels")
+    return sorted({text(label, 64) for label in value})
 
 
 def list_tasks(db, actor, body):
@@ -77,12 +90,15 @@ def list_tasks(db, actor, body):
     if "after" in body:
         if not isinstance(after, str) or len(after) != 32 or any(c not in "0123456789abcdef" for c in after):
             raise Problem(422, "invalid_task_cursor")
+    label = text(body["label"], 64) if "label" in body else None
     rows = db.execute(
         BLOCKED_TASKS +
-        "SELECT id,title,generation,assignee,state FROM tasks WHERE workspace=:workspace "
+        "SELECT t.id,t.title,t.generation,t.assignee,t.state FROM tasks t WHERE t.workspace=:workspace "
         "AND (:state='all' OR state=:state) AND id>:after AND id NOT IN (SELECT id FROM blocked_tasks) "
+        "AND (:label IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.workspace=t.workspace "
+        "AND l.task_id=t.id AND l.label=:label)) "
         "ORDER BY id LIMIT :limit",
-        {"workspace": actor["workspace"], "state": state, "after": after, "limit": limit + 1},
+        {"workspace": actor["workspace"], "state": state, "after": after, "label": label, "limit": limit + 1},
     ).fetchall()
     return {"items": [dict(row) for row in rows[:limit]],
             "next_after": rows[limit - 1]["id"] if len(rows) > limit else None}
@@ -90,6 +106,7 @@ def list_tasks(db, actor, body):
 
 def create_task(db, actor, body):
     title = text(body.get("title"), 300)
+    labels = task_labels(body.get("labels", []))
     dependencies = body.get("requires_tasks", [])
     if not isinstance(dependencies, list) or len(dependencies) > 32:
         raise Problem(422, "invalid_task_dependencies")
@@ -104,6 +121,10 @@ def create_task(db, actor, body):
     db.executemany(
         "INSERT INTO task_dependencies VALUES (?,?,?)",
         [(actor["workspace"], task_id, dependency) for dependency in sorted(dependencies)],
+    )
+    db.executemany(
+        "INSERT INTO task_labels VALUES (?,?,?)",
+        [(actor["workspace"], task_id, label) for label in labels],
     )
     return get_task(db, actor, task_id)
 
@@ -236,6 +257,22 @@ def head(db, workspace, task_id, name):
     return row["version"] if row else None
 
 
+def require_no_unfinished_tasks(db, actor, task_id, labels):
+    if not labels:
+        return
+    params = {f"label{index}": label for index, label in enumerate(labels)}
+    placeholders = ",".join(f":{key}" for key in params)
+    blocker = db.execute(
+        BLOCKED_TASKS +
+        "SELECT 1 FROM task_labels l JOIN tasks t ON t.workspace=l.workspace AND t.id=l.task_id "
+        "WHERE l.workspace=:workspace AND l.task_id<>:task_id AND t.state<>'done' "
+        f"AND l.label IN ({placeholders}) AND t.id NOT IN (SELECT id FROM blocked_tasks) LIMIT 1",
+        {**params, "workspace": actor["workspace"], "task_id": task_id},
+    ).fetchone()
+    if blocker:
+        raise Problem(409, "task_blockers_present")
+
+
 def contribution(db, actor, task_id, body, store):
     task = get_task(db, actor, task_id)
     expect_generation(task, body)
@@ -256,6 +293,9 @@ def contribution(db, actor, task_id, body, store):
         raise Problem(422, "invalid_contribution")
 
     verification.verify(db, actor, task_id, body)
+    require_no_unfinished_tasks(
+        db, actor, task_id, task_labels(body.get("no_unfinished_tasks_with_labels", [])),
+    )
     workspace = actor["workspace"]
     if done:
         for dependency in task["requires_tasks"]:

@@ -98,7 +98,8 @@ Workspace members can create a task with `POST /tasks` and a `title`. Discover
 open tasks using `POST /tasks/list` or the `task_list` MCP tool. Pass `state`
 to filter by `open`, `active`, `done`, `needs_review` or `all`. Pages use
 UUID order and current visibility. Pass `next_after` as `after` and keep the
-same state filter while paginating. Read one task with
+same filters while paginating. Set `labels` on task creation and filter by one
+exact `label`. Read one task with
 `POST /tasks/{id}/read`. Claim an open task with
 `POST /tasks/{id}/claim` and its `expected_generation`. An administrator can
 reassign an active task using the same route and an explicit `assignee`.
@@ -197,6 +198,11 @@ Restricting or withdrawing the source hides tasks derived from that proposal.
 Pass `requires_tasks` when creating a task to require other workspace tasks to
 be done before accepting `complete: true`. The completion condition is
 rechecked inside the contribution transaction.
+
+A contribution can also set `no_unfinished_tasks_with_labels` to require that
+no other visible task with any listed label is unfinished at commit. The test
+includes newly created tasks and only uses tasks visible to the submitter.
+The condition applies at commit time. A later task can use the same label.
 
 ## Reconcile copied QuoteMem evidence and maintain the journal
 

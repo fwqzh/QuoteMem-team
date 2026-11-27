@@ -3,7 +3,7 @@
 import sqlite3
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -11,6 +11,14 @@ MIGRATIONS = {
 CREATE TABLE IF NOT EXISTS context_roles(
     id TEXT PRIMARY KEY REFERENCES contexts(id) ON DELETE CASCADE, role TEXT NOT NULL
 );
+""",
+    3: """
+CREATE TABLE IF NOT EXISTS task_labels(
+    workspace TEXT NOT NULL, task_id TEXT NOT NULL, label TEXT NOT NULL,
+    PRIMARY KEY(workspace,task_id,label),
+    FOREIGN KEY(workspace,task_id) REFERENCES tasks(workspace,id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS task_labels_lookup ON task_labels(workspace,label,task_id);
 """,
 }
 

@@ -35,9 +35,10 @@ TOOLS = {
                        {"key": STRING, "assertion": STRING, "evidence_id": STRING,
                         "scope": STRING, "expected_revision_id": STRING, "depends_on": ARRAY, "lesson": {"type": "object"}},
                        ["key", "assertion", "evidence_id"]),
-    "task_create": ("Create a workspace task.", "tasks", {"title": STRING, "requires_tasks": ARRAY}, ["title"]),
+    "task_create": ("Create a workspace task.", "tasks",
+                    {"title": STRING, "requires_tasks": ARRAY, "labels": ARRAY}, ["title"]),
     "task_list": ("Discover visible tasks by state. Defaults to open tasks.", "tasks/list",
-                  {"state": STRING, "limit": INTEGER, "after": STRING}, []),
+                  {"state": STRING, "limit": INTEGER, "after": STRING, "label": STRING}, []),
     "task_claim": ("Claim a task at a known generation.", "tasks/{task_id}/claim",
                    {"task_id": STRING, "expected_generation": INTEGER, "lease_seconds": INTEGER, "assignee": STRING},
                    ["task_id", "expected_generation"]),
@@ -50,7 +51,7 @@ TOOLS = {
     "task_contribute": ("Commit a task contribution atomically.", "tasks/{task_id}/contribute",
                         {"task_id": STRING, "expected_generation": INTEGER, "artifacts": ARRAY,
                          "memories": ARRAY, "requires_artifacts": ARRAY, "complete": BOOLEAN,
-                         "verification_receipt": STRING},
+                         "verification_receipt": STRING, "no_unfinished_tasks_with_labels": ARRAY},
                         ["task_id", "expected_generation"]),
 }
 WRITES = {"evidence_register", "memory_publish", "task_create", "task_claim", "task_contribute"}
