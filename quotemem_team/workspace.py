@@ -66,6 +66,28 @@ def get_task(db, actor, task_id):
     )]}
 
 
+def list_tasks(db, actor, body):
+    state = body.get("state", "open")
+    if state not in ("open", "active", "done", "needs_review", "all"):
+        raise Problem(422, "invalid_task_state")
+    limit = body.get("limit", 25)
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise Problem(422, "invalid_page_size")
+    after = body.get("after", "")
+    if "after" in body:
+        if not isinstance(after, str) or len(after) != 32 or any(c not in "0123456789abcdef" for c in after):
+            raise Problem(422, "invalid_task_cursor")
+    rows = db.execute(
+        BLOCKED_TASKS +
+        "SELECT id,title,generation,assignee,state FROM tasks WHERE workspace=:workspace "
+        "AND (:state='all' OR state=:state) AND id>:after AND id NOT IN (SELECT id FROM blocked_tasks) "
+        "ORDER BY id LIMIT :limit",
+        {"workspace": actor["workspace"], "state": state, "after": after, "limit": limit + 1},
+    ).fetchall()
+    return {"items": [dict(row) for row in rows[:limit]],
+            "next_after": rows[limit - 1]["id"] if len(rows) > limit else None}
+
+
 def create_task(db, actor, body):
     title = text(body.get("title"), 300)
     dependencies = body.get("requires_tasks", [])
@@ -156,7 +178,7 @@ def claim(db, actor, task_id, body):
         raise Problem(409, "task_closed")
     assignee = text(assignee, 120)
     member = db.execute(
-        "SELECT 1 FROM members WHERE workspace=? AND principal=?",
+        "SELECT 1 FROM members WHERE workspace=? AND principal=? AND token_hash IS NOT NULL",
         (actor["workspace"], assignee),
     ).fetchone()
     if not member:

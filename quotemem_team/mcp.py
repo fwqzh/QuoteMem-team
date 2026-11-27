@@ -18,6 +18,7 @@ ARRAY = {"type": "array"}
 BOOLEAN = {"type": "boolean"}
 
 TOOLS = {
+    "workspace_identity": ("Identify the authenticated workspace, principal and role.", "identity", {}, []),
     "context_build": ("Build an authorized context.", "contexts",
                       {"query": STRING, "task_id": STRING, "budget_bytes": INTEGER, "max_items": INTEGER, "required_keys": ARRAY, "ttl_seconds": INTEGER}, ["query"]),
     "context_validate": ("Check a context generation.", "contexts/{context_id}/validate",
@@ -35,8 +36,10 @@ TOOLS = {
                         "scope": STRING, "expected_revision_id": STRING, "depends_on": ARRAY, "lesson": {"type": "object"}},
                        ["key", "assertion", "evidence_id"]),
     "task_create": ("Create a workspace task.", "tasks", {"title": STRING, "requires_tasks": ARRAY}, ["title"]),
+    "task_list": ("Discover visible tasks by state. Defaults to open tasks.", "tasks/list",
+                  {"state": STRING, "limit": INTEGER, "after": STRING}, []),
     "task_claim": ("Claim a task at a known generation.", "tasks/{task_id}/claim",
-                   {"task_id": STRING, "expected_generation": INTEGER, "lease_seconds": INTEGER},
+                   {"task_id": STRING, "expected_generation": INTEGER, "lease_seconds": INTEGER, "assignee": STRING},
                    ["task_id", "expected_generation"]),
     "task_renew": ("Extend an unexpired assignment lease.", "tasks/{task_id}/renew",
                    {"task_id": STRING, "expected_generation": INTEGER, "lease_seconds": INTEGER},

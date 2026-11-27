@@ -38,6 +38,7 @@ Send `Authorization: Bearer <member-token>` and JSON to
 
 | Path | Request and behavior |
 |---|---|
+| `/identity` | Empty JSON object. Returns the authenticated workspace, principal and role. |
 | `/evidence` | `scope`, `source` and `quote`. Creates a source binding. |
 | `/memories` | `key`, `assertion`, `scope`, `evidence_id` and optional `depends_on` revision IDs. The current author or an administrator can replace an existing keyed memory using `expected_revision_id`. |
 | `/contexts` | `query`, optional `max_items`, `budget_bytes`, `required_keys` and `ttl_seconds`. Required keys resolve team-visible memory and preserve an explicit unavailable slot. Returns items and a context generation. The budget covers the canonical JSON items array. |
@@ -87,8 +88,12 @@ python3 -m unittest discover -s tests -v
 
 ## Workspace contributions
 
-Workspace members can create a task with `POST /tasks` and a `title`. Read it
-with `POST /tasks/{id}/read`. Claim an open task with
+Workspace members can create a task with `POST /tasks` and a `title`. Discover
+open tasks using `POST /tasks/list` or the `task_list` MCP tool. Pass `state`
+to filter by `open`, `active`, `done`, `needs_review` or `all`. Pages use
+UUID order and current visibility. Pass `next_after` as `after` and keep the
+same state filter while paginating. Read one task with
+`POST /tasks/{id}/read`. Claim an open task with
 `POST /tasks/{id}/claim` and its `expected_generation`. An administrator can
 reassign an active task using the same route and an explicit `assignee`.
 Pass `lease_seconds` (1–3,600) on claim to let another member take over after
@@ -143,6 +148,10 @@ watching and applying context changes in the host; the bridge carries tools
 over stdio and does not edit the host's model prompt.
 
 ## Validation benchmark
+
+Run `python3 -m examples.replay_validation` for 1,100 mixed-write checks
+against full selection and a workspace-watermark comparison. See the
+[acceptance record](docs/acceptance.md) for the measured counts.
 
 Run `python3 -m examples.benchmark_validation` from the repository root. It checks
 the refreshed result against full selection after each shared write. This workload

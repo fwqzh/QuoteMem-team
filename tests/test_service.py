@@ -262,6 +262,8 @@ class WorkspaceTest(unittest.TestCase):
             {"id": 2, "method": "tools/list"},
             {"id": 3, "method": "tools/call",
              "params": {"name": "task_create", "arguments": {"title": "MCP task"}}},
+            {"id": 4, "method": "tools/call", "params": {"name": "workspace_identity"}},
+            {"id": 5, "method": "tools/call", "params": {"name": "task_list"}},
         ]
         env = {**os.environ, "TEAM_WORKSPACE": "project", "TEAM_TOKEN": self.alice,
                "TEAM_URL": self.base.removesuffix("/v1/workspaces")}
@@ -270,11 +272,40 @@ class WorkspaceTest(unittest.TestCase):
                 encode({"jsonrpc": "2.0", **command}) + "\n" for command in commands
             ), env=env, text=True, capture_output=True, check=True, timeout=10,
         )
-        init, tools, result = map(json.loads, output.stdout.splitlines())
+        init, tools, result, identity, listing = map(json.loads, output.stdout.splitlines())
         self.assertEqual(init["result"]["protocolVersion"], "2025-11-25")
         self.assertIn("task_create", {tool["name"] for tool in tools["result"]["tools"]})
         task = result["result"]["structuredContent"]
+        self.assertEqual(identity["result"]["structuredContent"],
+                         {"workspace": "project", "principal": "alice", "role": "member"})
+        self.assertEqual(listing["result"]["structuredContent"]["items"][0]["id"], task["id"])
         self.assertEqual(self.post(self.bob, f"tasks/{task['id']}/read", {}), task)
+
+    def test_task_discovery_filters_before_paginating_and_supports_claim(self):
+        admin = self.store.member("project", "operator", "admin")
+        other = self.store.member("other", "worker", "member")
+        source = self.source(self.alice)
+        proposal = self.post(self.alice, "proposals", {"title": "Restricted", "evidence_id": source})
+        hidden = self.post(admin, f"proposals/{proposal['proposal_id']}/adopt", {})
+        self.post(other, "tasks", {"title": "Foreign"}, workspace="other")
+        visible = [self.post(self.alice, "tasks", {"title": title})
+                   for title in ("Run tests", "Check notes")]
+        visible.sort(key=lambda item: item["id"])
+        self.post(self.alice, f"evidence/{source}/restrict", {})
+        first = self.post(self.bob, "tasks/list", {"limit": 1})
+        self.assertEqual(first["next_after"], visible[0]["id"])
+        self.assertEqual(first["items"][0]["id"], visible[0]["id"])
+        second = self.post(self.bob, "tasks/list", {"after": first["next_after"], "limit": 1})
+        self.assertIsNone(second["next_after"])
+        self.assertEqual(second["items"][0]["id"], visible[1]["id"])
+        self.post(self.bob, f"tasks/{hidden['id']}/claim", {"expected_generation": 1}, status=404)
+        self.post(self.bob, f"tasks/{visible[0]['id']}/claim", {"expected_generation": 1})
+        self.assertEqual(self.post(self.bob, "tasks/list", {})["items"][0]["id"], visible[1]["id"])
+        active = self.post(self.bob, "tasks/list", {"state": "active"})
+        self.assertEqual(active["items"][0]["assignee"], "bob")
+        self.store.revoke_member("project", "bob")
+        self.post(admin, f"tasks/{visible[0]['id']}/claim",
+                  {"expected_generation": 2, "assignee": "bob"}, status=404)
 
     def test_history_and_cache_after_evidence_restriction(self):
         source = self.source(self.alice)

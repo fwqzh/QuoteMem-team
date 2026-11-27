@@ -21,7 +21,7 @@ model-behavior results.
 | T13 Independent contributions | Separate tasks commit concurrently without rejecting an unrelated update. | Workload-level baseline comparison. |
 | T14 Combined conflict | Conflicting artifact heads rejected transactionally. Explicit retirement clears dependents and affected task memories. | Verified multi-artifact replacement as one composite operation. |
 | T15 Lost reply | Contribution replay deduplicates by operation ID; failed writes roll back. | Process or machine loss and external artifact orphan cleanup. |
-| T16 Proposal adoption | One task per proposal and authorization over source and replay. | Task discovery and joining across heterogeneous hosts. |
+| T16 Proposal adoption | One task per proposal and authorization over source and replay. An MCP process discovers shared tasks; the HTTP path filters restricted and foreign tasks before pagination and supports claiming a visible result. | Product workflow with more hosts and roles. |
 | T17 Reusable lessons | Lesson applicability and limitations appear in context. A second task records feedback for the exact old revision. After the lesson is updated, the context changes while feedback remains versioned and access-controlled. | Broader evaluation of whether consumers correctly apply applicability criteria. |
 | T18 Receipt after restriction | Recorded task result is reauthorized before replay; covered by proposal restriction test. | More granular receipt-field masking and retention testing. |
 | T19 Verification reuse | Unrelated change preserves exact receipt. Request or rule change requires revalidation. | Real artifact resolver/CI attestation and stale input success/failure interleavings. |
@@ -31,6 +31,8 @@ model-behavior results.
 ```sh
 python3 -m unittest discover -s tests -v
 node --test adapters/pi/test.mjs
+python3 -m examples.replay_validation --seed 742
+python3 -m examples.replay_validation --seed 3619
 python3 -m examples.benchmark_validation --records 1000 --rounds 30
 ```
 
@@ -39,3 +41,24 @@ their executables and run the same Python suite. Both tests use temporary
 state and local scripted providers. The benchmark measures the ranking fast
 path in a sparse-write workload. It is not a claim about general harness
 latency or large deployments.
+
+## Mixed-write replay
+
+Two fixed-seed runs compare the applied patch with full selection on the same
+SQLite snapshot for five views. The trajectories include private and team
+publishes, restriction, withdrawal, a previously missing required key,
+UTF-8 budget boundaries, journal compaction and 132-event bursts.
+
+| Metric | Seed 742 | Seed 3619 |
+|---|---:|---:|
+| Checks | 1,100 | 1,100 |
+| Freshness misses among changed results | 0 / 60 | 0 / 60 |
+| Refresh signals among unchanged results | 0 / 1,040 | 0 / 1,040 |
+| Unauthorized output among reads with forbidden revisions | 0 / 1,059 | 0 / 1,033 |
+| Patch outputs differing from full selection | 0 | 0 |
+| Full selections with workspace-watermark invalidation | 1,075 | 1,075 |
+| Full selections with dependency-aware refresh | 174 | 169 |
+
+These counts cover the deterministic storage workload. The baseline reruns
+selection when the workspace watermark changes. Separate HTTP tests cover
+independent credentials and task-scoped views.
