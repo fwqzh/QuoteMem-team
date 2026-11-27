@@ -121,17 +121,21 @@ def propose(db, actor, body, store):
     return {"proposal_id": ref}
 
 
-def adopt(db, actor, ref, store):
-    if actor["role"] != "admin":
-        raise Problem(403, "adoption_denied")
+def visible_proposal(db, actor, ref):
     proposal = db.execute(
-        "SELECT * FROM problem_proposals WHERE workspace=? AND id=?", (actor["workspace"], ref)
+        "SELECT p.* FROM problem_proposals p JOIN evidence e ON e.id=p.evidence_id "
+        "WHERE p.workspace=? AND p.id=? AND e.scope='team' AND e.withdrawn=0",
+        (actor["workspace"], ref),
     ).fetchone()
     if not proposal:
         raise Problem(404, "not_found")
-    evidence = store.read_evidence(db, actor, proposal["evidence_id"])
-    if evidence["scope"] != "team":
-        raise Problem(404, "not_found")
+    return proposal
+
+
+def adopt(db, actor, ref):
+    if actor["role"] != "admin":
+        raise Problem(403, "adoption_denied")
+    proposal = visible_proposal(db, actor, ref)
     if proposal["task_id"]:
         return get_task(db, actor, proposal["task_id"])
     task = create_task(db, actor, {"title": proposal["title"]})

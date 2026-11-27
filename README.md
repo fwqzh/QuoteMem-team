@@ -49,10 +49,17 @@ Send `Authorization: Bearer <member-token>` and JSON to
 | `/memories/{id}/history` | Empty JSON object. Returns up to 100 readable versions, newest first. Superseded versions remain readable while their sources are authorized. |
 | `/evidence/{id}/withdraw` | Empty JSON object. The owner or a team administrator can make an eligible source unavailable. |
 
-Private is the default scope. Shared memories require shared evidence and
-shared dependencies. Each request derives the workspace and principal from
-the registered credential. An optional `Idempotency-Key` on evidence and memory
-writes deduplicates a retry of the exact request for that principal and route.
+Private is the default scope. `team` is visible to all members of the workspace.
+`role:reviewer`, for example, is available to members issued a credential with
+`member WORKSPACE PRINCIPAL --role reviewer`. A member can publish to their own
+role, the team, or their private scope. Derived memories can use team material
+and sources and dependencies within that same audience. Administrators can
+moderate shared evidence and read content available to their own role.
+
+Each request derives the workspace, principal and role from the registered
+credential. If the role changes, rebuild existing contexts on HTTP 410
+`context_role_changed`. An optional `Idempotency-Key` deduplicates retries of
+the exact request. Replayed receipts are checked against current access.
 
 ## Import a QuoteMem quote
 

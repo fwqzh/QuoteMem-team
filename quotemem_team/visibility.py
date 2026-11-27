@@ -1,4 +1,23 @@
-"""Shared data visibility over task and artifact provenance."""
+"""Workspace audiences and visibility over task and artifact provenance."""
+
+
+def role_scope(actor):
+    return f"role:{actor['role']}"
+
+
+def scoped(actor):
+    return {"workspace": actor["workspace"], "owner": actor["principal"],
+            "role_scope": role_scope(actor)}
+
+
+def visible_sql(alias):
+    return (f"({alias}.scope='team' OR {alias}.scope=:role_scope "
+            f"OR ({alias}.scope='private' AND {alias}.owner=:owner))")
+
+
+def permits_derivation(target_scope, source_scope):
+    return source_scope == "team" or target_scope == source_scope
+
 
 BLOCKED_TASKS = """
 WITH RECURSIVE blocked_tasks(id) AS (

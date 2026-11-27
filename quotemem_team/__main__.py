@@ -75,12 +75,10 @@ def handler(store):
                 key,
             ).fetchone()
             if existing:
+                result = json.loads(existing["result"])
+                authorize_receipt(store, db, actor, route, result)
                 if existing["fingerprint"] != fingerprint:
                     raise Problem(409, "idempotency_conflict")
-                result = json.loads(existing["result"])
-                if route[0] == "tasks" or route[-1] == "adopt":
-                    task = result.get("task", result)
-                    workspace.get_task(db, actor, task["id"])
                 return result
             result = dispatch(store, db, actor, route, body)
             db.execute(
@@ -89,6 +87,27 @@ def handler(store):
             return result
 
     return Handler
+
+
+def authorize_receipt(store, db, actor, route, result):
+    match route:
+        case ["evidence"]:
+            store.read_evidence(db, actor, result["evidence_id"])
+        case ["memories"]:
+            store.authorized_revision(db, actor, result["revision_id"])
+        case ["proposals"]:
+            workspace.visible_proposal(db, actor, result["proposal_id"])
+        case ["proposals", _, "adopt"]:
+            workspace.get_task(db, actor, result["id"])
+        case ["lessons", revision, "feedback"]:
+            visible = lessons.feedback(db, actor, revision, workspace.get_task,
+                                       only=result["feedback_id"])
+            if not visible["items"]:
+                raise Problem(404, "not_found")
+        case ["tasks", *_]:
+            workspace.get_task(db, actor, result.get("task", result)["id"])
+            for memory in result.get("memories", []):
+                store.authorized_revision(db, actor, memory["revision_id"])
 
 
 def dispatch(store, db, actor, route, body):
@@ -110,7 +129,7 @@ def dispatch(store, db, actor, route, body):
         case ["proposals"]:
             return workspace.propose(db, actor, body, store)
         case ["proposals", ref, "adopt"]:
-            return workspace.adopt(db, actor, ref, store)
+            return workspace.adopt(db, actor, ref)
         case ["lessons", revision, "feedback"]:
             return lessons.publish_feedback(db, actor, revision, body, store, workspace.get_task)
         case ["lessons", revision, "feedback", "read"]:
@@ -152,7 +171,7 @@ def main():
     member = commands.add_parser("member", help="Issue or rotate a local member credential")
     member.add_argument("workspace")
     member.add_argument("principal")
-    member.add_argument("--role", choices=["member", "admin"], default="member")
+    member.add_argument("--role", default="member")
     revoke = commands.add_parser("revoke-member", help="Disable a principal's workspace credential")
     revoke.add_argument("workspace")
     revoke.add_argument("principal")
@@ -166,7 +185,7 @@ def main():
         import_quote.add_argument(name)
     import_quote.add_argument("--url", default="http://127.0.0.1:8765")
     import_quote.add_argument("--index", type=int, default=0)
-    import_quote.add_argument("--scope", choices=["private", "team"], default="private")
+    import_quote.add_argument("--scope", default="private")
     sync = commands.add_parser("reconcile-quotes", help="Check imported quotes at one upstream")
     sync.add_argument("workspace")
     sync.add_argument("--url", default="http://127.0.0.1:8765")
@@ -185,7 +204,10 @@ def main():
     os.umask(0o077)
     store = Store(args.db)
     if args.command == "member":
-        print(store.member(args.workspace, args.principal, args.role))
+        try:
+            print(store.member(args.workspace, args.principal, args.role))
+        except Problem as error:
+            cli.exit(1, f"{error.code}\n")
     elif args.command == "revoke-member":
         print(encode({"revoked": store.revoke_member(args.workspace, args.principal)}))
     elif args.command == "attest-local-artifacts":

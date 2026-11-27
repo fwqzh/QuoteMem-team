@@ -2,7 +2,8 @@
 
 from uuid import uuid4
 
-from .store import INACCESSIBLE_REVISIONS, Problem, text
+from .store import Problem, Store, text
+from .visibility import permits_derivation, scoped, visible_sql
 
 
 SCHEMA = """
@@ -26,17 +27,9 @@ def validate(value):
 
 
 def find(db, actor, revision):
-    row = db.execute(
-        INACCESSIBLE_REVISIONS +
-        "SELECT m.scope,m.owner FROM lesson_specs l JOIN versions v ON v.id=l.revision_id "
-        "JOIN memories m ON m.id=v.memory_id WHERE m.workspace=:workspace "
-        "AND v.id=:revision AND (m.scope='team' OR m.owner=:owner) "
-        "AND v.id NOT IN (SELECT id FROM invalid)",
-        {"workspace": actor["workspace"], "revision": revision, "owner": actor["principal"]},
-    ).fetchone()
-    if row is None:
+    if db.execute("SELECT 1 FROM lesson_specs WHERE revision_id=?", (revision,)).fetchone() is None:
         raise Problem(404, "not_found")
-    return row
+    return Store.authorized_revision(db, actor, revision)
 
 
 def publish_feedback(db, actor, revision, body, store, read_task):
@@ -44,8 +37,8 @@ def publish_feedback(db, actor, revision, body, store, read_task):
     task = read_task(db, actor, text(body.get("task_id"), 64))
     evidence = store.read_evidence(db, actor, text(body.get("evidence_id"), 64))
     outcome = text(body.get("outcome"), 1000)
-    if lesson["scope"] == "team" and evidence["scope"] != "team":
-        raise Problem(422, "private_evidence")
+    if not permits_derivation(lesson["scope"], evidence["scope"]):
+        raise Problem(422, "private_evidence" if evidence["scope"] == "private" else "restricted_evidence")
     ref = uuid4().hex
     db.execute("INSERT INTO lesson_feedback VALUES (?,?,?,?,?,?,?)",
                (ref, actor["workspace"], revision, task["id"], actor["principal"], outcome,
@@ -53,14 +46,15 @@ def publish_feedback(db, actor, revision, body, store, read_task):
     return {"feedback_id": ref}
 
 
-def feedback(db, actor, revision, read_task):
+def feedback(db, actor, revision, read_task, *, only=None):
     lesson = find(db, actor, revision)
     rows = db.execute(
         "SELECT f.id AS feedback_id,f.task_id,f.author,f.outcome,f.evidence_id "
         "FROM lesson_feedback f JOIN evidence e ON e.id=f.evidence_id "
-        "WHERE f.workspace=? AND f.revision_id=? AND e.withdrawn=0 "
-        "AND (e.scope='team' OR (?='private' AND e.owner=?)) ORDER BY f.rowid DESC",
-        (actor["workspace"], revision, lesson["scope"], actor["principal"]),
+        "WHERE f.workspace=:workspace AND f.revision_id=:revision AND e.withdrawn=0 "
+        "AND (e.scope='team' OR e.scope=:lesson_scope) AND " + visible_sql("e") +
+        " AND (:only IS NULL OR f.id=:only) ORDER BY f.rowid DESC",
+        {**scoped(actor), "revision": revision, "lesson_scope": lesson["scope"], "only": only},
     )
     items = []
     for row in rows:

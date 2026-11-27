@@ -54,6 +54,8 @@ The next request with the disabled token returns HTTP 401. Previously delivered
 context remains in the receiving process until it discards it. Issuing a new
 credential under the same principal grants access to that principal's existing
 private state. Use a new principal name for a different agent.
+Pass the intended `--role` when reissuing a nondefault role. Clients rebuild
+their context if the role associated with a handle changes.
 
 ## Back up and verify
 

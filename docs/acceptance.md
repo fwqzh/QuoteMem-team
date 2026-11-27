@@ -6,12 +6,12 @@ model-behavior results.
 
 | Trace | Verified behavior | Remaining coverage |
 |---|---|---|
-| T1 Selective sharing | Separate member tokens, private evidence and memory, scoped history and context tests. | Additional role-specific scopes beyond member, administrator and private. |
+| T1 Selective sharing | Separate credentials and team, private, and named-role scopes. Evidence, memory, history and lesson feedback use the current audience. Derivation rejects broader publication. | Multiple roles per principal and per-object grants. |
 | T2 Concurrent correction | Threaded same-revision CAS test and evidence/memory write replay. | Explicit process crash between commit and reply. |
 | T3 Supersession and restriction | History includes superseded authorized revisions. Restriction removes evidence, history and active context. | More fine-grained per-role evidence policies. |
 | T4 New contender | Fresh and lower-ranked contenders, hidden documents, exact byte budget, refresh differentials and a required key that becomes available after a team publish. | Alternative ranking policies. |
 | T5 Withdrawal cascade | Recursive local withdrawal plus real QuoteMem add, provenance, forget and reconciliation with local providers. Persisted upstream job keeps local copies hidden across a failed worker and succeeds on retry. | Forced process loss during the lease and multi-worker contention testing. |
-| T6 Read boundaries | SQLite transaction snapshot, context expiration and journal-compaction fallback. | External projection epochs and policy-version upgrades. |
+| T6 Read boundaries | SQLite transaction snapshot, context expiration, journal-compaction fallback, and one full revalidation after migrating a legacy context. A role change requires a new context. | External projection epochs and configurable selection-policy upgrades. |
 | T7 Runtime interoperability | A separate stdio MCP writer changes shared state between two real Pi model requests. Pi receives exactly one current block. Stale generation rejection and adapter failure behavior are covered. | Real validation of other optional host adapters. |
 | T8 Top-K replacement | Exact cutoff reuse for later insertions and full selection fallback after a selected item is removed. | Retained candidate-buffer refill and exhaustion proof in the service. |
 | T9 Guarded writes | Completed prerequisites checked inside task commit. | General registered predicates, authorized aggregates, both concurrency orders. |
@@ -23,7 +23,7 @@ model-behavior results.
 | T15 Lost reply | Contribution replay deduplicates by operation ID; failed writes roll back. | Process or machine loss and external artifact orphan cleanup. |
 | T16 Proposal adoption | One task per proposal and authorization over source and replay. An MCP process discovers shared tasks; the HTTP path filters restricted and foreign tasks before pagination and supports claiming a visible result. | Product workflow with more hosts and roles. |
 | T17 Reusable lessons | Lesson applicability and limitations appear in context. A second task records feedback for the exact old revision. After the lesson is updated, the context changes while feedback remains versioned and access-controlled. | Broader evaluation of whether consumers correctly apply applicability criteria. |
-| T18 Receipt after restriction | Recorded task result is reauthorized before replay; covered by proposal restriction test. | More granular receipt-field masking and retention testing. |
+| T18 Receipt after restriction | Replays reauthorize task, source, exact memory revision, proposal and feedback. Role loss denies replay of a contribution containing a restricted memory. | Partial replay of visible fields and retention testing. |
 | T19 Verification reuse | Unrelated change preserves exact receipt. Request or rule change requires revalidation. A Unix operator CLI hashes real files and obtains a receipt for an exact proposal; the HTTP client publishes it and a second member reads its locator. | External CI attestation and additional stale-input interleavings. |
 
 ## Reproduce

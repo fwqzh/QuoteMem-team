@@ -1,6 +1,7 @@
 """Event-backed conservative context validation."""
 
 from .search import rank, terms
+from .visibility import scoped, visible_sql
 
 
 SCHEMA = """
@@ -110,8 +111,8 @@ def needs_selection(db, actor, context, task_id, query, selected, cutoff, requir
     ).fetchone()
     if check is None or check["checked_through"] < floor(db, actor["workspace"]):
         return True
-    # Private sources and revisions cannot feed another principal's published
-    # revisions. Task and artifact data can only affect their named section.
+    # A restricted audience cannot feed a broader audience's revisions.
+    # Task and artifact data can only affect their named section.
     events = db.execute(
         "SELECT e.kind,h.key,h.previous_revision,h.next_revision,"
         "before.assertion AS previous_assertion,after.assertion AS next_assertion,after.memory_id,"
@@ -119,11 +120,11 @@ def needs_selection(db, actor, context, task_id, query, selected, cutoff, requir
         "FROM workspace_events e LEFT JOIN memory_event_heads h ON h.seq=e.seq "
         "LEFT JOIN versions before ON before.id=h.previous_revision "
         "LEFT JOIN versions after ON after.id=h.next_revision "
-        "WHERE e.workspace=? AND e.seq>? AND ("
-        "(e.kind IN ('memory','evidence') AND (e.scope='team' OR e.owner=?)) OR "
-        "(e.kind IN ('task','artifact') AND e.task_id=?) OR "
+        "WHERE e.workspace=:workspace AND e.seq>:since AND ("
+        "(e.kind IN ('memory','evidence') AND " + visible_sql("e") + ") OR "
+        "(e.kind IN ('task','artifact') AND e.task_id=:task_id) OR "
         "e.kind NOT IN ('memory','evidence','task','artifact')) ORDER BY e.seq LIMIT 129",
-        (actor["workspace"], check["checked_through"], actor["principal"], task_id),
+        {**scoped(actor), "since": check["checked_through"], "task_id": task_id},
     ).fetchall()
     if len(events) > 128:
         return True

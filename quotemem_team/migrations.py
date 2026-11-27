@@ -3,8 +3,16 @@
 import sqlite3
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 APPLICATION_ID = 0x51544D31  # QTM1
+
+MIGRATIONS = {
+    2: """
+CREATE TABLE IF NOT EXISTS context_roles(
+    id TEXT PRIMARY KEY REFERENCES contexts(id) ON DELETE CASCADE, role TEXT NOT NULL
+);
+""",
+}
 
 
 def apply_statements(db, script):
@@ -35,9 +43,9 @@ def migrate(db, initial_schema):
             )}
             if tables and not {"members", "evidence", "contexts"} <= tables:
                 raise RuntimeError("Database is not a recognized workspace")
-        if current == 0:
-            apply_statements(db, initial_schema)
-            db.execute("PRAGMA user_version=1")
+        for version in range(current + 1, SCHEMA_VERSION + 1):
+            apply_statements(db, initial_schema if version == 1 else MIGRATIONS[version])
+            db.execute(f"PRAGMA user_version={version}")
         db.execute(f"PRAGMA application_id={APPLICATION_ID}")
         db.commit()
     except BaseException:

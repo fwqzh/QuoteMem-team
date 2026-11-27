@@ -17,6 +17,7 @@ from urllib.request import Request, urlopen
 
 from quotemem_team import journal
 from quotemem_team.__main__ import handler
+from quotemem_team.migrations import SCHEMA_VERSION
 from quotemem_team.quotemem import read_quote
 from quotemem_team.store import Problem, Store, encode
 
@@ -76,6 +77,66 @@ class WorkspaceTest(unittest.TestCase):
         self.post(new_token, route, version)
         self.post(new_token, f"evidence/{source}/read", {})
         self.post(self.alice, route, version, status=401)
+
+    def test_role_scoped_reads_and_replay_follow_current_membership(self):
+        author = self.store.member("project", "alice", "reviewer")
+        reviewer = self.store.member("project", "carol", "reviewer")
+        admin = self.store.member("project", "operator", "admin")
+        selector = {"query": "migration"}
+        unaffected = self.post(self.bob, "contexts", selector)
+        source_body = {"scope": "role:reviewer", "source": "review:1", "quote": "review details"}
+        source = self.post(author, "evidence", source_body, operation="review-evidence")
+        memory_body = {**source, "scope": "role:reviewer", "key": "migration-gate",
+                       "assertion": "migration needs review",
+                       "lesson": {"applicability": "staging only"}}
+        memory = self.post(author, "memories", memory_body, operation="review-memory")
+        evidence_route = f"evidence/{source['evidence_id']}/read"
+        history = f"memories/{memory['memory_id']}/history"
+        self.assertEqual(self.post(reviewer, evidence_route, {})["quote"], "review details")
+        self.assertEqual(self.post(reviewer, history, {})["versions"][0]["assertion"], memory_body["assertion"])
+        for token in (self.bob, admin):
+            self.post(token, evidence_route, {}, status=404)
+            self.post(token, history, {}, status=404)
+        self.post(self.bob, "evidence", source_body, status=422)
+        self.post(author, "memories", {**memory_body, "scope": "team"}, status=422)
+        self.post(author, "memories", {**memory_body, "scope": "private"}, status=422)
+        with patch.object(Store, "select", wraps=Store.select) as select:
+            delta = self.post(self.bob, f"contexts/{unaffected['context_id']}/refresh", {"generation": 1})
+            self.assertEqual(delta["order"], [])
+            select.assert_not_called()
+
+        task_id, task = self.task(author, "Review migration")
+        feedback_route = f"lessons/{memory['revision_id']}/feedback"
+        feedback = {**source, "task_id": task_id, "outcome": "needs a second pass"}
+        self.post(author, feedback_route, feedback, operation="review-feedback")
+        self.assertEqual(self.post(reviewer, feedback_route + "/read", {})["items"][0]["outcome"],
+                         feedback["outcome"])
+        delivery = {"expected_generation": task["generation"], "memories": [
+            {**memory_body, "key": "migration-task-result"},
+        ], "complete": True}
+        self.post(author, f"tasks/{task_id}/contribute", delivery, operation="review-contribution")
+        view = self.post(author, "contexts", selector)
+        self.assertEqual(len(view["items"]), 2)
+        ordinary = self.store.member("project", "alice", "member")
+        self.post(author, "identity", {}, status=401)
+        route = f"contexts/{view['context_id']}/refresh"
+        self.assertEqual(self.post(ordinary, route, {"generation": 1}, status=410),
+                         {"error": "context_role_changed"})
+        self.assertEqual(self.post(ordinary, "contexts", selector)["items"], [])
+        self.post(ordinary, evidence_route, {}, status=404)
+        self.post(ordinary, history, {}, status=404)
+        self.post(ordinary, "evidence", source_body, operation="review-evidence", status=404)
+        self.post(ordinary, "memories", memory_body, operation="review-memory", status=404)
+        self.post(ordinary, feedback_route, feedback, operation="review-feedback", status=404)
+        self.post(ordinary, f"tasks/{task_id}/contribute", delivery, operation="review-contribution", status=404)
+        self.assertEqual(self.post(ordinary, f"tasks/{task_id}/read", {})["state"], "done")
+
+        peer_view = self.post(reviewer, "contexts", selector)
+        self.post(admin, f"evidence/{source['evidence_id']}/restrict", {})
+        peer_delta = self.post(reviewer, f"contexts/{peer_view['context_id']}/refresh", {"generation": 1})
+        self.assertEqual(peer_delta["order"], [])
+        self.assertEqual(len(peer_delta["remove"]), 2)
+        self.post(reviewer, history, {}, status=404)
 
     def test_new_candidate_refresh_and_private_data(self):
         visible = self.source(self.alice)
@@ -595,13 +656,27 @@ class WorkspaceTest(unittest.TestCase):
             db.execute("PRAGMA application_id=0")
         Store(self.store.path)
         with sqlite3.connect(self.store.path) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
         selected = self.post(self.bob, "contexts", {"query": "migration"})
         self.assertEqual(selected["items"][0]["revision_id"], memory["revision_id"])
         with sqlite3.connect(self.store.path) as db:
             db.execute("PRAGMA user_version=99")
         with self.assertRaisesRegex(RuntimeError, "newer"):
             Store(self.store.path)
+
+    def test_v1_context_revalidates_before_recording_its_role(self):
+        view = self.post(self.alice, "contexts", {"query": "migration"})
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("DROP TABLE context_roles")
+            db.execute("PRAGMA user_version=1")
+        Store(self.store.path)
+        route = f"contexts/{view['context_id']}/refresh"
+        with patch.object(Store, "select", wraps=Store.select) as select:
+            self.assertEqual(self.post(self.alice, route, {"generation": 1})["order"], [])
+            select.assert_called_once()
+            select.reset_mock()
+            self.post(self.alice, route, {"generation": 1})
+            select.assert_not_called()
 
     def test_store_wont_initialize_an_unrelated_database(self):
         other = str(self.store.path) + ".external"
