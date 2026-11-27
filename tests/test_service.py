@@ -1,6 +1,7 @@
 import json
 import os
 import random
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -495,6 +496,32 @@ class WorkspaceTest(unittest.TestCase):
             with self.store.transaction(write=True) as db:
                 self.assertEqual(Store.prune_contexts(db), 1)
             self.post(self.alice, route, {"generation": 1}, status=404)
+
+    def test_schema_bootstrap_is_versioned_and_preserves_legacy_workspace(self):
+        evidence = self.source(self.alice)
+        memory = self.memory(self.alice, evidence, "legacy", "migration")
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("PRAGMA user_version=0")
+            db.execute("PRAGMA application_id=0")
+        Store(self.store.path)
+        with sqlite3.connect(self.store.path) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
+        selected = self.post(self.bob, "contexts", {"query": "migration"})
+        self.assertEqual(selected["items"][0]["revision_id"], memory["revision_id"])
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("PRAGMA user_version=99")
+        with self.assertRaisesRegex(RuntimeError, "newer"):
+            Store(self.store.path)
+
+    def test_store_wont_initialize_an_unrelated_database(self):
+        other = str(self.store.path) + ".external"
+        with sqlite3.connect(other) as db:
+            db.execute("CREATE TABLE provider_data(content TEXT)")
+        with self.assertRaisesRegex(RuntimeError, "not a recognized workspace"):
+            Store(other)
+        with sqlite3.connect(other) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 0)
+            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "delete")
 
     def test_wire_budget(self):
         self.memory(self.alice, self.source(self.alice), "migration", "migration 数据")

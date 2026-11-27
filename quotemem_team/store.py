@@ -9,6 +9,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 from . import journal
+from .migrations import migrate
 from .search import rank, selected_cutoff, terms
 from .visibility import BLOCKED_TASKS
 
@@ -123,10 +124,12 @@ class Store:
         from .verification import SCHEMA as VERIFICATION_SCHEMA
         from .workspace import SCHEMA as WORKSPACE_SCHEMA
 
-        db = sqlite3.connect(path, timeout=5)
+        db = sqlite3.connect(path, timeout=5, isolation_level=None)
         try:
-            db.executescript("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE;" + SCHEMA + WORKSPACE_SCHEMA + journal.SCHEMA
-                             + QUOTEMEM_SCHEMA + VERIFICATION_SCHEMA + LESSON_SCHEMA + "COMMIT;")
+            db.execute("PRAGMA foreign_keys=ON")
+            migrate(db, SCHEMA + WORKSPACE_SCHEMA + journal.SCHEMA
+                    + QUOTEMEM_SCHEMA + VERIFICATION_SCHEMA + LESSON_SCHEMA)
+            db.execute("PRAGMA journal_mode=WAL")
         finally:
             db.close()
 
