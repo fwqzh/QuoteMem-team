@@ -1,0 +1,11 @@
+- insert:
+    - id: quotemem-team-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: quotemem-team
+        transport: stdio
+        command: quotemem-team-mcp
+        env:
+          TEAM_URL: !!js "process.env.TEAM_URL ?? 'http://127.0.0.1:8770'"
+          TEAM_WORKSPACE: !!js "process.env.TEAM_WORKSPACE ?? ''"
+          TEAM_TOKEN: !!js "process.env.TEAM_TOKEN ?? ''"

@@ -1,9 +1,9 @@
 # QuoteMem-team
 
-A shared workspace service for evidence-backed context across independent agents. The
-initial release implements a local HTTP service backed by SQLite. Two clients can
-publish and retrieve scoped memories, detect changes to the context they were given,
-and update it using a versioned patch.
+A verifiable shared memory service for teams of agents. Team members confirm
+the memory versions their agents can retrieve, and agents can check and refresh
+their context when shared decisions or evidence change. The service runs on a
+single node backed by SQLite.
 
 ## Run the demo
 
@@ -189,9 +189,9 @@ An operator can provision a group in one transaction.
 quotemem-team --db team.sqlite3 join demo --members alice:admin bob:member --url http://127.0.0.1:8770
 ```
 
-The command prints one JSON line per participant with a new token and a DSH
-stdio MCP configuration. Give each participant only their own line through a
-private channel. The configured `quotemem-team-mcp` executable must be on the
+The command prints one JSON line per participant with a new token, a DSH
+stdio MCP configuration and the `dsh_bundle` directory. Give each participant
+only their own line through a private channel. `quotemem-team-mcp` must be on the
 participant's local PATH. A conflicting principal rolls the entire batch back.
 
 Operators can use the same room permissions through the CLI.
@@ -216,6 +216,29 @@ uses the same workspace API and offers memory, evidence withdrawal, context,
 task, proposal and lesson feedback tools. Keep
 watching and applying context changes in the host; the bridge carries tools
 over stdio and does not edit the host's model prompt.
+
+## Install in DeepSeek Harness
+
+Each participant installs this project locally so `quotemem-team-mcp` is
+available on their PATH. The team operator runs `join` and gives each person
+their own connection values.
+
+1. In DeepSeek Harness, open **Plugins** and select **Add plugin**.
+2. Select the local directory printed by `quotemem-team dsh-bundle`. This is
+   the `dsh_bundle` directory that `join` reports on the operator's installation.
+3. Set `TEAM_URL`, `TEAM_WORKSPACE`, and `TEAM_TOKEN` in the installed stdio
+   entry's environment settings. A CLI-launched profile can supply those
+   same values as environment variables. Run `workspace_identity` through
+   the MCP tools to verify the active principal.
+
+| Host | Access |
+| --- | --- |
+| DeepSeek Harness with the MCP bundle | Explicit tools for listing your rooms, recall, proposing, confirmation and withdrawal |
+| Codex and other MCP clients | Explicit tools through the stdio bridge |
+| Pi extension | Request-time refresh for a configured selector |
+
+The MCP bridge leaves prompt assembly to the host. For a declared source,
+pass `allow_declared: true` only when the user explicitly accepts it.
 
 ## Validation benchmark
 

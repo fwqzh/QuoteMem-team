@@ -5,12 +5,16 @@ import json
 import os
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import journal, lessons, rooms, verification, workspace
 from .client import WorkspaceClient
 from .quotemem import enqueue_withdrawal, read_quote, reconcile, run_withdrawals
 from .store import Problem, Store, digest, encode, text
+
+
+DSH_BUNDLE = Path(__file__).with_name("dsh_bundle").resolve()
 
 
 def handler(store):
@@ -189,6 +193,7 @@ def main():
     join.add_argument("workspace")
     join.add_argument("--members", nargs="+", required=True, metavar="PRINCIPAL:ROLE")
     join.add_argument("--url", default="http://127.0.0.1:8770")
+    commands.add_parser("dsh-bundle", help="Print this installation's DeepSeek Harness bundle directory")
     for name in ("room-create", "room-add", "room-remove", "room-list"):
         room_command = commands.add_parser(name)
         room_command.add_argument("workspace")
@@ -232,6 +237,9 @@ def main():
     serve = commands.add_parser("serve")
     serve.add_argument("--port", type=int, default=8770)
     args = cli.parse_args()
+    if args.command == "dsh-bundle":
+        print(DSH_BUNDLE)
+        return
     os.umask(0o077)
     store = Store(args.db)
     if args.command == "member":
@@ -253,7 +261,8 @@ def main():
             env = {"TEAM_URL": args.url, "TEAM_WORKSPACE": args.workspace, "TEAM_TOKEN": token}
             config = {"serverName": "quotemem-team", "transport": "stdio", "command": "quotemem-team-mcp",
                       "failOnStartupError": True, "env": env}
-            print(encode({"principal": principal, "role": role, "token": token, "mcp_config": config}))
+            print(encode({"principal": principal, "role": role, "token": token, "mcp_config": config,
+                          "dsh_bundle": str(DSH_BUNDLE)}))
     elif args.command in ("room-create", "room-add", "room-remove", "room-list"):
         try:
             with store.transaction(write=args.command != "room-list") as db:

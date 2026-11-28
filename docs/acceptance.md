@@ -65,6 +65,22 @@
   project room. Seed 742 matched full selection for all 1,100 reads, including
   14 expected audience rebuilds, with zero unauthorized outputs.
 
+## v2 P3 DeepSeek Harness MCP bundle
+
+- The Python wheel carries the manifest, configuration-only patch, icon and
+  English and Chinese metadata. `join` reports that bundle and each device's
+  connection settings. `quotemem-team dsh-bundle` finds the local installation.
+- Installed the bundle through DSH 0.2.2-rc.5 in a disposable headless profile.
+  An isolated Messages API fixture drove three independently authenticated
+  DSH sessions. Their actual tool results verified identity, a confirmed room
+  decision and its expandable source, identical failures for missing and
+  forbidden records, cascading withdrawal, and private isolation.
+- All 53 Python tests passed with DSH, Pi, Caddy and QuoteMem enabled locally.
+  The seeded replay and five-client demo also passed. Set `DSH_BIN` to the
+  installed DSH CLI to reproduce the bundle test. This run exercised the
+  CLI installation and tool flow. Desktop settings remain an independent
+  usability check.
+
 This record maps the design scenarios to the current implementation. It
 reports local software conformance and distinguishes it from deployment and
 model-behavior results.

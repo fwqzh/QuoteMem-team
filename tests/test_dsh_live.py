@@ -1,0 +1,162 @@
+"""Run the DSH MCP bundle against a local workspace and scripted Messages API."""
+
+import json
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from quotemem_team.__main__ import handler
+from quotemem_team.client import WorkspaceClient
+from quotemem_team.store import Store
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def result_content(block):
+    content = block["content"]
+    if not isinstance(content, str):
+        content = "".join(part["text"] for part in content if part["type"] == "text")
+    try:
+        return json.loads(content.removeprefix("Error: "))
+    except json.JSONDecodeError:
+        return {"fixture_tool_error": content}
+
+
+class ScriptedDshModel(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        tools = {tool["name"] for tool in body.get("tools", [])}
+        prefix = "mcp__quotemem-team__"
+        results = [result_content(block) for message in body["messages"] for block in message["content"]
+                   if isinstance(block, dict) and block["type"] == "tool_result"
+                   and block["tool_use_id"].startswith("toolu_quotemem_")]
+        plan = self.server.plan
+        requested = len(results)
+        if (requested < len(plan) and prefix + plan[requested][0] in tools
+                and not any("fixture_tool_error" in result for result in results)):
+            tool, arguments = plan[requested]
+            if callable(arguments):
+                arguments = arguments(results)
+            block = {"type": "tool_use", "id": f"toolu_quotemem_{requested}", "name": prefix + tool, "input": {}}
+            delta = {"type": "input_json_delta", "partial_json": json.dumps(arguments)}
+            reason = "tool_use"
+        else:
+            block = {"type": "text", "text": ""}
+            delta = {"type": "text_delta", "text": "Fixture finished."}
+            reason = "end_turn"
+        events = [
+            {"type": "message_start", "message": {"type": "message", "role": "assistant",
+             "content": [], "stop_reason": None, "stop_sequence": None, "id": "msg_quotemem_fixture",
+             "model": body["model"], "usage": {"input_tokens": 20, "output_tokens": 0}}},
+            {"type": "content_block_start", "index": 0, "content_block": block},
+            {"type": "content_block_delta", "index": 0, "delta": delta},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "message_delta", "delta": {"stop_reason": reason, "stop_sequence": None},
+             "usage": {"output_tokens": 8}},
+            {"type": "message_stop"},
+        ]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for event in events:
+            self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+
+
+@unittest.skipUnless(os.environ.get("DSH_BIN") and os.name == "posix",
+                     "set DSH_BIN to an installed DeepSeek Harness CLI executable")
+class LiveDshTest(unittest.TestCase):
+    def start(self, factory):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), factory)
+        worker = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        worker.start()
+        self.addCleanup(worker.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server, f"http://127.0.0.1:{server.server_port}"
+
+    def test_installed_mcp_bundle_checks_all_four_room_properties(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        database = folder / "team.sqlite3"
+        _, endpoint = self.start(handler(Store(database)))
+        model, provider = self.start(ScriptedDshModel)
+        joined = subprocess.check_output(
+            [sys.executable, "-m", "quotemem_team", "--db", str(database), "join", "demo", "--url", endpoint,
+             "--members", "alice:admin", "bob:member", "carol:member"], cwd=ROOT, text=True, timeout=10,
+        )
+        entries = {entry["principal"]: entry for entry in map(json.loads, joined.splitlines())}
+        bundle = Path(entries["alice"]["dsh_bundle"])
+
+        launcher = folder / "quotemem-team-mcp"
+        launcher.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -m quotemem_team.mcp\n")
+        launcher.chmod(0o700)
+        env = {"PATH": str(folder) + os.pathsep + os.environ["PATH"], "PYTHONPATH": str(ROOT),
+               "DSH_HOME": str(folder / "home"), "DSH_AGENTS_HOME": str(folder / "agents"),
+               "DSH_TELEMETRY_DISABLED": "1", "DEEPSEEK_API_KEY": "fixture-model-key", "DEEPSEEK_BASE_URL": provider}
+        installed = subprocess.run([os.environ["DSH_BIN"], "plugin", "--profile", "headless", "add", "--offline", bundle],
+                                   cwd=folder, env=env, text=True, capture_output=True, timeout=40)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+
+        def run(principal, *plan):
+            model.plan = (("workspace_identity", {}), *plan)
+            config = entries[principal]["mcp_config"]["env"]
+            outcome = subprocess.run([os.environ["DSH_BIN"], "--profile", "headless", "--json", "--approval-policy", "never",
+                                      "Run the isolated QuoteMem acceptance fixture."],
+                                     cwd=folder, env={**env, **config}, text=True, capture_output=True, timeout=50)
+            self.assertEqual(outcome.returncode, 0, outcome.stderr.replace(config["TEAM_TOKEN"], "[redacted]"))
+            events = [json.loads(line) for line in outcome.stdout.splitlines()]
+            tool_events = [event for event in events if event["type"] == "tool_result"]
+            self.assertEqual(len(tool_events), len(model.plan), tool_events)
+            result = [result_content({"content": event["result"]}) for event in tool_events]
+            self.assertEqual(result[0]["principal"], principal)
+            return result[1:]
+
+        alice = WorkspaceClient(endpoint, "demo", entries["alice"]["token"])
+        alice.post("rooms", {"room_id": "backend"})
+        alice.post("rooms/backend/members", {"principal": "bob", "role": "member"})
+        scope = "room:backend"
+        quote = {"scope": scope, "quote": "Migration ready", "source": "fixture:source", "evidence_mode": "quote"}
+        proposal = {"scope": scope, "key": "migration", "assertion": "migration approved",
+                    "kind": "decision", "allow_declared": True}
+        evidence, root, accepted, derived, _ = run(
+            "alice", ("evidence_register", quote),
+            ("memory_publish", lambda result: {**proposal, "evidence_id": result[1]["evidence_id"]}),
+            ("memory_confirm", lambda result: {"revision_id": result[2]["revision_id"]}),
+            ("memory_publish", lambda result: {**proposal, "key": "migration-review", "evidence_id": result[1]["evidence_id"],
+                                               "depends_on": [result[2]["revision_id"]]}),
+            ("memory_confirm", lambda result: {"revision_id": result[4]["revision_id"]}),
+        )
+        self.assertEqual((root["state"], accepted["state"]), ("proposed", "confirmed"))
+        query = {"query": "migration"}
+        view, source = run("bob", ("context_build", query), ("evidence_read", evidence))
+        shared = {root["revision_id"], derived["revision_id"]}
+        self.assertEqual({item["revision_id"] for item in view["items"]}, shared)
+        self.assertEqual(source["quote"], quote["quote"])
+
+        hidden, history, proof, missing = run("carol", ("context_build", query),
+                                             ("memory_history", {"memory_id": root["memory_id"]}),
+                                             ("evidence_read", evidence),
+                                             ("evidence_read", {"evidence_id": "0" * 32}))
+        self.assertEqual(hidden["items"], [])
+        self.assertEqual(history, proof)
+        self.assertEqual(proof, missing)
+        self.assertEqual(missing, {"error": "not_found"})
+
+        private_source = alice.post("evidence", {"quote": "PRIVATE_NOTE", "source": "fixture:private"})
+        private = alice.post("memories", {**private_source, "key": "migration-private", "assertion": "migration PRIVATE_NOTE"})
+        run("alice", ("memory_withdraw", {"revision_id": root["revision_id"]}))
+        refreshed, private_history = run("bob", ("context_refresh", {"context_id": view["context_id"],
+                                                                    "generation": view["generation"]}),
+                                         ("memory_history", {"memory_id": private["memory_id"]}))
+        self.assertEqual(set(refreshed["remove"]), shared)
+        self.assertEqual(refreshed["order"], [])
+        self.assertEqual(private_history, missing)

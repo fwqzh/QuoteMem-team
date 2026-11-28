@@ -96,6 +96,9 @@ class WorkspaceTest(unittest.TestCase):
         succeeded = subprocess.run(command + ["new:member"], check=True, capture_output=True, text=True, timeout=5)
         entry = json.loads(succeeded.stdout)
         config = entry["mcp_config"]
+        bundle = Path(entry["dsh_bundle"])
+        manifest = json.loads((bundle / "package.json").read_text())
+        self.assertTrue((bundle / manifest["dsh"]["bundle"]["patch"]).is_file())
         self.assertEqual((config["transport"], config["serverName"]), ("stdio", "quotemem-team"))
         env = config["env"]
         self.assertTrue(entry["token"] == env["TEAM_TOKEN"])

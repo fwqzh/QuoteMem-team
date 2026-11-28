@@ -16,3 +16,6 @@ quotemem-team-mcp = "quotemem_team.mcp:main"
 
 [tool.setuptools.packages.find]
 include = ["quotemem_team*"]
+
+[tool.setuptools.package-data]
+quotemem_team = ["dsh_bundle/*.json", "dsh_bundle/*.yml", "dsh_bundle/*.svg", "dsh_bundle/locale/*.json"]
