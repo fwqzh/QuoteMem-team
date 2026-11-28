@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 from uuid import uuid4
 
-from . import journal, rooms, sharing
+from . import delivery, journal, rooms, sharing
 from .migrations import migrate
 from .search import rank, selected_cutoff, terms
 from .visibility import BLOCKED_TASKS, permits_derivation, role_scope, scoped, visible_sql
@@ -496,7 +496,7 @@ class Store:
         return {"memory_id": row["memory_id"], "revision_id": revision, "state": state}
 
     @staticmethod
-    def select(db, actor, query, budget, task_id=None, max_items=None, required_keys=()):
+    def select(db, actor, query, budget, task_id=None, max_items=None, required_keys=(), shared_only=False):
         rows = db.execute(
             INVALID_REVISIONS +
             "SELECT m.id AS memory_id,m.key,m.scope,v.id AS revision_id,v.assertion,"
@@ -508,9 +508,9 @@ class Store:
             "l.applicability,l.limitations FROM memories m "
             "JOIN versions v ON v.id=m.current JOIN evidence e ON e.id=v.evidence_id "
             "LEFT JOIN lesson_specs l ON l.revision_id=v.id "
-            "WHERE m.workspace=:workspace AND " + visible_sql("m") +
+            "WHERE m.workspace=:workspace AND (NOT :shared_only OR m.scope<>'private') AND " + visible_sql("m") +
             " AND v.id NOT IN (SELECT id FROM invalid)",
-            scoped(actor),
+            {**scoped(actor), "shared_only": shared_only},
         )
         query_terms = terms(query)
         required = {
@@ -523,7 +523,8 @@ class Store:
             if row["scope"] == "team" and row["key"] in required:
                 required[row["key"]] = {"kind": "required_memory", **context_memory(row)}
                 continue
-            position = rank(query_terms, row["key"], row["memory_id"], row["assertion"])
+            position = rank(query_terms, row["key"], row["memory_id"], row["assertion"],
+                            decision_fallback=shared_only and row["memory_kind"] == "decision")
             if position is not None:
                 ranked.append((position, row))
         items = []
@@ -567,11 +568,15 @@ class Store:
         if not isinstance(keys, list) or len(keys) > 20:
             raise Problem(422, "invalid_required_keys")
         keys = list(dict.fromkeys(text(key, 120) for key in keys))
-        items = cls.select(db, actor, query, budget, task_id, limit, keys)
+        shared_only = body.get("shared_only", False)
+        if type(shared_only) is not bool:
+            raise Problem(422, "invalid_shared_selector")
+        items = cls.select(db, actor, query, budget, task_id, limit, keys, shared_only)
         db.execute(
-            "INSERT INTO contexts VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO contexts(id,workspace,owner,query,budget,generation,fingerprint,revision_ids,shared_only) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
             (ref, actor["workspace"], actor["principal"], query, budget, 1, digest(items),
-             encode([item["revision_id"] for item in items])),
+             encode([item["revision_id"] for item in items]), shared_only),
         )
         if task_id is not None:
             db.execute("INSERT INTO context_tasks VALUES (?,?)", (ref, task_id))
@@ -579,12 +584,13 @@ class Store:
             db.execute("INSERT INTO context_required_keys VALUES (?,?)", (ref, encode(keys)))
         if limit is not None:
             db.execute("INSERT INTO context_rank_limits VALUES (?,?,?)",
-                       (ref, limit, encode(selected_cutoff(query, items, limit))))
+                       (ref, limit, encode(selected_cutoff(query, items, limit, shared_only))))
         expires = time.time() + retention
         db.execute("INSERT INTO context_expiry VALUES (?,?)", (ref, expires))
         db.execute("INSERT INTO context_audience VALUES (?,?,?)",
                    (ref, actor["role"], digest(rooms.audience(db, actor))))
         journal.record_check(db, ref, journal.watermark(db, actor["workspace"]))
+        delivery.record(db, actor, ref, 1, items)
         return {"context_id": ref, "generation": 1, "items": items, "expires_at": expires}
 
     @classmethod
@@ -620,15 +626,16 @@ class Store:
         required_keys = json.loads(key_row["keys"]) if key_row else []
         previous_order = json.loads(context["revision_ids"])
         previous = set(previous_order)
+        shared_only = bool(context["shared_only"])
         if not journal.needs_selection(
-            db, actor, ref, task_id, context["query"], previous, cutoff, required_keys,
+            db, actor, ref, task_id, context["query"], previous, cutoff, required_keys, shared_only,
         ):
             if not refresh:
                 return {"context_id": ref, "generation": generation, "status": "valid"}
             journal.record_check(db, ref, journal.watermark(db, actor["workspace"]))
             return {"context_id": ref, "base_generation": generation, "generation": generation,
                     "remove": [], "upsert": [], "order": previous_order}
-        items = cls.select(db, actor, context["query"], context["budget"], task_id, limit, required_keys)
+        items = cls.select(db, actor, context["query"], context["budget"], task_id, limit, required_keys, shared_only)
         fingerprint = digest(items)
         changed = fingerprint != context["fingerprint"]
         if not refresh:
@@ -642,12 +649,14 @@ class Store:
             )
         if ranking is not None:
             db.execute("UPDATE context_rank_limits SET cutoff=? WHERE context_id=?",
-                       (encode(selected_cutoff(context["query"], items, limit)), ref))
+                       (encode(selected_cutoff(context["query"], items, limit, shared_only)), ref))
         journal.record_check(db, ref, journal.watermark(db, actor["workspace"]))
+        upsert = [item for item in items if item["revision_id"] not in previous]
+        delivery.record(db, actor, ref, generation + int(changed), upsert)
         return {"context_id": ref, "base_generation": generation,
                 "generation": generation + int(changed),
                 "remove": sorted(previous - set(revisions)),
-                "upsert": [item for item in items if item["revision_id"] not in previous],
+                "upsert": upsert,
                 "order": revisions}
 
     def validate(self, workspace, authorization, ref, body):

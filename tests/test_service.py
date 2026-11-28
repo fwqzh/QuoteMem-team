@@ -18,7 +18,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from quotemem_team import journal, rooms, sharing
+from quotemem_team import delivery, journal, rooms, sharing
 from quotemem_team.__main__ import handler
 from quotemem_team.client import apply_context_patch
 from quotemem_team.migrations import SCHEMA_VERSION, apply_statements
@@ -208,6 +208,28 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(self.post(self.alice, f"memories/{first['revision_id']}/confirm", {}, status=409),
                          {"error": "revision_conflict"})
         self.assertEqual(self.post(self.bob, "contexts", {"query": "migration"})["items"], [])
+
+    def test_context_delivery_audit_only_exposes_owned_shared_versions(self):
+        shared = self.memory(self.alice, self.source(self.alice), "decision", "migration room DECISION")
+        personal = self.memory(self.bob, self.source(self.bob, "private"), "secret", "migration PERSONAL", scope="private")
+        scope = {"query": "migration", "shared_only": True}
+        view = self.post(self.bob, "contexts", scope)
+        self.assertEqual([item["revision_id"] for item in view["items"]], [shared["revision_id"]])
+        self.memory(self.bob, self.source(self.bob, "private"), "another", "migration NEW PRIVATE", scope="private")
+        delta = self.post(self.bob, f"contexts/{view['context_id']}/refresh", {"generation": 1})
+        self.assertEqual((delta["generation"], delta["upsert"]), (1, []))
+        own = self.post(self.alice, "memories/mine", {})["items"]
+        self.assertEqual([item["revision_id"] for item in own], [shared["revision_id"]])
+        route = f"memories/{shared['revision_id']}/readers"
+        reader = self.post(self.alice, route, {})["items"][0]
+        self.assertEqual((reader["principal"], reader["context_id"], reader["generation"]),
+                         ("bob", view["context_id"], 1))
+        self.assertEqual(self.post(self.bob, route, {}, status=404),
+                         self.post(self.bob, f"memories/{personal['revision_id']}/readers", {}, status=404))
+        self.post(self.alice, f"memories/{shared['revision_id']}/withdraw", {})
+        record = self.post(self.alice, "memories/mine", {})["items"][0]
+        self.assertEqual((record["state"], record["assertion"]), ("withdrawn", None))
+        self.assertEqual(len(self.post(self.alice, route, {})["items"]), 1)
 
     def test_role_scoped_reads_and_replay_follow_current_membership(self):
         author = self.store.member("project", "alice", "reviewer")
@@ -1097,6 +1119,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         apply_statements(db, journal.SCHEMA)
 
     def restore_v6_sharing(self, db):
+        db.execute("DROP TABLE context_deliveries")
+        db.execute("ALTER TABLE contexts DROP COLUMN shared_only")
         db.execute("DROP TRIGGER confirmed_current_version")
         db.execute("DROP TRIGGER withdraw_copied_evidence")
         db.execute("DROP INDEX copied_evidence_source")
@@ -1169,6 +1193,23 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         self.post(self.bob, f"contexts/{view['context_id']}/refresh", {"generation": 1}, status=410)
         rebuilt = self.post(self.bob, "contexts", {"query": "migration"})
         self.assertEqual(rebuilt["items"][0]["revision_id"], legacy["revision_id"])
+
+    def test_delivery_migration_rolls_back_and_keeps_legacy_contexts(self):
+        version = self.memory(self.alice, self.source(self.alice), "migration", "migration approved")
+        view = self.post(self.bob, "contexts", {"query": "migration"})
+        with self.store.transaction(write=True) as db:
+            db.execute("DROP TABLE context_deliveries")
+            db.execute("ALTER TABLE contexts DROP COLUMN shared_only")
+            db.execute("PRAGMA user_version=7")
+        with patch("quotemem_team.migrations.MIGRATIONS", {8: delivery.MIGRATION + "INVALID;\n"}):
+            with self.assertRaises(sqlite3.OperationalError):
+                Store(self.store.path)
+        with self.store.transaction() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 7)
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='context_deliveries'").fetchone())
+        Store(self.store.path)
+        route = f"contexts/{view['context_id']}/refresh"
+        self.assertEqual(self.post(self.bob, route, {"generation": 1})["order"], [version["revision_id"]])
 
     def test_schema_bootstrap_is_versioned_and_preserves_legacy_workspace(self):
         evidence = self.source(self.alice)

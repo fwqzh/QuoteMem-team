@@ -35,8 +35,10 @@ class ScriptedDshModel(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if hasattr(self.server, "requests"):
+            self.server.requests.append(body)
         tools = {tool["name"] for tool in body.get("tools", [])}
-        prefix = "mcp__quotemem-team__"
+        prefix = getattr(self.server, "tool_prefix", "mcp__quotemem-team__")
         results = [result_content(block) for message in body["messages"] for block in message["content"]
                    if isinstance(block, dict) and block["type"] == "tool_result"
                    and block["tool_use_id"].startswith("toolu_quotemem_")]
@@ -44,6 +46,8 @@ class ScriptedDshModel(BaseHTTPRequestHandler):
         requested = len(results)
         if (requested < len(plan) and prefix + plan[requested][0] in tools
                 and not any("fixture_tool_error" in result for result in results)):
+            if hasattr(self.server, "before_tool"):
+                self.server.before_tool()
             tool, arguments = plan[requested]
             if callable(arguments):
                 arguments = arguments(results)
@@ -52,7 +56,8 @@ class ScriptedDshModel(BaseHTTPRequestHandler):
             reason = "tool_use"
         else:
             block = {"type": "text", "text": ""}
-            delta = {"type": "text_delta", "text": "Fixture finished."}
+            answer = self.server.answer(body) if hasattr(self.server, "answer") else "Fixture finished."
+            delta = {"type": "text_delta", "text": answer}
             reason = "end_turn"
         events = [
             {"type": "message_start", "message": {"type": "message", "role": "assistant",
@@ -160,3 +165,71 @@ class LiveDshTest(unittest.TestCase):
         self.assertEqual(set(refreshed["remove"]), shared)
         self.assertEqual(refreshed["order"], [])
         self.assertEqual(private_history, missing)
+
+    def test_native_bundle_replaces_shared_context_in_the_model_request(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        store = Store(folder / "team.sqlite3")
+        author = store.member("demo", "alice", "admin")
+        recipient = store.member("demo", "bob", "member")
+        _, endpoint = self.start(handler(store))
+        model, provider = self.start(ScriptedDshModel)
+        model.plan = ()
+        model.requests = []
+        marker = "FREEZE_GATEWAY_BUILD"
+        model.answer = lambda body: ("Freeze the gateway build." if marker in json.dumps(body["messages"])
+                                     else "No current decision.")
+        client = WorkspaceClient(endpoint, "demo", author)
+        client.post("rooms", {"room_id": "backend"})
+        client.post("rooms/backend/members", {"principal": "bob", "role": "member"})
+        evidence = client.post("evidence", {"scope": "room:backend", "source": "native:local", "quote": marker})
+        proposed = client.post("memories", {**evidence, "scope": "room:backend", "key": "gateway-freeze", "kind": "decision",
+                                            "assertion": marker, "allow_declared": True})
+        revision = proposed["revision_id"]
+        client.post(f"memories/{revision}/confirm", {})
+        bob = WorkspaceClient(endpoint, "demo", recipient)
+        private = bob.post("evidence", {"source": "native:private", "quote": "PRIVATE_MARKER"})
+        bob.post("memories", {**private, "key": "private", "assertion": "PRIVATE_MARKER"})
+        env = {"PATH": os.environ["PATH"], "DSH_HOME": str(folder / "home"), "DSH_AGENTS_HOME": str(folder / "agents"),
+               "DSH_TELEMETRY_DISABLED": "1", "DEEPSEEK_API_KEY": "fixture-model-key", "DEEPSEEK_BASE_URL": provider,
+               "TEAM_URL": endpoint, "TEAM_WORKSPACE": "demo", "TEAM_TOKEN": recipient}
+
+        def dsh(*arguments):
+            process = subprocess.run([os.environ["DSH_BIN"], *arguments], cwd=folder, env=env, text=True,
+                                     capture_output=True, timeout=40)
+            self.assertEqual(process.returncode, 0, process.stderr.replace(recipient, "[redacted]"))
+            return process.stdout
+
+        bundle = ROOT / "quotemem_team/dsh_native"
+        dsh("plugin", "--profile", "headless", "add", "--offline", bundle)
+        query = "团队现在定了什么？"
+        first = [json.loads(line) for line in dsh("--profile", "headless", "--json", query).splitlines()]
+        self.assertEqual(first[-1]["text"], "Freeze the gateway build.")
+        self.assertFalse(any(event["type"] == "tool_call" for event in first))
+        client.post(f"memories/{revision}/withdraw", {})
+        session = first[0]["sessionId"]
+        second = [json.loads(line) for line in dsh("--profile", "headless", "--json", "--session-id", session, query).splitlines()]
+        self.assertEqual(second[-1]["text"], "No current decision.")
+        native = [body for body in model.requests if any(tool["name"] == "memory_context" for tool in body.get("tools", []))]
+        self.assertEqual(len(native), 2)
+        wire = [json.dumps(body["messages"], ensure_ascii=False) for body in native]
+        self.assertEqual([payload.count("[QuoteMem-team shared memory]") for payload in wire], [1, 1])
+        self.assertEqual([marker in payload for payload in wire], [True, False])
+        self.assertFalse(any("PRIVATE_MARKER" in payload for payload in wire))
+        audit = client.post(f"memories/{revision}/readers", {})["items"]
+        self.assertEqual([receipt["principal"] for receipt in audit], ["bob"])
+
+        second_marker = "MOVE_TO_CANARY_CLUSTER"
+        replacement = client.post("memories", {**evidence, "scope": "room:backend", "key": "gateway-canary",
+                                               "assertion": second_marker, "kind": "decision", "allow_declared": True})
+        replacement_id = replacement["revision_id"]
+        client.post(f"memories/{replacement_id}/confirm", {})
+        model.requests.clear()
+        model.tool_prefix = ""
+        model.plan = (("memory_context", {"query": query}),)
+        model.before_tool = lambda: client.post(f"memories/{replacement_id}/withdraw", {})
+        continuing = [json.loads(line) for line in dsh("--profile", "headless", "--json", query).splitlines()]
+        self.assertEqual(sum(event["type"] == "tool_call" for event in continuing), 1)
+        within_turn = [json.dumps(request["messages"]) for request in model.requests
+                       if any(tool["name"] == "memory_context" for tool in request.get("tools", []))]
+        self.assertEqual([second_marker in payload for payload in within_turn], [True, False])
+        self.assertTrue(all(payload.count("[QuoteMem-team shared memory]") == 1 for payload in within_turn))

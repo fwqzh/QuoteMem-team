@@ -137,7 +137,7 @@ def selected_evidence(db, selected):
     )}
 
 
-def needs_selection(db, actor, context, task_id, query, selected, cutoff, required_keys):
+def needs_selection(db, actor, context, task_id, query, selected, cutoff, required_keys, shared_only=False):
     check = db.execute(
         "SELECT checked_through FROM context_checks WHERE context_id=?", (context,)
     ).fetchone()
@@ -150,17 +150,18 @@ def needs_selection(db, actor, context, task_id, query, selected, cutoff, requir
         "EXISTS(SELECT 1 FROM problem_proposals p WHERE p.workspace=e.workspace "
         "AND p.evidence_id=e.evidence_id AND p.task_id IS NOT NULL) AS task_lineage,"
         "before.assertion AS previous_assertion,after.assertion AS next_assertion,after.memory_id,"
+        "before.kind AS previous_kind,after.kind AS next_kind,"
         "EXISTS(SELECT 1 FROM version_dependencies WHERE parent=h.previous_revision) AS has_dependents "
         "FROM workspace_events e LEFT JOIN memory_event_heads h ON h.seq=e.seq "
         "LEFT JOIN versions before ON before.id=h.previous_revision "
         "LEFT JOIN versions after ON after.id=h.next_revision "
         "WHERE e.workspace=:workspace AND e.seq>:since AND ("
-        "(e.kind IN ('memory','evidence') AND " + visible_sql("e") + ") OR "
+        "(e.kind IN ('memory','evidence') AND (NOT :shared_only OR e.scope<>'private') AND " + visible_sql("e") + ") OR "
         "(e.kind IN ('task','artifact') AND e.task_id=:task_id) OR "
         "e.kind NOT IN ('memory','evidence','task','artifact','room_created','audience_changed',"
         "'memory_proposed','memory_withdrawn')) "
         "ORDER BY e.seq LIMIT 129",
-        {**scoped(actor), "since": check["checked_through"], "task_id": task_id},
+        {**scoped(actor), "since": check["checked_through"], "task_id": task_id, "shared_only": shared_only},
     ).fetchall()
     if len(events) > 128:
         return True
@@ -183,12 +184,14 @@ def needs_selection(db, actor, context, task_id, query, selected, cutoff, requir
             return True
         if event["key"] in required_keys or event["previous_revision"] in selected:
             return True
-        new_rank = rank(query_terms, event["key"], event["memory_id"], event["next_assertion"])
+        new_rank = rank(query_terms, event["key"], event["memory_id"], event["next_assertion"],
+                        decision_fallback=shared_only and event["next_kind"] == "decision")
         # If the view hit its item cap, a strictly later eligible contender
         # cannot alter any of the earlier byte-budget choices.
         if new_rank is not None and (cutoff is None or new_rank <= cutoff):
             return True
         if cutoff is None and event["previous_assertion"] is not None:
-            if rank(query_terms, event["key"], event["memory_id"], event["previous_assertion"]):
+            if rank(query_terms, event["key"], event["memory_id"], event["previous_assertion"],
+                    decision_fallback=shared_only and event["previous_kind"] == "decision"):
                 return True
     return False

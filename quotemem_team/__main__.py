@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import journal, lessons, rooms, verification, workspace
+from . import delivery, journal, lessons, rooms, verification, workspace
 from .client import WorkspaceClient
 from .quotemem import enqueue_withdrawal, read_quote, reconcile, run_withdrawals
 from .store import Problem, Store, digest, encode, text
@@ -59,7 +59,8 @@ def handler(store):
                 if len(route) == 3 and route[0] == "contexts" and route[-1] == "validate":
                     self.reply(200, store.validate(parts[2], authorization, route[1], body))
                     return
-                with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history", "list", "identity"}) as db:
+                with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history", "list",
+                                                                "identity", "mine", "readers"}) as db:
                     actor = store.authenticate(db, parts[2], authorization)
                     if route in (["evidence"], ["memories"], ["tasks"], ["proposals"]) or route[-1] in {"claim", "contribute", "adopt", "feedback"}:
                         result = self.publish_once(db, actor, route, body)
@@ -137,6 +138,13 @@ def dispatch(store, db, actor, route, body):
             return store.restrict_evidence(db, actor, ref)
         case ["memories", ref, "history"]:
             return store.history(db, actor, ref)
+        case ["memories", "mine"]:
+            limit = body.get("limit", 50)
+            if type(limit) is not int or not 1 <= limit <= 100:
+                raise Problem(422, "invalid_limit")
+            return delivery.own_shared(db, actor, limit)
+        case ["memories", ref, "readers"]:
+            return delivery.readers(db, actor, ref)
         case ["memories", ref, "confirm" | "withdraw" as action]:
             return store.manage_version(db, actor, ref, confirm=action == "confirm")
         case ["evidence", ref, "withdraw"]:
@@ -193,7 +201,8 @@ def main():
     join.add_argument("workspace")
     join.add_argument("--members", nargs="+", required=True, metavar="PRINCIPAL:ROLE")
     join.add_argument("--url", default="http://127.0.0.1:8770")
-    commands.add_parser("dsh-bundle", help="Print this installation's DeepSeek Harness bundle directory")
+    dsh = commands.add_parser("dsh-bundle", help="Print this installation's DeepSeek Harness bundle directory")
+    dsh.add_argument("--native", action="store_true", help="Print the native request-time integration")
     for name in ("room-create", "room-add", "room-remove", "room-list"):
         room_command = commands.add_parser(name)
         room_command.add_argument("workspace")
@@ -238,7 +247,7 @@ def main():
     serve.add_argument("--port", type=int, default=8770)
     args = cli.parse_args()
     if args.command == "dsh-bundle":
-        print(DSH_BUNDLE)
+        print(DSH_BUNDLE.with_name("dsh_native") if args.native else DSH_BUNDLE)
         return
     os.umask(0o077)
     store = Store(args.db)

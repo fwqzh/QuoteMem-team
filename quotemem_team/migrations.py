@@ -2,12 +2,13 @@
 
 import sqlite3
 
+from .delivery import MIGRATION as DELIVERY_MIGRATION
 from .journal import EVIDENCE_EVENT_MIGRATION
 from .rooms import MIGRATION as ROOM_MIGRATION
 from .sharing import MIGRATION as SHARING_MIGRATION
 
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -30,6 +31,7 @@ CREATE INDEX IF NOT EXISTS task_labels_lookup ON task_labels(workspace,label,tas
     5: EVIDENCE_EVENT_MIGRATION,
     6: ROOM_MIGRATION,
     7: SHARING_MIGRATION,
+    8: DELIVERY_MIGRATION,
 }
 
 
@@ -55,6 +57,8 @@ def migrate(db, initial_schema):
         current = db.execute("PRAGMA user_version").fetchone()[0]
         if current > SCHEMA_VERSION:
             raise RuntimeError(f"Workspace schema {current} is newer than this service")
+        if current >= 5 and "evidence_id" not in {row[1] for row in db.execute("PRAGMA table_info(workspace_events)")}:
+            raise RuntimeError("Workspace database belongs to a different schema branch")
         if identity == 0:
             tables = {row[0] for row in db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"

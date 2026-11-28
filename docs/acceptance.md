@@ -81,6 +81,34 @@
   CLI installation and tool flow. Desktop settings remain an independent
   usability check.
 
+## v2 P4 DeepSeek Harness native bundle
+
+- Real DSH 0.2.2-rc.5 sent a new session's shared decision to the scripted
+  model without a tool call. The matching provider request contained exactly
+  one managed shared block. The next request on the same session after
+  withdrawal omitted the old decision. A separate tool-loop check exercised
+  withdrawal between two requests in the same turn.
+- `agent/pre-step` prepares the query and scoped view. The LLM stream hook
+  replaces only this plugin's shared data on the outgoing request. Tests keep
+  the personal QuoteMem message source and unrelated runtime sections. The
+  shared-only selector stays bound to the context and rejects stale patches.
+- The real DSH Web composer slot displayed a pending and confirmed version.
+  The author opened a recipient's delivery record, confirmed the pending
+  version, and withdrew the confirmed one. The panel uses the Host's command
+  channel, whose responses also appear in the author's conversation. The
+  authority for delivery history is the SQLite `context_id` and generation.
+- Full selection matched 2,640 replay results across seeds 742 and 3619,
+  including 42 audience rebuilds and the decision fallback selector. No
+  unauthorized results or freshness misses appeared. All 56 Python tests
+  ran with live DSH, Pi, Caddy and QuoteMem. Three Node tests passed.
+- Both bundles and their metadata were verified from a clean wheel install.
+  The delivery migration rolls back its table and selector changes together.
+  A database created by the original `97236b0` service upgraded to schema 8
+  with both member credentials, valid foreign keys and private isolation.
+- Warm validation p50 was 0.823 ms with zero unrelated events and 0.826 ms
+  after 130, a 0.4% increase. The 130-event read-only control took 1.802 ms.
+  Each value is the median of 150 local checks after catch-up.
+
 This record maps the design scenarios to the current implementation. It
 reports local software conformance and distinguishes it from deployment and
 model-behavior results.

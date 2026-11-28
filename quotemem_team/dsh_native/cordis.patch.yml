@@ -1,0 +1,7 @@
+- insert:
+    - id: quotemem-team-native
+      name: '@local/quotemem-team-native'
+      config:
+        TEAM_URL: !!js "process.env.TEAM_URL ?? 'http://127.0.0.1:8770'"
+        TEAM_WORKSPACE: !!js "process.env.TEAM_WORKSPACE ?? ''"
+        TEAM_TOKEN: !!js "process.env.TEAM_TOKEN ?? ''"

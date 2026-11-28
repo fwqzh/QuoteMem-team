@@ -31,6 +31,7 @@ READERS = [
     (principal("bob"), {"query": "release", "required_keys": ["decision"], "max_items": 2}),
     (principal("carol"), {"query": "approval", "budget_bytes": 750, "max_items": 2}),
     (principal("carol"), {"query": "never written", "max_items": 1}),
+    (principal("bob"), {"query": "team decisions now", "max_items": 4, "shared_only": True}),
 ]
 
 
@@ -55,6 +56,7 @@ class Workload:
         result = self.store.publish(db, actor, {
             "scope": scope, "key": key, "assertion": assertion, "evidence_id": source,
             "expected_revision_id": revision, "allow_declared": True,
+            "kind": "decision" if len(self.sources) % 5 == 0 else "observation",
         }, propose_shared=True)
         revision = result["revision_id"]
         if result.get("state") == "proposed":
@@ -139,6 +141,7 @@ def replay(seed, rounds):
                     expected = Store.select(
                         db, actor, selector["query"], selector.get("budget_bytes", 4096),
                         max_items=selector.get("max_items"), required_keys=selector.get("required_keys", ()),
+                        shared_only=selector.get("shared_only", False),
                     )
                     oracle_ms.append((time.perf_counter_ns() - start) / 1e6)
                     prior = store.selections
@@ -179,6 +182,8 @@ def replay(seed, rounds):
                                  if owner != actor["principal"]}
                     if actor["principal"] not in workload.room_readers:
                         forbidden.update(workload.room_versions)
+                    if selector.get("shared_only"):
+                        forbidden.update(workload.restricted_versions)
                     if forbidden:
                         checks["reads_with_forbidden_revisions"] += 1
                         checks["unauthorized_outputs"] += bool(forbidden & by_id.keys())

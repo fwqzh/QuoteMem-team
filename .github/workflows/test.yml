@@ -14,4 +14,4 @@ jobs:
           node-version: '22'
       - run: npm install --prefix "$RUNNER_TEMP/pi" --no-audit --no-fund @earendil-works/pi-coding-agent@1.6.1
       - run: PI_BIN="$RUNNER_TEMP/pi/node_modules/.bin/pi" python3 -m unittest discover -s tests -p test_pi_live.py -v
-      - run: node --test adapters/pi/test.mjs
+      - run: node --test adapters/pi/test.mjs tests/dsh_native.test.mjs

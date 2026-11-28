@@ -57,7 +57,9 @@ Send `Authorization: Bearer <member-token>` and JSON to
 | `/memories` | Writes a private version or proposes a shared version. Pass `key`, `scope`, `kind`, and either an `evidence_id` and `assertion` or an owned `source_revision_id`. Use `expected_revision_id` to replace a current version. |
 | `/memories/{revision_id}/confirm` | The author or an authorized administrator confirms the exact proposed version. |
 | `/memories/{revision_id}/withdraw` | The author or an authorized administrator withdraws the exact version. Dependent memories become unavailable. |
-| `/contexts` | `query`, optional `max_items`, `budget_bytes`, `required_keys` and `ttl_seconds`. Required keys resolve team-visible memory and preserve an explicit unavailable slot. Returns items and a context generation. The budget covers the canonical JSON items array. |
+| `/memories/mine` | Lists the caller's shared versions and their states. |
+| `/memories/{revision_id}/readers` | The version author can look up authorized context deliveries by principal, `context_id` and `generation`. |
+| `/contexts` | `query`, optional `max_items`, `budget_bytes`, `required_keys`, `ttl_seconds` and `shared_only`. Shared-only selection excludes private memories and can include confirmed decisions after lexical matches. Required keys resolve team-visible memory and preserve an explicit unavailable slot. Returns items and a context generation. The budget covers the canonical JSON items array. |
 | `/contexts/{id}/validate` | `generation`. Reports whether recomputing the same authorized view changes its output. |
 | `/contexts/{id}/refresh` | `generation`. Returns `base_generation`, new `generation`, `remove`, `upsert` and `order`. Apply removals and upserts by revision ID, then use the returned order. If the base generation is stale, rebuild the context. |
 | `/evidence/{id}/read` | Empty JSON object. Returns a currently readable source binding. |
@@ -233,12 +235,28 @@ their own connection values.
 
 | Host | Access |
 | --- | --- |
+| DeepSeek Harness with the native bundle | Request-time shared recall, explicit native tools and an author panel |
 | DeepSeek Harness with the MCP bundle | Explicit tools for listing your rooms, recall, proposing, confirmation and withdrawal |
 | Codex and other MCP clients | Explicit tools through the stdio bridge |
 | Pi extension | Request-time refresh for a configured selector |
 
 The MCP bridge leaves prompt assembly to the host. For a declared source,
 pass `allow_declared: true` only when the user explicitly accepts it.
+
+### Automatic recall and shared memory panel
+
+Select the directory from `quotemem-team dsh-bundle --native` in **Add plugin**
+and set the same three connection values. In an active conversation, open
+**Shared memory** under the composer to review proposals, confirm a version,
+see context deliveries, or withdraw it. The `memory_share` tool creates the
+proposal. `memory_confirm` guides the author to confirm that exact revision in
+the panel. `memory_context` runs an explicit lookup.
+
+The native integration selects shared memory from the latest user request and
+refreshes its own block before the provider call. It keeps the personal
+QuoteMem message source intact. The author panel shows which context responses
+included a version. A delivery record tracks the server response, and an
+earlier reply can still contain material that was available when it was made.
 
 ## Validation benchmark
 
