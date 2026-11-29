@@ -4,11 +4,12 @@ import sqlite3
 
 from .delivery import MIGRATION as DELIVERY_MIGRATION
 from .journal import EVIDENCE_EVENT_MIGRATION
+from .positioning import MIGRATION as POSITION_MIGRATION
 from .rooms import MIGRATION as ROOM_MIGRATION
 from .sharing import MIGRATION as SHARING_MIGRATION
 
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -32,6 +33,7 @@ CREATE INDEX IF NOT EXISTS task_labels_lookup ON task_labels(workspace,label,tas
     6: ROOM_MIGRATION,
     7: SHARING_MIGRATION,
     8: DELIVERY_MIGRATION,
+    9: POSITION_MIGRATION,
 }
 
 

@@ -216,11 +216,28 @@ class Store:
 
     def revoke_member(self, workspace, principal):
         with self.transaction(write=True) as db:
-            return bool(db.execute(
+            revoked = db.execute(
                 "UPDATE members SET token_hash=NULL "
                 "WHERE workspace=? AND principal=? AND token_hash IS NOT NULL",
                 (workspace, principal),
-            ).rowcount)
+            ).rowcount
+            db.execute("DELETE FROM actor_credentials WHERE workspace=? AND principal=?", (workspace, principal))
+            return bool(revoked)
+
+    def issue_credential(self, workspace, principal, kind, name):
+        """Issue a named human or harness credential for one existing member."""
+        if (kind not in ("agent", "human") or not isinstance(name, str)
+                or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}", name)):
+            raise Problem(422, "invalid_credential")
+        token = secrets.token_urlsafe(32)
+        with self.transaction(write=True) as db:
+            self.local_actor(db, workspace, principal)
+            db.execute(
+                "INSERT INTO actor_credentials VALUES (?,?,?,?,?) "
+                "ON CONFLICT(workspace,principal,kind,credential) DO UPDATE SET token_hash=excluded.token_hash",
+                (workspace, principal, name, kind, sha256(token.encode()).hexdigest()),
+            )
+        return token
 
     @staticmethod
     def local_actor(db, workspace, principal):
@@ -244,9 +261,17 @@ class Store:
             raise Problem(401, "unauthorized")
         token_hash = sha256(authorization[7:].encode()).hexdigest()
         actor = db.execute(
-            "SELECT workspace, principal, role FROM members WHERE workspace=? AND token_hash=?",
+            "SELECT workspace,principal,role,'legacy' AS credential,'agent' AS credential_kind "
+            "FROM members WHERE workspace=? AND token_hash=?",
             (workspace, token_hash),
         ).fetchone()
+        if actor is None:
+            actor = db.execute(
+                "SELECT m.workspace,m.principal,m.role,c.credential,c.kind AS credential_kind "
+                "FROM actor_credentials c JOIN members m USING(workspace,principal) "
+                "WHERE c.workspace=? AND c.token_hash=? AND m.token_hash IS NOT NULL",
+                (workspace, token_hash),
+            ).fetchone()
         if actor is None:
             raise Problem(401, "unauthorized")
         return actor

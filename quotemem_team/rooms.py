@@ -2,6 +2,8 @@
 
 import re
 
+from . import positioning
+
 
 ROOM_ID = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 
@@ -103,11 +105,13 @@ def require_member(db, actor, ref):
     return role[0]
 
 
-def insert(db, workspace, ref, name, kind, creator):
+def insert(db, workspace, ref, name, kind, creator, position=None):
     sequence = db.execute("INSERT INTO workspace_events(workspace,kind,scope,owner) VALUES (?,?,?,?)",
                           (workspace, "room_created", f"room:{ref}", creator)).lastrowid
     db.execute("INSERT INTO rooms VALUES (?,?,?,?,?,?)", (workspace, ref, name, kind, creator, sequence))
     db.execute("INSERT INTO room_members VALUES (?,?,?,'maintainer')", (workspace, ref, creator))
+    positioning.initialize(db, workspace, ref, "", creator, position)
+    positioning.initialize(db, workspace, ref, creator, creator)
 
 
 def enroll_team(db, workspace, principal):
@@ -115,6 +119,7 @@ def enroll_team(db, workspace, principal):
         insert(db, workspace, "team", "team", "team", principal)
     else:
         db.execute("INSERT INTO room_members VALUES (?,'team',?,'member')", (workspace, principal))
+        positioning.initialize(db, workspace, "team", principal, principal)
 
 
 def create(db, actor, body):
@@ -130,7 +135,7 @@ def create(db, actor, body):
     workspace = actor["workspace"]
     if db.execute("SELECT 1 FROM rooms WHERE workspace=? AND (id=? OR name=?)", (workspace, ref, name)).fetchone():
         raise Problem(409, "room_conflict")
-    insert(db, workspace, ref, name, kind, actor["principal"])
+    insert(db, workspace, ref, name, kind, actor["principal"], body.get("position"))
     return {"room_id": ref, "name": name, "kind": kind, "role": "maintainer"}
 
 
@@ -157,6 +162,10 @@ def set_member(db, actor, ref, principal, role):
         db.execute("DELETE FROM room_members WHERE workspace=? AND room_id=? AND principal=?",
                    (workspace, ref, principal))
     else:
+        existing = db.execute("SELECT 1 FROM room_members WHERE workspace=? AND room_id=? AND principal=?",
+                              (workspace, ref, principal)).fetchone()
         db.execute("INSERT INTO room_members VALUES (?,?,?,?) ON CONFLICT(workspace,room_id,principal) "
                    "DO UPDATE SET role=excluded.role WHERE role<>excluded.role", (workspace, ref, principal, role))
+        if existing is None:
+            positioning.initialize(db, workspace, ref, principal, actor["principal"], reset=True)
     return {"room_id": ref, "principal": principal, "role": role}

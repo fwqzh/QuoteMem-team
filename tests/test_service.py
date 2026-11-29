@@ -70,6 +70,80 @@ class WorkspaceTest(unittest.TestCase):
             self.post(actor, f"memories/{receipt['revision_id']}/confirm", {})
         return receipt
 
+    def test_room_and_member_position_history_is_scoped_and_human_confirmed(self):
+        admin = self.store.member("project", "lead", "admin")
+        admin_human = self.store.issue_credential("project", "lead", "human", "personal")
+        alice_human = self.store.issue_credential("project", "alice", "human", "personal")
+        codex = self.store.issue_credential("project", "alice", "agent", "codex")
+        pi = self.store.issue_credential("project", "alice", "agent", "pi")
+        self.post(admin, "rooms", {"room_id": "dfx", "position": {
+            "purpose": "Verified troubleshooting", "categories": ["root_cause"],
+        }})
+        room = "rooms/dfx"
+        self.post(admin, f"{room}/members", {"principal": "alice", "role": "member"})
+        self.post(admin, f"{room}/members", {"principal": "bob", "role": "member"})
+        position = f"{room}/position"
+        member = f"{room}/member-position"
+        draft = {"expected_version": 1, "profile": {"categories": ["root_cause", "rollout"]},
+                 "reason": "The room now follows deployment verification"}
+        self.assertEqual(self.post(codex, f"{position}/propose", draft)["version"], 2)
+        self.assertEqual(self.post(self.bob, f"{position}/read", {})["current"]["version"], 1)
+        self.assertEqual(len(self.post(self.bob, f"{position}/read", {})["versions"]), 1)
+        approval = {"version": 2, "approve": True}
+        self.post(admin, f"{position}/decide", approval, status=403)
+        self.post(alice_human, f"{position}/decide", approval, status=403)
+        self.assertEqual(self.post(admin_human, f"{position}/decide", approval)["state"], "current")
+        self.assertEqual([r["state"] for r in self.post(pi, f"{position}/read", {})["versions"]],
+                         ["current", "past"])
+
+        preferences = {"expected_version": 1, "profile": {
+            "grants": {"rollout": "room"}, "private_categories": ["raw_log"],
+        }, "reason": "Share results and keep the raw logs restricted"}
+        proposal = self.post(codex, f"{member}/propose", preferences)
+        self.assertEqual(proposal["author_credential"], "codex")
+        self.post(pi, f"{member}/decide", approval, status=403)
+        self.post(pi, f"{member}/update", preferences, status=403)
+        self.post(alice_human, f"{member}/decide", approval)
+        self.assertEqual(self.post(pi, f"{member}/read", {})["current"]["profile"]["grants"],
+                         {"rollout": "room"})
+        self.assertEqual(self.post(self.bob, f"{member}/read", {})["current"]["profile"]["grants"], {})
+        self.post(alice_human, f"{member}/update", preferences, status=409)
+
+        self.post(admin, f"{room}/members", {"principal": "alice", "role": "remove"})
+        self.post(pi, f"{member}/read", {}, status=404)
+        self.post(admin, f"{room}/members", {"principal": "alice", "role": "member"})
+        self.assertEqual(self.post(pi, f"{member}/read", {})["current"]["profile"]["grants"], {})
+        self.assertTrue(self.store.revoke_member("project", "alice"))
+        self.store.member("project", "alice", "member")
+        self.post(pi, "identity", {}, status=401)
+        self.post(alice_human, "identity", {}, status=401)
+
+    def test_room_position_approval_rechecks_evidence_and_base_version(self):
+        admin = self.store.member("project", "lead", "admin")
+        human = self.store.issue_credential("project", "lead", "human", "personal")
+        self.post(admin, "rooms", {"room_id": "dfx"})
+        route = "rooms/dfx/position"
+        private = self.source(admin, scope="private")
+        visible = self.source(admin, scope="room:dfx")
+        draft = {"expected_version": 1, "profile": {"purpose": "DFX evidence"}, "reason": "Scope the room"}
+        self.post(admin, f"{route}/propose", {**draft, "evidence_ids": [private]}, status=422)
+        first = self.post(admin, f"{route}/propose", {**draft, "evidence_ids": [visible]})
+        second = self.post(admin, f"{route}/propose", draft)
+        third = self.post(admin, f"{route}/propose", draft)
+        self.post(admin, f"evidence/{visible}/withdraw", {})
+        self.post(human, f"{route}/decide", {"version": first["version"], "approve": True}, status=404)
+        self.post(human, f"{route}/decide", {"version": second["version"], "approve": True})
+        self.post(human, f"{route}/decide", {"version": third["version"], "approve": True}, status=409)
+
+    def test_existing_rooms_get_initial_positions_on_migration(self):
+        with self.store.transaction(write=True) as db:
+            self.restore_v8_positions(db)
+            db.execute("PRAGMA user_version=8")
+        Store(self.store.path)
+        self.assertEqual(self.post(self.alice, "rooms/team/position/read", {})["current"]["version"], 1)
+        member = self.post(self.bob, "rooms/team/member-position/read", {})["current"]
+        self.assertEqual((member["version"], member["subject"], member["profile"]["grants"]), (1, "bob", {}))
+
     def test_revoke_and_rotate_workspace_credentials(self):
         source = self.source(self.alice, "private")
         context = self.post(self.alice, "contexts", {"query": "migration"})
@@ -1118,7 +1192,12 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         db.execute("ALTER TABLE workspace_events DROP COLUMN evidence_id")
         apply_statements(db, journal.SCHEMA)
 
+    def restore_v8_positions(self, db):
+        for table in ("position_heads", "position_versions", "actor_credentials"):
+            db.execute(f"DROP TABLE {table}")
+
     def restore_v6_sharing(self, db):
+        self.restore_v8_positions(db)
         db.execute("DROP TABLE context_deliveries")
         db.execute("ALTER TABLE contexts DROP COLUMN shared_only")
         db.execute("DROP TRIGGER confirmed_current_version")
@@ -1198,6 +1277,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         version = self.memory(self.alice, self.source(self.alice), "migration", "migration approved")
         view = self.post(self.bob, "contexts", {"query": "migration"})
         with self.store.transaction(write=True) as db:
+            self.restore_v8_positions(db)
             db.execute("DROP TABLE context_deliveries")
             db.execute("ALTER TABLE contexts DROP COLUMN shared_only")
             db.execute("PRAGMA user_version=7")

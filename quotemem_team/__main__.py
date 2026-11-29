@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import delivery, journal, lessons, rooms, verification, workspace
+from . import delivery, journal, lessons, positioning, rooms, verification, workspace
 from .client import WorkspaceClient
 from .quotemem import enqueue_withdrawal, read_quote, reconcile, run_withdrawals
 from .store import Problem, Store, digest, encode, text
@@ -123,13 +123,21 @@ def authorize_receipt(store, db, actor, route, result):
 def dispatch(store, db, actor, route, body):
     match route:
         case ["identity"]:
-            return dict(actor)
+            return {field: actor[field] for field in ("workspace", "principal", "role")}
         case ["rooms"]:
             return rooms.create(db, actor, body)
         case ["rooms", "list"]:
             return rooms.list_rooms(db, actor)
         case ["rooms", ref, "members"]:
             return rooms.set_member(db, actor, ref, body.get("principal"), body.get("role"))
+        case ["rooms", ref, "position" | "member-position" as target, "read"]:
+            return positioning.view(db, actor, ref, member=target == "member-position")
+        case ["rooms", ref, "position" | "member-position" as target, "propose"]:
+            return positioning.edit(db, actor, ref, body, member=target == "member-position")
+        case ["rooms", ref, "member-position", "update"]:
+            return positioning.edit(db, actor, ref, body, member=True, direct=True)
+        case ["rooms", ref, "position" | "member-position" as target, "decide"]:
+            return positioning.decide(db, actor, ref, body, member=target == "member-position")
         case ["evidence"]:
             return store.evidence(db, actor, body)
         case ["evidence", ref, "read"]:
@@ -197,6 +205,11 @@ def main():
     member.add_argument("workspace")
     member.add_argument("principal")
     member.add_argument("--role", default="member")
+    credential = commands.add_parser("credential", help="Issue or rotate a named host or human credential")
+    credential.add_argument("workspace")
+    credential.add_argument("principal")
+    credential.add_argument("name")
+    credential.add_argument("--kind", choices=("agent", "human"), required=True)
     join = commands.add_parser("join", help="Create member credentials and print one MCP configuration per member")
     join.add_argument("workspace")
     join.add_argument("--members", nargs="+", required=True, metavar="PRINCIPAL:ROLE")
@@ -254,6 +267,11 @@ def main():
     if args.command == "member":
         try:
             print(store.member(args.workspace, args.principal, args.role))
+        except Problem as error:
+            cli.exit(1, f"{error.code}\n")
+    elif args.command == "credential":
+        try:
+            print(store.issue_credential(args.workspace, args.principal, args.kind, args.name))
         except Problem as error:
             cli.exit(1, f"{error.code}\n")
     elif args.command == "revoke-member":
