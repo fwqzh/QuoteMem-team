@@ -54,8 +54,8 @@ def run(store, count, repetitions):
             revision = f"revision-{position}"
             db.execute("INSERT INTO memories(id,workspace,owner,scope,key) VALUES (?,?,?,?,?)",
                        (memory, workspace, "", "room:dfx", f"note-{position}"))
-            db.execute("INSERT INTO versions(id,memory_id,assertion,evidence_id,author) VALUES (?,?,?,?,?)",
-                       (revision, memory, "缓存刷新和定期检查", evidence, "author"))
+            db.execute("INSERT INTO versions(id,memory_id,assertion,evidence_id,author,kind) VALUES (?,?,?,?,?,?)",
+                       (revision, memory, "缓存刷新和定期检查", evidence, "author", "decision"))
             memory_index.replace_head(db, memory, revision)
         hit = {}
         for room in ("dfx", "other"):
@@ -64,21 +64,21 @@ def run(store, count, repetitions):
             hit[room] = store.publish(db, author, {"key": "rootcause", "assertion": "DFX 连接池回滚已验证 rootcause",
                                                    "scope": f"room:{room}", "evidence_id": source})
             hit[room]["source"] = source
-        view = store.build(db, viewer, {"room_id": "dfx", "query": QUERY, "max_items": 5})
+        view = store.build(db, viewer, {"room_id": "dfx", "query": QUERY, "max_items": 5, "shared_only": True})
 
     with store.transaction() as db:
         stats = {}
-        measured = store.select(db, viewer, QUERY, 4096, max_items=5, room="dfx", stats=stats)
+        measured = store.select(db, viewer, QUERY, 4096, max_items=5, shared_only=True, room="dfx", stats=stats)
         assert [item["revision_id"] for item in measured] == [hit["dfx"]["revision_id"]]
         plans = db.execute(
             "EXPLAIN QUERY PLAN WITH " + memory_index.MATCHES + " SELECT id FROM candidates",
-            {"workspace": workspace, **memory_index.search_args(db, viewer, "dfx", {"dfx"}, (), False)},
+            {"workspace": workspace, **memory_index.search_args(db, viewer, "dfx", {"dfx"}, (), True)},
         )
         assert any("SEARCH p USING PRIMARY KEY" in row[3] for row in plans)
     recall, refresh = [], []
     for _ in range(repetitions):
         with store.transaction() as db:
-            timed(recall, lambda: store.select(db, viewer, QUERY, 4096, max_items=5, room="dfx"))
+            timed(recall, lambda: store.select(db, viewer, QUERY, 4096, max_items=5, shared_only=True, room="dfx"))
         with store.transaction(write=True) as db:
             timed(refresh, lambda: store.check(db, viewer, view["context_id"], {"generation": 1}, refresh=True))
     with store.transaction(write=True) as db:

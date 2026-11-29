@@ -88,6 +88,6 @@ def search_args(db, actor, room, query_terms, required_keys, shared_only):
     lookups = {"text:" + value for value in query_terms}
     if room is None:
         lookups.update("key:" + value for value in required_keys)
-    if shared_only:
+    if shared_only and room is None:
         lookups.add("decision")
     return {"partitions": json.dumps(partitions(db, actor, room, shared_only)), "lookups": json.dumps(sorted(lookups))}

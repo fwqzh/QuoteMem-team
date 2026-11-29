@@ -137,7 +137,8 @@ def selected_evidence(db, selected):
     )}
 
 
-def needs_selection(db, actor, context, task_id, query, selected, cutoff, required_keys, shared_only=False):
+def needs_selection(db, actor, context, task_id, query, selected, cutoff, required_keys, shared_only=False,
+                    *, decision_fallback=False):
     check = db.execute(
         "SELECT checked_through FROM context_checks WHERE context_id=?", (context,)
     ).fetchone()
@@ -185,13 +186,13 @@ def needs_selection(db, actor, context, task_id, query, selected, cutoff, requir
         if event["key"] in required_keys or event["previous_revision"] in selected:
             return True
         new_rank = rank(query_terms, event["key"], event["memory_id"], event["next_assertion"],
-                        decision_fallback=shared_only and event["next_kind"] == "decision")
+                        decision_fallback=decision_fallback and event["next_kind"] == "decision")
         # If the view hit its item cap, a strictly later eligible contender
         # cannot alter any of the earlier byte-budget choices.
         if new_rank is not None and (cutoff is None or new_rank <= cutoff):
             return True
         if cutoff is None and event["previous_assertion"] is not None:
             if rank(query_terms, event["key"], event["memory_id"], event["previous_assertion"],
-                    decision_fallback=shared_only and event["previous_kind"] == "decision"):
+                    decision_fallback=decision_fallback and event["previous_kind"] == "decision"):
                 return True
     return False

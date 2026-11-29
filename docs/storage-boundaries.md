@@ -35,24 +35,27 @@ entry maps a token to a current revision in one partition. Head changes
 update those entries in the same transaction. Reads seek postings by
 workspace, scope, owner and token, then recheck selected heads, evidence
 availability and transitive dependencies before returning content. A match
-in another Room does not become a candidate. A broad query with common terms
-can still visit many matching postings. The projection can be rebuilt from
-committed heads.
+in another Room does not become a candidate. An exact Room selector takes
+its candidates from the query's terms, including for decisions. The workspace
+selector without a Room retains the legacy shared decision fallback. A broad
+query with common terms can visit many matching postings. The projection can
+be rebuilt from committed heads.
 
 ## Local scale check
 
 `python -m examples.benchmark_room_index` seeded one selective Chinese/English
-match and additional unrelated memories in the target Room, plus a matching
-item in another Room. It verified a primary-key seek on postings.
+match and unrelated decisions in the target Room, plus a matching item in
+another Room. The shared-only selector used by DSH verified a primary-key
+seek on postings.
 The recorded macOS run used QuoteMem 0.3.3 and 100 samples per size.
 Times below start after opening the database transaction. The withdrawal
 time runs from the withdrawal commit through the next transaction's refresh.
 
 | Room memories | Recall P95 (ms) | Unchanged refresh P95 (ms) | Candidates examined | Withdrawal to refreshed context (ms) |
 | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 0.568 | 0.569 | 1 | 1.011 |
-| 10,000 | 0.466 | 0.451 | 1 | 1.139 |
-| 50,000 | 0.452 | 0.480 | 1 | 1.040 |
+| 1,000 | 0.497 | 0.658 | 1 | 0.920 |
+| 10,000 | 0.699 | 0.849 | 1 | 1.146 |
+| 50,000 | 0.794 | 1.107 | 1 | 1.068 |
 
 For comparison, a join plan that let SQLite start with the Room's memory
 heads took 44.793 ms at 50,000 memories despite there being only one candidate.

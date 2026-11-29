@@ -591,7 +591,7 @@ class Store:
                 required[row["key"]] = {"kind": "required_memory", **context_memory(row)}
                 continue
             position = rank(query_terms, row["key"], row["memory_id"], row["assertion"],
-                            decision_fallback=shared_only and row["memory_kind"] == "decision")
+                            decision_fallback=shared_only and room is None and row["memory_kind"] == "decision")
             if position is not None:
                 ranked.append((position, row))
         items = []
@@ -702,6 +702,7 @@ class Store:
         shared_only = bool(context["shared_only"])
         if not journal.needs_selection(
             db, actor, ref, task_id, context["query"], previous, cutoff, required_keys, shared_only,
+            decision_fallback=shared_only and room is None,
         ):
             if not refresh:
                 return {"context_id": ref, "generation": generation, "status": "valid"}
