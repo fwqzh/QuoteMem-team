@@ -1,5 +1,114 @@
 # Implementation acceptance record
 
+## v2 P0 onboarding and validation
+
+- `join` provisions all requested identities in one SQLite transaction and
+  emits a separate DSH stdio configuration for each identity. A conflict rolls
+  back the whole batch while existing credentials retain access. The demo uses
+  five MCP processes and the existing role audience for the four read and
+  withdrawal checks. Project-room acceptance follows in P1 and P2.
+- Unchanged validation advances through the sequence it read. Its short write
+  transaction matches the context generation and never moves a proof backward.
+  A write committed between the read and the checkpoint is checked on the next
+  request. Schema migration 5 adds source IDs and replaces the evidence event
+  triggers atomically, with a failure-injection test for rollback.
+- A known withdrawal or restriction can skip full selection when the cutoff
+  exists and the source is independent of the selected revisions and their
+  transitive dependencies. A missing cutoff, a legacy event with no source ID,
+  or evidence feeding a task lineage requires a full selection.
+- Local validation over 150 repetitions after catch-up measured p50 of 0.777 ms
+  at zero unrelated events and 0.828 ms at 130 events, a 6.6% increase. The
+  read-only control measured 1.791 ms at 130 events. At 1,000 events, p50 was
+  0.872 ms with the checkpoint and 6.102 ms for the read-only control. These
+  timings exclude HTTP transport.
+- All 46 Python tests, including live Pi, Caddy and QuoteMem processes, passed
+  locally. Seed 742 compared 1,100 context results with full selection and found
+  no differences, missed changes or unauthorized records.
+
+## v2 P1 rooms and audience snapshots
+
+- One principal belongs to both backend and frontend. The same key has an
+  independent current version in each room. A backend-only member sees no
+  frontend items, history, or evidence, and known-inaccessible IDs produce
+  the same response as missing IDs. A cross-room derivation is rejected.
+- The audience record binds role and room membership to a committed change
+  sequence. Both validate and refresh return `410 context_audience_changed`
+  after a grant, removal or role change. Removing and re-adding a membership
+  cannot bring back an old handle. An open read transaction observes the old
+  authorization and old content in the same SQLite snapshot.
+- Migration 6 creates the default room and enrolls existing workspace members.
+  It replaces the old role-only context record transactionally and invalidates
+  handles issued before the upgrade. Failure restores the previous schema.
+- The room CLI created, enrolled, listed and removed a member in an isolated
+  database. The five-client demo now runs against `room:backend`. Seed 742
+  compared 1,100 results with full selection, including 14 context rebuilds
+  over seven membership changes, with zero divergent or unauthorized results.
+
+## v2 P2 confirmed snapshots and evidence modes
+
+- A proposed room decision appears in the author's history. A peer receives
+  the same response for its unconfirmed ID as for a missing ID. Confirmation
+  promotes the exact version, and a retry does not move the head again.
+  The head epoch rejects old drafts even when a withdrawal leaves the key empty.
+- A declared source cannot justify a shared proposal without an explicit
+  override. A verified binding or an approved declared assertion keeps its
+  provenance for the reader. Attestation responses omit source and quote fields.
+- Sharing an owned private version copies only the permitted evidence fields.
+  The copy becomes visible after confirmation and keeps the old assertion after
+  private edits. Withdrawing the original evidence hides copies and their
+  dependent memories in the same transaction. The project-room write path
+  requires this publication process even when the caller also uses tasks.
+- Migration 7 keeps the existing memories and versions. It rolls back evidence
+  and version fields, the pointer event schema and the schema version on failure.
+- All 52 Python tests passed, including real Pi, Caddy and QuoteMem processes.
+  The five-client demo ran proposal, confirmation and withdrawal through a
+  project room. Seed 742 matched full selection for all 1,100 reads, including
+  14 expected audience rebuilds, with zero unauthorized outputs.
+
+## v2 P3 DeepSeek Harness MCP bundle
+
+- The Python wheel carries the manifest, configuration-only patch, icon and
+  English and Chinese metadata. `join` reports that bundle and each device's
+  connection settings. `quotemem-team dsh-bundle` finds the local installation.
+- Installed the bundle through DSH 0.2.2-rc.5 in a disposable headless profile.
+  An isolated Messages API fixture drove three independently authenticated
+  DSH sessions. Their actual tool results verified identity, a confirmed room
+  decision and its expandable source, identical failures for missing and
+  forbidden records, cascading withdrawal, and private isolation.
+- All 53 Python tests passed with DSH, Pi, Caddy and QuoteMem enabled locally.
+  The seeded replay and five-client demo also passed. Set `DSH_BIN` to the
+  installed DSH CLI to reproduce the bundle test. This run exercised the
+  CLI installation and tool flow. Desktop settings remain an independent
+  usability check.
+
+## v2 P4 DeepSeek Harness native bundle
+
+- Real DSH 0.2.2-rc.5 sent a new session's shared decision to the scripted
+  model without a tool call. The matching provider request contained exactly
+  one managed shared block. The next request on the same session after
+  withdrawal omitted the old decision. A separate tool-loop check exercised
+  withdrawal between two requests in the same turn.
+- `agent/pre-step` prepares the query and scoped view. The LLM stream hook
+  replaces only this plugin's shared data on the outgoing request. Tests keep
+  the personal QuoteMem message source and unrelated runtime sections. The
+  shared-only selector stays bound to the context and rejects stale patches.
+- The real DSH Web composer slot displayed a pending and confirmed version.
+  The author opened a recipient's delivery record, confirmed the pending
+  version, and withdrew the confirmed one. The panel uses the Host's command
+  channel, whose responses also appear in the author's conversation. The
+  authority for delivery history is the SQLite `context_id` and generation.
+- Full selection matched 2,640 replay results across seeds 742 and 3619,
+  including 42 audience rebuilds and the decision fallback selector. No
+  unauthorized results or freshness misses appeared. All 56 Python tests
+  ran with live DSH, Pi, Caddy and QuoteMem. Three Node tests passed.
+- Both bundles and their metadata were verified from a clean wheel install.
+  The delivery migration rolls back its table and selector changes together.
+  A database created by the original `97236b0` service upgraded to schema 8
+  with both member credentials, valid foreign keys and private isolation.
+- Warm validation p50 was 0.823 ms with zero unrelated events and 0.826 ms
+  after 130, a 0.4% increase. The 130-event read-only control took 1.802 ms.
+  Each value is the median of 150 local checks after catch-up.
+
 This record maps the design scenarios to the current implementation. It
 reports local software conformance and distinguishes it from deployment and
 model-behavior results.

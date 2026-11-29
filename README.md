@@ -1,22 +1,21 @@
 # QuoteMem-team
 
-A shared workspace service for evidence-backed context across independent agents. The
-initial release implements a local HTTP service backed by SQLite. Two clients can
-publish and retrieve scoped memories, detect changes to the context they were given,
-and update it using a versioned patch.
+A verifiable shared memory service for teams of agents. Team members confirm
+the memory versions their agents can retrieve, and agents can check and refresh
+their context when shared decisions or evidence change. The service runs on a
+single node using QuoteMem’s bundled HeavenBase runtime.
 
 ## Run the demo
 
-Requires Python 3.11 or later. Run from the repository root:
+Requires Python 3.12 or later. Install the package and run the example from the repository root:
 
 ```sh
+python3 -m pip install .
 python3 -m examples.two_agents
 ```
 
 The demo starts an ephemeral HTTP service, creates two credentials and shows
-task handoff, selective sharing, context refresh and source withdrawal. Install
-with `python3 -m pip install .` for the `quotemem-team` and `quotemem-team-mcp`
-commands. To run the example against a fresh persistent workspace, issue
+task handoff, selective sharing, context refresh and source withdrawal. The package the `quotemem-team` and `quotemem-team-mcp` commands. To run the example against a fresh persistent workspace, issue
 credentials and start the service:
 
 ```sh
@@ -33,7 +32,10 @@ python3 -m examples.two_agents
 kill "$TEAM_PID"
 ```
 
-Use `--db /path/to/file` before the subcommand to select a different database.
+Use `--data-dir /path/to/workspace` before the subcommand to select a different
+private HeavenBase workspace. Existing `team.sqlite3` files must be migrated
+with `quotemem-team migrate-sqlite team.sqlite3 team-authority` while the old
+service is stopped.
 The server listens on loopback. The demo uses synthetic quotes and a fresh
 database. For clients on other machines, follow the
 [single-node HTTPS deployment guide](docs/deployment.md).
@@ -50,9 +52,16 @@ Send `Authorization: Bearer <member-token>` and JSON to
 | Path | Request and behavior |
 |---|---|
 | `/identity` | Empty JSON object. Returns the authenticated workspace, principal and role. |
-| `/evidence` | `scope`, `source` and `quote`. Creates a source binding. |
-| `/memories` | `key`, `assertion`, `scope`, `evidence_id` and optional `depends_on` revision IDs. The current author or an administrator can replace an existing keyed memory using `expected_revision_id`. |
-| `/contexts` | `query`, optional `max_items`, `budget_bytes`, `required_keys` and `ttl_seconds`. Required keys resolve team-visible memory and preserve an explicit unavailable slot. Returns items and a context generation. The budget covers the canonical JSON items array. |
+| `/rooms` | An administrator creates a `room_id`, with optional `name` and `kind`. The creator becomes maintainer. |
+| `/rooms/list` | Empty JSON object. Lists the caller's current room memberships. |
+| `/rooms/{id}/members` | A maintainer sets `principal` to `member`, `maintainer`, or `remove` using the `role` field. |
+| `/evidence` | `scope`, `source`, `quote` and optional `evidence_mode`. Creates a source binding. |
+| `/memories` | Writes a private version or proposes a shared version. Pass `key`, `scope`, `kind`, and either an `evidence_id` and `assertion` or an owned `source_revision_id`. Use `expected_revision_id` to replace a current version. |
+| `/memories/{revision_id}/confirm` | The author or an authorized administrator confirms the exact proposed version. |
+| `/memories/{revision_id}/withdraw` | The author or an authorized administrator withdraws the exact version. Dependent memories become unavailable. |
+| `/memories/mine` | Lists the caller's shared versions and their states. |
+| `/memories/{revision_id}/readers` | The version author can look up authorized context deliveries by principal, `context_id` and `generation`. |
+| `/contexts` | `query`, optional `max_items`, `budget_bytes`, `required_keys`, `ttl_seconds` and `shared_only`. Shared-only selection excludes private memories and can include confirmed decisions after lexical matches. Required keys resolve team-visible memory and preserve an explicit unavailable slot. Returns items and a context generation. The budget covers the canonical JSON items array. |
 | `/contexts/{id}/validate` | `generation`. Reports whether recomputing the same authorized view changes its output. |
 | `/contexts/{id}/refresh` | `generation`. Returns `base_generation`, new `generation`, `remove`, `upsert` and `order`. Apply removals and upserts by revision ID, then use the returned order. If the base generation is stale, rebuild the context. |
 | `/evidence/{id}/read` | Empty JSON object. Returns a currently readable source binding. |
@@ -63,14 +72,31 @@ Send `Authorization: Bearer <member-token>` and JSON to
 Private is the default scope. `team` is visible to all members of the workspace.
 `role:reviewer`, for example, is available to members issued a credential with
 `member WORKSPACE PRINCIPAL --role reviewer`. A member can publish to their own
-role, the team, or their private scope. Derived memories can use team material
-and sources and dependencies within that same audience. Administrators can
-moderate shared evidence and read content available to their own role.
+role, the team, their private scope, or any `room:<id>` they belong to. The
+legacy `team` scope keeps its workspace-wide behavior. The explicit `room:team`
+scope follows membership in the default room. Independent rooms can have
+different current versions for the same key. Derived room memories can use
+team material and sources or dependencies within their own room.
+
+Shared proposals require a verified QuoteMem binding, with an explicit
+`allow_declared: true` override for declared sources. Recipients can distinguish
+verified and declared evidence. A verified binding establishes that the quote
+exists at the source. The author or an administrator with access confirms the
+conclusion before peers can retrieve it as the current version.
+
+`reference` shows the source label, `quote` includes the original quote, and
+`attestation` omits both fields. `reference` is the default. To share from a
+private version, pass `source_revision_id` and optionally `evidence_mode`.
+The resulting room version has its own assertion and cropped evidence.
+Editing the private version preserves the shared snapshot. Withdrawing the
+original evidence invalidates it. The service controls future reads and
+refreshes. Previously delivered copies remain with their recipients.
 
 Each request derives the workspace, principal and role from the registered
-credential. If the role changes, rebuild existing contexts on HTTP 410
-`context_role_changed`. An optional `Idempotency-Key` deduplicates retries of
-the exact request. Replayed receipts are checked against current access.
+credential. A role or room membership change invalidates existing contexts.
+Rebuild on HTTP 410 `context_audience_changed`. An optional `Idempotency-Key`
+deduplicates retries of the exact request. Replayed receipts are checked
+against current access.
 
 ## Import a QuoteMem quote
 
@@ -161,6 +187,26 @@ Task and artifact records currently use workspace-wide visibility.
 
 ## MCP client
 
+An operator can provision a group in one transaction.
+
+```sh
+quotemem-team --data-dir team-authority join demo --members alice:admin bob:member --url http://127.0.0.1:8770
+```
+
+The command prints one JSON line per participant with a new token, a DSH
+stdio MCP configuration and the `dsh_bundle` directory. Give each participant
+only their own line through a private channel. `quotemem-team-mcp` must be on the
+participant's local PATH. A conflicting principal rolls the entire batch back.
+
+Operators can use the same room permissions through the CLI.
+
+```sh
+quotemem-team --data-dir team-authority room-create demo alice backend
+quotemem-team --data-dir team-authority room-add demo alice backend bob
+quotemem-team --data-dir team-authority room-list demo bob
+quotemem-team --data-dir team-authority room-remove demo alice backend bob
+```
+
 Start the HTTP service, then configure the host to launch the stdio bridge
 with a separate member credential per Agent:
 
@@ -175,7 +221,60 @@ task, proposal and lesson feedback tools. Keep
 watching and applying context changes in the host; the bridge carries tools
 over stdio and does not edit the host's model prompt.
 
+## Install in DeepSeek Harness
+
+For policy-aware Room intake and automatic recall, use the
+[native DSH setup](docs/dsh-room-intake.md). It covers the test profile,
+Room selection, and the member's approval workflow.
+
+Each participant installs this project locally so `quotemem-team-mcp` is
+available on their PATH. The team operator runs `join` and gives each person
+their own connection values for the explicit MCP bundle.
+
+1. In DeepSeek Harness, open **Plugins** and select **Add plugin**.
+2. Select the local directory printed by `quotemem-team dsh-bundle`. This is
+   the `dsh_bundle` directory that `join` reports on the operator's installation.
+3. Set `TEAM_URL`, `TEAM_WORKSPACE`, and `TEAM_TOKEN` in the installed stdio
+   entry's environment settings. A CLI-launched profile can supply those
+   same values as environment variables. Run `workspace_identity` through
+   the MCP tools to verify the active principal.
+
+| Host | Access |
+| --- | --- |
+| DeepSeek Harness with the native bundle | Room intake, draft preview, request-time shared recall and an author panel |
+| DeepSeek Harness with the MCP bundle | Explicit tools for listing your rooms, recall, proposing, confirmation and withdrawal |
+| Codex and other MCP clients | Explicit tools through the stdio bridge |
+| Pi extension | Room intake and request-time refresh for a configured selector |
+
+The MCP bridge leaves prompt assembly to the host. For a declared source,
+pass `allow_declared: true` only when the user explicitly accepts it.
+
+### Automatic recall and shared memory panel
+
+Select the directory from `quotemem-team dsh-bundle --native` in **Add plugin**
+and set the same connection values. Set `TEAM_ROOM_ID` to select a specific
+Room for automatic recall and the intake tool. In an active conversation, open
+**Shared memory** under the composer to review proposals, confirm a version,
+see context deliveries, or withdraw it. The `memory_share` tool creates the
+proposal. `memory_confirm` guides the author to confirm that exact revision in
+the panel for legacy proposals. Rooms with a configured policy use
+`memory_room_intake`. `memory_context` runs an explicit lookup.
+
+The native integration selects shared memory from the latest user request and
+refreshes its own block before the provider call. It keeps the personal
+QuoteMem message source intact. The author panel shows which context responses
+included a version. A delivery record tracks the server response, and an
+earlier reply can still contain material that was available when it was made.
+
 ## Validation benchmark
+
+Run `python3 -m examples.five_minutes` to provision five disposable clients and
+check visibility, indistinguishable errors, cascading withdrawal and private
+isolation in a project room.
+
+Run `python3 -m examples.benchmark_validate_checkpoint` to compare warm
+validation after 0, 130 and 1,000 unrelated writes. The first check after a
+large unseen burst can reselect before the next check uses the saved watermark.
 
 Run `python3 -m examples.replay_validation` for 1,100 mixed-write checks
 against full selection and a workspace-watermark comparison. See the
@@ -263,7 +362,7 @@ For a Unix deployment with an immutable, content-addressed filesystem, a local
 administrator can hash proposal files and issue the same receipt:
 
 ```sh
-quotemem-team --db "$TEAM_DB" attest-local-artifacts \
+quotemem-team --data-dir "$TEAM_DATA_DIR" attest-local-artifacts \
   demo operator TASK_ID RULE_VERSION contribution.json --artifact-dir /srv/team/objects
 ```
 

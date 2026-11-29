@@ -33,14 +33,15 @@ def score(query_terms, key, assertion):
     return len(query_terms & terms(f"{key} {assertion}"))
 
 
-def rank(query_terms, key, memory_id, assertion):
+def rank(query_terms, key, memory_id, assertion, *, decision_fallback=False):
     relevance = score(query_terms, key, assertion)
-    return (-relevance, key, memory_id) if relevance else None
+    return (-relevance, key, memory_id) if relevance or decision_fallback else None
 
 
-def selected_cutoff(query, items, limit):
+def selected_cutoff(query, items, limit, shared_only=False):
     memories = [item for item in items if "memory_id" in item and item.get("kind") != "required_memory"]
     if limit is None or len(memories) != limit:
         return None
     last = memories[-1]
-    return rank(terms(query), last["key"], last["memory_id"], last["assertion"])
+    return rank(terms(query), last["key"], last["memory_id"], last["assertion"],
+                decision_fallback=shared_only and last["memory_kind"] == "decision")

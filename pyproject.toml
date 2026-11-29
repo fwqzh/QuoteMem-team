@@ -7,8 +7,8 @@ name = "quotemem-team"
 version = "0.1.0"
 description = "Evidence-backed shared workspaces and context for agents"
 readme = "README.md"
-requires-python = ">=3.11"
-dependencies = []
+requires-python = ">=3.12"
+dependencies = ["quotemem==0.3.3"]
 
 [project.scripts]
 quotemem-team = "quotemem_team.__main__:main"
@@ -16,3 +16,9 @@ quotemem-team-mcp = "quotemem_team.mcp:main"
 
 [tool.setuptools.packages.find]
 include = ["quotemem_team*"]
+
+[tool.setuptools.package-data]
+quotemem_team = [
+    "dsh_bundle/*.json", "dsh_bundle/*.yml", "dsh_bundle/*.svg", "dsh_bundle/locale/*.json",
+    "dsh_native/*.js", "dsh_native/*.json", "dsh_native/*.yml", "dsh_native/*.svg", "dsh_native/locale/*.json",
+]

@@ -1,18 +1,24 @@
 """Local CLI and HTTP transport."""
 
 import argparse
+import atexit
 import json
 import os
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import journal, lessons, verification, workspace
+from . import delivery, intake, journal, lessons, positioning, rooms, verification, workspace
+from .client import WorkspaceClient
 from .quotemem import enqueue_withdrawal, read_quote, reconcile, run_withdrawals
 from .store import Problem, Store, digest, encode, text
 
 
-def handler(store):
+DSH_BUNDLE = Path(__file__).with_name("dsh_bundle").resolve()
+
+
+def handler(store, *, classifier=None):
     class Handler(BaseHTTPRequestHandler):
         timeout = 15
 
@@ -50,8 +56,17 @@ def handler(store):
                 except (ValueError, RecursionError):
                     raise Problem(400, "invalid_json") from None
                 route = parts[3:]
-                with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history", "list", "identity"}) as db:
-                    actor = store.authenticate(db, parts[2], self.headers.get("Authorization"))
+                authorization = self.headers.get("Authorization")
+                if len(route) == 3 and route[0] == "rooms" and route[2] == "intake":
+                    self.reply(200, intake.submit(store, parts[2], authorization, route[1], body,
+                                                  self.headers.get("Idempotency-Key"), classifier))
+                    return
+                if len(route) == 3 and route[0] == "contexts" and route[-1] == "validate":
+                    self.reply(200, store.validate(parts[2], authorization, route[1], body))
+                    return
+                with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history", "list",
+                                                                "identity", "mine", "readers"}) as db:
+                    actor = store.authenticate(db, parts[2], authorization)
                     if route in (["evidence"], ["memories"], ["tasks"], ["proposals"]) or route[-1] in {"claim", "contribute", "adopt", "feedback"}:
                         result = self.publish_once(db, actor, route, body)
                     else:
@@ -113,7 +128,27 @@ def authorize_receipt(store, db, actor, route, result):
 def dispatch(store, db, actor, route, body):
     match route:
         case ["identity"]:
-            return dict(actor)
+            return {field: actor[field] for field in ("workspace", "principal", "role")}
+        case ["rooms"]:
+            return rooms.create(db, actor, body)
+        case ["rooms", "list"]:
+            return rooms.list_rooms(db, actor)
+        case ["rooms", ref, "intake", "list"]:
+            return intake.list_pending(db, actor, ref)
+        case ["rooms", ref, "intake", batch, "read"]:
+            return intake.read(db, actor, ref, batch)
+        case ["rooms", ref, "candidates", candidate, "decide"]:
+            return intake.decide(db, actor, ref, candidate, body)
+        case ["rooms", ref, "members"]:
+            return rooms.set_member(db, actor, ref, body.get("principal"), body.get("role"))
+        case ["rooms", ref, "position" | "member-position" as target, "read"]:
+            return positioning.view(db, actor, ref, member=target == "member-position")
+        case ["rooms", ref, "position" | "member-position" as target, "propose"]:
+            return positioning.edit(db, actor, ref, body, member=target == "member-position")
+        case ["rooms", ref, "member-position", "update"]:
+            return positioning.edit(db, actor, ref, body, member=True, direct=True)
+        case ["rooms", ref, "position" | "member-position" as target, "decide"]:
+            return positioning.decide(db, actor, ref, body, member=target == "member-position")
         case ["evidence"]:
             return store.evidence(db, actor, body)
         case ["evidence", ref, "read"]:
@@ -122,10 +157,19 @@ def dispatch(store, db, actor, route, body):
             return store.restrict_evidence(db, actor, ref)
         case ["memories", ref, "history"]:
             return store.history(db, actor, ref)
+        case ["memories", "mine"]:
+            limit = body.get("limit", 50)
+            if type(limit) is not int or not 1 <= limit <= 100:
+                raise Problem(422, "invalid_limit")
+            return delivery.own_shared(db, actor, limit)
+        case ["memories", ref, "readers"]:
+            return delivery.readers(db, actor, ref)
+        case ["memories", ref, "confirm" | "withdraw" as action]:
+            return store.manage_version(db, actor, ref, confirm=action == "confirm")
         case ["evidence", ref, "withdraw"]:
             return store.withdraw(db, actor, ref)
         case ["memories"]:
-            return store.publish(db, actor, body)
+            return store.publish(db, actor, body, propose_shared=True)
         case ["proposals"]:
             return workspace.propose(db, actor, body, store)
         case ["proposals", ref, "adopt"]:
@@ -166,12 +210,42 @@ def dispatch(store, db, actor, route, body):
 
 def main():
     cli = argparse.ArgumentParser(prog="python -m quotemem_team")
-    cli.add_argument("--db", default="team.sqlite3")
+    cli.add_argument("--data-dir", type=Path, help="Private QuoteMem / HeavenBase workspace")
     commands = cli.add_subparsers(dest="command", required=True)
     member = commands.add_parser("member", help="Issue or rotate a local member credential")
     member.add_argument("workspace")
     member.add_argument("principal")
     member.add_argument("--role", default="member")
+    credential = commands.add_parser("credential", help="Issue or rotate a named host or human credential")
+    credential.add_argument("workspace")
+    credential.add_argument("principal")
+    credential.add_argument("name")
+    credential.add_argument("--kind", choices=("agent", "human"), required=True)
+    join = commands.add_parser("join", help="Create member credentials and print one MCP configuration per member")
+    join.add_argument("workspace")
+    join.add_argument("--members", nargs="+", required=True, metavar="PRINCIPAL:ROLE")
+    join.add_argument("--url", default="http://127.0.0.1:8770")
+    dsh = commands.add_parser("dsh-bundle", help="Print this installation's DeepSeek Harness bundle directory")
+    dsh.add_argument("--native", action="store_true", help="Print the native request-time integration")
+    for name in ("room-create", "room-add", "room-remove", "room-list"):
+        room_command = commands.add_parser(name)
+        room_command.add_argument("workspace")
+        room_command.add_argument("actor")
+        if name != "room-list":
+            room_command.add_argument("room_id")
+        if name == "room-create":
+            room_command.add_argument("--name")
+            room_command.add_argument("--kind", choices=("project", "external"), default="project")
+        if name in ("room-add", "room-remove"):
+            room_command.add_argument("principal")
+        if name == "room-add":
+            room_command.add_argument("--role", choices=("member", "maintainer"), default="member")
+    review = commands.add_parser("review-room-intake", help="Review or approve an intake using a human credential")
+    review.add_argument("workspace")
+    review.add_argument("room")
+    review.add_argument("intake")
+    review.add_argument("--url", default="http://127.0.0.1:8770")
+    review.add_argument("--ca-file")
     revoke = commands.add_parser("revoke-member", help="Disable a principal's workspace credential")
     revoke.add_argument("workspace")
     revoke.add_argument("principal")
@@ -186,6 +260,7 @@ def main():
     import_quote.add_argument("--url", default="http://127.0.0.1:8765")
     import_quote.add_argument("--index", type=int, default=0)
     import_quote.add_argument("--scope", default="private")
+    import_quote.add_argument("--evidence-mode", choices=("quote", "reference", "attestation"), default="reference")
     sync = commands.add_parser("reconcile-quotes", help="Check imported quotes at one upstream")
     sync.add_argument("workspace")
     sync.add_argument("--url", default="http://127.0.0.1:8765")
@@ -198,18 +273,77 @@ def main():
     compact.add_argument("workspace")
     compact.add_argument("--keep", type=int, default=10000)
     commands.add_parser("prune-contexts", help="Remove expired local context handles")
+    migration = commands.add_parser("migrate-sqlite", help="Snapshot a legacy Team SQLite file into a new HeavenBase workspace")
+    migration.add_argument("source", type=Path)
+    migration.add_argument("destination", type=Path)
     serve = commands.add_parser("serve")
     serve.add_argument("--port", type=int, default=8770)
     args = cli.parse_args()
+    if args.command == "dsh-bundle":
+        print(DSH_BUNDLE.with_name("dsh_native") if args.native else DSH_BUNDLE)
+        return
+    if args.command == "review-room-intake":
+        from .human_review import review_intake
+
+        try:
+            review_intake(args)
+        except (OSError, Problem, ValueError) as error:
+            cli.exit(1, f"{error.code if isinstance(error, Problem) else str(error)}\n")
+        return
     os.umask(0o077)
-    store = Store(args.db)
+    if args.command == "migrate-sqlite":
+        from .legacy_import import migrate_legacy
+
+        try:
+            print(encode(migrate_legacy(args.source, args.destination)))
+        except (OSError, RuntimeError, ValueError) as error:
+            cli.exit(1, f"{error}\n")
+        return
+    if args.data_dir is None and not Path("team-authority").exists() and Path("team.sqlite3").exists():
+        cli.error("Existing team.sqlite3 found. Run migrate-sqlite team.sqlite3 team-authority first.")
+    store = Store(args.data_dir or Path("team-authority"))
+    atexit.register(store.close)
     if args.command == "member":
         try:
             print(store.member(args.workspace, args.principal, args.role))
         except Problem as error:
             cli.exit(1, f"{error.code}\n")
+    elif args.command == "credential":
+        try:
+            print(store.issue_credential(args.workspace, args.principal, args.kind, args.name))
+        except Problem as error:
+            cli.exit(1, f"{error.code}\n")
     elif args.command == "revoke-member":
         print(encode({"revoked": store.revoke_member(args.workspace, args.principal)}))
+    elif args.command == "join":
+        try:
+            WorkspaceClient(args.url, args.workspace, "")
+            entries = store.join(args.workspace, args.members)
+        except ValueError:
+            cli.exit(1, "invalid_workspace_endpoint\n")
+        except Problem as error:
+            cli.exit(1, f"{error.code}\n")
+        for principal, role, token in entries:
+            env = {"TEAM_URL": args.url, "TEAM_WORKSPACE": args.workspace, "TEAM_TOKEN": token}
+            config = {"serverName": "quotemem-team", "transport": "stdio", "command": "quotemem-team-mcp",
+                      "failOnStartupError": True, "env": env}
+            print(encode({"principal": principal, "role": role, "token": token, "mcp_config": config,
+                          "dsh_bundle": str(DSH_BUNDLE)}))
+    elif args.command in ("room-create", "room-add", "room-remove", "room-list"):
+        try:
+            with store.transaction(write=args.command != "room-list") as db:
+                actor = store.local_actor(db, args.workspace, args.actor)
+                if args.command == "room-create":
+                    result = rooms.create(db, actor, {"room_id": args.room_id, "name": args.name or args.room_id,
+                                                       "kind": args.kind})
+                elif args.command == "room-list":
+                    result = rooms.list_rooms(db, actor)
+                else:
+                    result = rooms.set_member(db, actor, args.room_id, args.principal,
+                                              args.role if args.command == "room-add" else "remove")
+            print(encode(result))
+        except Problem as error:
+            cli.exit(1, f"{error.code}\n")
     elif args.command == "attest-local-artifacts":
         if not hasattr(os, "O_NOFOLLOW"):
             cli.error("attest-local-artifacts requires a Unix host")
@@ -257,7 +391,7 @@ def main():
                 ).fetchone()
                 if withdrawal:
                     raise Problem(409, "quotemem_withdrawal_exists")
-                result = store.evidence(db, actor, {**quote, "scope": args.scope})
+                result = store.evidence(db, actor, {**quote, "scope": args.scope, "evidence_mode": args.evidence_mode})
                 db.execute("INSERT INTO quotemem_bindings VALUES (?,?,?,?,?,?)",
                            (result["evidence_id"], args.url.rstrip("/"), args.user_id,
                             args.memory_id, args.revision_id, args.index))
@@ -290,7 +424,13 @@ def main():
         if result["unavailable"]:
             cli.exit(1)
     else:
-        with ThreadingHTTPServer(("127.0.0.1", args.port), handler(store)) as server:
+        from .sharing_model import SharingModel
+
+        try:
+            classifier = SharingModel.from_environment()
+        except ValueError as error:
+            cli.error(str(error))
+        with ThreadingHTTPServer(("127.0.0.1", args.port), handler(store, classifier=classifier)) as server:
             try:
                 server.serve_forever()
             except KeyboardInterrupt:

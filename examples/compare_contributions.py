@@ -74,7 +74,7 @@ def main():
     strategies = ("dependency-aware", "workspace-clock", "write-key-only")
     scenarios = ("independent", "report-first", "data-first")
     with tempfile.TemporaryDirectory() as directory:
-        store = Store(directory + "/team.sqlite3")
+        store = Store(directory + "/team-authority")
         runs = {strategy: {scenario: run_case(store, strategy, scenario) for scenario in scenarios}
                 for strategy in strategies}
     actual = runs["dependency-aware"]

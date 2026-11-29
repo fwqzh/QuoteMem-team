@@ -31,14 +31,14 @@ class WorkspaceClient:
         else:
             self.opener = build_opener(NoRedirect())
 
-    def post(self, route, body, *, operation_id=None):
+    def post(self, route, body, *, operation_id=None, timeout=10):
         headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
         if operation_id is not None:
             if not isinstance(operation_id, str) or not re.fullmatch(r"[!-~]{1,128}", operation_id):
                 raise ValueError("Invalid operation ID")
             headers["Idempotency-Key"] = operation_id
         request = Request(f"{self.base}/{route}", encode(body).encode(), headers, method="POST")
-        with self.opener.open(request, timeout=10) as response:
+        with self.opener.open(request, timeout=timeout) as response:
             return json.load(response)
 
 

@@ -2,8 +2,16 @@
 
 import sqlite3
 
+from .delivery import MIGRATION as DELIVERY_MIGRATION
+from .intake_schema import MIGRATION as INTAKE_MIGRATION
+from .journal import EVIDENCE_EVENT_MIGRATION
+from .memory_index import MIGRATION as MEMORY_INDEX_MIGRATION, rebuild
+from .positioning import MIGRATION as POSITION_MIGRATION
+from .rooms import MIGRATION as ROOM_MIGRATION
+from .sharing import MIGRATION as SHARING_MIGRATION
 
-SCHEMA_VERSION = 4
+
+SCHEMA_VERSION = 11
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -23,6 +31,13 @@ CREATE INDEX IF NOT EXISTS task_labels_lookup ON task_labels(workspace,label,tas
     # A cached cutoff and event watermark can only prove results under the
     # ranking that produced them. Force a complete selection on first refresh.
     4: "DELETE FROM context_checks;",
+    5: EVIDENCE_EVENT_MIGRATION,
+    6: ROOM_MIGRATION,
+    7: SHARING_MIGRATION,
+    8: DELIVERY_MIGRATION,
+    9: POSITION_MIGRATION,
+    10: MEMORY_INDEX_MIGRATION,
+    11: INTAKE_MIGRATION,
 }
 
 
@@ -37,7 +52,7 @@ def apply_statements(db, script):
         raise ValueError("Incomplete migration SQL")
 
 
-def migrate(db, initial_schema):
+def migrate(db, initial_schema, *, system_tables=()):
     # executescript() can implicitly commit a connection. Execute each complete
     # DDL statement on the same transaction as the version update instead.
     db.execute("BEGIN IMMEDIATE")
@@ -48,14 +63,19 @@ def migrate(db, initial_schema):
         current = db.execute("PRAGMA user_version").fetchone()[0]
         if current > SCHEMA_VERSION:
             raise RuntimeError(f"Workspace schema {current} is newer than this service")
+        if current >= 5 and "evidence_id" not in {row[1] for row in db.execute("PRAGMA table_info(workspace_events)")}:
+            raise RuntimeError("Workspace database belongs to a different schema branch")
         if identity == 0:
             tables = {row[0] for row in db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
             )}
+            tables.difference_update(system_tables)
             if tables and not {"members", "evidence", "contexts"} <= tables:
                 raise RuntimeError("Database is not a recognized workspace")
         for version in range(current + 1, SCHEMA_VERSION + 1):
             apply_statements(db, initial_schema if version == 1 else MIGRATIONS[version])
+            if version == 10:
+                rebuild(db)
             db.execute(f"PRAGMA user_version={version}")
         db.execute(f"PRAGMA application_id={APPLICATION_ID}")
         db.commit()

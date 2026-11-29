@@ -28,7 +28,7 @@ class HTTPSDeploymentTest(unittest.TestCase):
     def test_caddy_proxies_independent_members_with_verified_tls(self):
         with tempfile.TemporaryDirectory() as directory:
             local = Path(directory)
-            store = Store(local / "workspace.sqlite3")
+            store = Store(local / "workspace-authority")
             alice = store.member("review", "alice", "member")
             bob = store.member("review", "bob", "member")
             with ThreadingHTTPServer(("127.0.0.1", 0), handler(store)) as backend:
@@ -62,7 +62,7 @@ class HTTPSDeploymentTest(unittest.TestCase):
                 stdout=output, stderr=output, env=env,
             )
             try:
-                self.exercise_proxy(proxy, log, url, ca_file, local / "workspace.sqlite3", alice, bob)
+                self.exercise_proxy(proxy, log, url, ca_file, local / "workspace-authority", alice, bob)
             finally:
                 if proxy.poll() is None:
                     proxy.terminate()
@@ -96,8 +96,10 @@ class HTTPSDeploymentTest(unittest.TestCase):
         for scope in ("private", "team"):
             proof = tool(writer, "evidence_register", quote=f"{scope} review",
                          source=f"log:{scope}", scope=scope)
-            tool(writer, "memory_publish", key=scope, assertion=f"{scope} review",
-                 evidence_id=proof["evidence_id"], scope=scope)
+            memory = tool(writer, "memory_publish", key=scope, assertion=f"{scope} review",
+                          evidence_id=proof["evidence_id"], scope=scope, allow_declared=True)
+            if scope == "team":
+                self.assertEqual(tool(writer, "memory_confirm", revision_id=memory["revision_id"])["state"], "confirmed")
 
         requests = [
             {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
@@ -116,7 +118,7 @@ class HTTPSDeploymentTest(unittest.TestCase):
         self.assertEqual([item["assertion"] for item in view["items"]], ["team review"])
 
         revoked = subprocess.run(
-            [sys.executable, "-m", "quotemem_team", "--db", str(db), "revoke-member", "review", "bob"],
+            [sys.executable, "-m", "quotemem_team", "--data-dir", str(db), "revoke-member", "review", "bob"],
             cwd=ROOT, capture_output=True, text=True, check=True, timeout=5,
         )
         self.assertEqual(json.loads(revoked.stdout), {"revoked": True})

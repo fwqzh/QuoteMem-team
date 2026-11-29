@@ -25,7 +25,7 @@ class LivePiTest(unittest.TestCase):
         config.mkdir()
         read_file = root / "fixture.txt"
         read_file.write_text("safe local fixture")
-        store = Store(root / "team.sqlite3")
+        store = Store(root / "team-authority")
         reader = store.member("demo", "reader", "member")
         writer = store.member("demo", "author", "member")
         author = {"workspace": "demo", "role": "member", "principal": "author"}
@@ -73,7 +73,7 @@ class LivePiTest(unittest.TestCase):
                 {"method": "notifications/initialized"},
                 {"id": 2, "method": "tools/call", "params": {"name": "memory_publish", "arguments": {
                     **body, "assertion": "migration SECOND_VALUE",
-                    "expected_revision_id": first["revision_id"],
+                    "expected_revision_id": first["revision_id"], "allow_declared": True,
                 }}},
             ]
             bridge = subprocess.run(
@@ -84,7 +84,16 @@ class LivePiTest(unittest.TestCase):
             )
             _, receipt = map(json.loads, bridge.stdout.splitlines())
             case.assertFalse(receipt["result"]["isError"])
-            case.assertIn("revision_id", receipt["result"]["structuredContent"])
+            version = receipt["result"]["structuredContent"]["revision_id"]
+            protocol[-1]["params"] = {"name": "memory_confirm", "arguments": {"revision_id": version}}
+            confirmed = subprocess.run(
+                [sys.executable, "-m", "quotemem_team.mcp"], timeout=10, check=True,
+                env={**os.environ, "TEAM_URL": team, "TEAM_WORKSPACE": "demo", "TEAM_TOKEN": writer},
+                input="".join(json.dumps({"jsonrpc": "2.0", **line}) + "\n" for line in protocol),
+                capture_output=True, text=True,
+            )
+            case.assertEqual(json.loads(confirmed.stdout.splitlines()[-1])["result"]["structuredContent"]["state"],
+                             "confirmed")
 
         provider = self.start(Model)
         (config / "models.json").write_text(json.dumps({"providers": {"local": {

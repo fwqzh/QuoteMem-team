@@ -16,14 +16,25 @@ BOOLEAN = {"type": "boolean"}
 
 TOOLS = {
     "workspace_identity": ("Identify the authenticated workspace, principal and role.", "identity", {}, []),
+    "room_list": ("List rooms in your current audience.", "rooms/list", {}, []),
+    "memory_room_intake": ("Submit a work record for policy-aware Room sharing. Reuse the operation ID on retry.",
+                           "rooms/{room_id}/intake",
+                           {"room_id": STRING, "record": STRING, "source": STRING, "task_id": STRING,
+                            "task_context": STRING, "evidence_ids": ARRAY, "private_only": BOOLEAN},
+                           ["room_id", "record", "operation_id"]),
+    "memory_room_intake_read": ("Read the exact preview for a Room intake.",
+                               "rooms/{room_id}/intake/{intake_id}/read",
+                               {"room_id": STRING, "intake_id": STRING}, ["room_id", "intake_id"]),
     "context_build": ("Build an authorized context.", "contexts",
-                      {"query": STRING, "task_id": STRING, "budget_bytes": INTEGER, "max_items": INTEGER, "required_keys": ARRAY, "ttl_seconds": INTEGER}, ["query"]),
+                      {"query": STRING, "task_id": STRING, "room_id": STRING, "budget_bytes": INTEGER, "max_items": INTEGER,
+                       "required_keys": ARRAY, "ttl_seconds": INTEGER, "shared_only": BOOLEAN}, ["query"]),
     "context_validate": ("Check a context generation.", "contexts/{context_id}/validate",
                          {"context_id": STRING, "generation": INTEGER}, ["context_id", "generation"]),
     "context_refresh": ("Refresh an authorized context.", "contexts/{context_id}/refresh",
                         {"context_id": STRING, "generation": INTEGER}, ["context_id", "generation"]),
     "evidence_register": ("Register evidence. Scope defaults to private.", "evidence",
-                          {"quote": STRING, "source": STRING, "scope": STRING}, ["quote", "source"]),
+                          {"quote": STRING, "source": STRING, "scope": STRING, "evidence_mode": STRING},
+                          ["quote", "source"]),
     "evidence_read": ("Read authorized evidence.", "evidence/{evidence_id}/read",
                       {"evidence_id": STRING}, ["evidence_id"]),
     "evidence_restrict": ("Restrict a shared evidence binding to its owner.", "evidence/{evidence_id}/restrict",
@@ -32,10 +43,16 @@ TOOLS = {
                           "evidence/{evidence_id}/withdraw", {"evidence_id": STRING}, ["evidence_id"]),
     "memory_history": ("Read authorized memory history.", "memories/{memory_id}/history",
                        {"memory_id": STRING}, ["memory_id"]),
-    "memory_publish": ("Publish a version of a memory.", "memories",
+    "memory_publish": ("Write a private version or propose a shared version for confirmation.", "memories",
                        {"key": STRING, "assertion": STRING, "evidence_id": STRING,
-                        "scope": STRING, "expected_revision_id": STRING, "depends_on": ARRAY, "lesson": {"type": "object"}},
-                       ["key", "assertion", "evidence_id"]),
+                        "scope": STRING, "kind": STRING, "allow_declared": BOOLEAN,
+                        "source_revision_id": STRING, "evidence_mode": STRING,
+                        "expected_revision_id": STRING, "depends_on": ARRAY, "lesson": {"type": "object"}},
+                       ["key"]),
+    "memory_confirm": ("Confirm the exact proposed shared version after human approval.",
+                       "memories/{revision_id}/confirm", {"revision_id": STRING}, ["revision_id"]),
+    "memory_withdraw": ("Withdraw the exact version and invalidate its derived memories.",
+                        "memories/{revision_id}/withdraw", {"revision_id": STRING}, ["revision_id"]),
     "proposal_create": ("Propose a task with team-visible evidence.", "proposals",
                         {"title": STRING, "evidence_id": STRING}, ["title", "evidence_id"]),
     "proposal_adopt": ("Adopt a proposal as a shared task. Requires a workspace administrator.",
@@ -67,7 +84,7 @@ TOOLS = {
 }
 DEDUPLICATED_WRITES = {
     "evidence_register", "memory_publish", "proposal_create", "proposal_adopt", "lesson_feedback",
-    "task_create", "task_claim", "task_contribute",
+    "task_create", "task_claim", "task_contribute", "memory_room_intake",
 }
 
 
@@ -97,13 +114,14 @@ class Bridge(WorkspaceClient):
             raise ValueError
         for key in re.findall(r"\{(\w+)\}", route):
             identifier = args.pop(key)
-            if not isinstance(identifier, str) or not re.fullmatch(r"[0-9a-f]{32}", identifier):
+            pattern = r"[a-z][a-z0-9_-]{0,31}" if key == "room_id" else r"[0-9a-f]{32}"
+            if not isinstance(identifier, str) or not re.fullmatch(pattern, identifier):
                 raise ValueError
             route = route.replace("{" + key + "}", identifier)
         operation = args.pop("operation_id", None)
         failed = False
         try:
-            data = self.post(route, args, operation_id=operation)
+            data = self.post(route, args, operation_id=operation, timeout=35 if name == "memory_room_intake" else 10)
         except HTTPError as error:
             with error:
                 try:

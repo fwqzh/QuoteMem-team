@@ -5,11 +5,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install .
       - run: python3 -m unittest discover -s tests -v
+      - run: python3 -m examples.replay_validation --seed 742
+      - run: python3 -m examples.five_minutes
       - run: python3 -m examples.two_agents
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm install --prefix "$RUNNER_TEMP/pi" --no-audit --no-fund @earendil-works/pi-coding-agent@1.6.1
       - run: PI_BIN="$RUNNER_TEMP/pi/node_modules/.bin/pi" python3 -m unittest discover -s tests -p test_pi_live.py -v
-      - run: node --test adapters/pi/test.mjs
+      - run: node --test adapters/pi/test.mjs tests/dsh_native.test.mjs
