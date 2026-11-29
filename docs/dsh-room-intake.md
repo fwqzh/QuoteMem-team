@@ -66,7 +66,8 @@ in the transcript, so check the refreshed Team context directly.
 
 For an isolated CLI trial, start with a new state directory. Run both the
 installation and the test prompt in the same shell with the agent connection
-values above.
+values above. The npm CLI tested here is `@deepseek-ai/dsh@0.2.2-rc.5` with
+Node 24.9 or later. Its plugin installation requires `pnpm` on `PATH`.
 
 ```sh
 trial_dir=$(mktemp -d)
