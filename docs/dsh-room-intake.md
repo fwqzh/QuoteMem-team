@@ -26,7 +26,7 @@ machines, use the [HTTPS setup](deployment.md). Set each participant's own
 1. The reader asks DSH `DFX 灰度请求为什么排队？` and saves the session ID.
    Before publication, the Team context should have no matching conclusion.
 2. The author tells DSH to submit the exact `conclusion` in `trial.json` with
-   `memory_room_intake`, using `evidence_id` from that file and a fresh
+   `memory_room_intake`, using `room_id` of `dfx`, `evidence_id` from that file, and a fresh
    operation ID such as `dfx-trial-publish`. Keep the receipt.
 3. The reader asks again in the same session. Check the exact conclusion and
    its evidence ID with `memory_context`, or inspect the shared context in the

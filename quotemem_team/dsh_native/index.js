@@ -230,7 +230,8 @@ export async function apply(ctx, config) {
     { query: { ...string, required: true }, room_id: string },
     (args, signal) => post('contexts', selector(args.query, args.room_id || defaultRoom), signal));
   define('memory_room_intake', 'Submit a Room work record for policy-aware sharing. Show pending drafts to the user. Keep the same operation ID on retry.',
-    { room_id: string, record: { ...string, required: true }, operation_id: { ...string, required: true },
+    { room_id: { ...string, description: defaultRoom ? `Omit to use the configured Room (${defaultRoom}).` : 'Exact lower-case Room ID.' },
+      record: { ...string, required: true }, operation_id: { ...string, required: true },
       source: string, task_id: string, task_context: string, evidence_ids: { type: 'array', items: string },
       private_only: { type: 'boolean' } },
     ({ room_id, operation_id, ...body }, signal) => post(`rooms/${validRoom(room_id || defaultRoom)}/intake`,
