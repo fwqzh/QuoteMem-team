@@ -38,8 +38,33 @@ availability and transitive dependencies before returning content. A match
 in another Room does not become a candidate. An exact Room selector takes
 its candidates from the query's terms, including for decisions. The workspace
 selector without a Room retains the legacy shared decision fallback. A broad
-query with common terms can visit many matching postings. The projection can
-be rebuilt from committed heads.
+query with common terms can visit many matching postings.
+
+`memory-index WORKSPACE` reports the authority's head-change sequence and
+the projection's `indexed_through` sequence. Routine head writes advance
+both in the publication transaction. Journal compaction keeps this coverage
+check intact. When the projection has no coverage or falls behind, recall
+selects current heads from the authorized HeavenBase partitions and uses the
+same ranking and evidence checks. Both paths recheck current Room, audience,
+revision, and source visibility against the authority before returning text.
+
+```sh
+quotemem-team --data-dir PATH memory-index WORKSPACE
+quotemem-team --data-dir PATH memory-index WORKSPACE --rebuild
+```
+
+The rebuild takes a single workspace transaction and recomputes postings
+from its current heads. The schema 12 migration does this for existing stores.
+
+## QuoteMem upgrades
+
+CI downloads the exact version and verifies the wheel hash in
+`requirements/quotemem-wheel.txt`. To upgrade, review QuoteMem's storage and
+quote-location changes, update the dependency and hash together, and install
+the candidate wheel in an isolated environment. Open a copy of a current
+workspace, run `tests/test_heavenbase.py` against the legacy fixture, and check
+quoted history, visibility, withdrawal and context refresh. Then run the
+native DSH and three-harness DFX suites before using the release on shared data.
 
 ## Local scale check
 

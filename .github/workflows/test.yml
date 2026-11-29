@@ -1,5 +1,9 @@
 name: Test
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -8,14 +12,35 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install .
-      - run: python3 -m unittest discover -s tests -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.13.1'
+      - name: Install the verified authority and Team package
+        run: |
+          python -m pip download --only-binary=:all: --no-deps --require-hashes -r requirements/quotemem-wheel.txt -d "$RUNNER_TEMP/authority"
+          python -m pip install "$RUNNER_TEMP/authority/"*.whl .
+      - name: Install supported harnesses
+        run: |
+          npm install --prefix "$RUNNER_TEMP/harnesses" --no-audit --no-fund \
+            @deepseek-ai/dsh@0.2.2-rc.5 @earendil-works/pi-coding-agent@1.6.1 @openai/codex@0.171.0-alpha.13.2
+          mkdir "$RUNNER_TEMP/caddy"
+          curl --fail --show-error --silent --location --retry 3 \
+            https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz \
+            --output "$RUNNER_TEMP/caddy/archive.tar.gz"
+          printf '%s  %s\n' '5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb' "$RUNNER_TEMP/caddy/archive.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/caddy/archive.tar.gz" -C "$RUNNER_TEMP/caddy" caddy
+      - name: Test with real clients and local model fixtures
+        run: |
+          export DSH_BIN="$RUNNER_TEMP/harnesses/node_modules/.bin/dsh"
+          export PI_BIN="$RUNNER_TEMP/harnesses/node_modules/.bin/pi"
+          export CODEX_BIN="$RUNNER_TEMP/harnesses/node_modules/.bin/codex"
+          export CADDY_BIN="$RUNNER_TEMP/caddy/caddy"
+          export QUOTEMEM_LIVE_BIN="$(command -v quotemem)"
+          for binary in "$DSH_BIN" "$PI_BIN" "$CODEX_BIN" "$CADDY_BIN" "$QUOTEMEM_LIVE_BIN"; do
+            test -x "$binary"
+          done
+          python3 -m unittest discover -s tests -v
       - run: python3 -m examples.replay_validation --seed 742
       - run: python3 -m examples.five_minutes
       - run: python3 -m examples.two_agents
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm install --prefix "$RUNNER_TEMP/pi" --no-audit --no-fund @earendil-works/pi-coding-agent@1.6.1
-      - run: PI_BIN="$RUNNER_TEMP/pi/node_modules/.bin/pi" python3 -m unittest discover -s tests -p test_pi_live.py -v
       - run: node --test adapters/pi/test.mjs tests/dsh_native.test.mjs

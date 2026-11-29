@@ -34,29 +34,8 @@ class RoomIntakeFixture:
         self.suggest = []
         self.before_model_result = None
         self.drop_intake_reply = False
-
+        classifier = self.sharing_classifier()
         fixture = self
-
-        class ClassifierFixture(BaseHTTPRequestHandler):
-            def log_message(self, *_):
-                pass
-
-            def do_POST(self):
-                if self.path != "/v1/chat/completions" or self.headers.get("Authorization") != "Bearer test-model-key":
-                    self.send_error(404)
-                    return
-                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                fixture.model_calls.append(json.loads(request["messages"][1]["content"]))
-                if fixture.before_model_result:
-                    fixture.before_model_result()
-                proposals = json.dumps({"candidates": fixture.suggest})
-                result = {"choices": [{"message": {"content": proposals}}]}
-                self.send_response(200)
-                self.end_headers()
-                self.wfile.write(json.dumps(result).encode())
-
-        model = self.start_server(ClassifierFixture)
-        classifier = SharingModel(f"http://127.0.0.1:{model.server_port}/v1", "fixture", "test-model-key")
 
         class IntakeHandler(handler(self.store, classifier=classifier)):
             def reply(self, status, body):
@@ -82,6 +61,30 @@ class RoomIntakeFixture:
             "expected_version": 1, "profile": {"grants": {"root_cause": "room"}, "private_categories": ["raw_log"]},
             "reason": "Share diagnosis and keep raw logs private",
         })
+
+    def sharing_classifier(self):
+        fixture = self
+
+        class ClassifierFixture(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                if self.path != "/v1/chat/completions" or self.headers.get("Authorization") != "Bearer test-model-key":
+                    self.send_error(404)
+                    return
+                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                fixture.model_calls.append(json.loads(request["messages"][1]["content"]))
+                if fixture.before_model_result:
+                    fixture.before_model_result()
+                proposals = json.dumps({"candidates": fixture.suggest})
+                result = {"choices": [{"message": {"content": proposals}}]}
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(result).encode())
+
+        model = self.start_server(ClassifierFixture)
+        return SharingModel(f"http://127.0.0.1:{model.server_port}/v1", "fixture", "test-model-key")
 
     def start_server(self, factory):
         server = ThreadingHTTPServer(("127.0.0.1", 0), factory)

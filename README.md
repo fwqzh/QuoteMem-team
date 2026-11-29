@@ -1,9 +1,13 @@
 # QuoteMem-team
 
-A verifiable shared memory service for teams of agents. Team members confirm
-the memory versions their agents can retrieve, and agents can check and refresh
-their context when shared decisions or evidence change. The service runs on a
-single node using QuoteMem’s bundled HeavenBase runtime.
+QuoteMem-team extends QuoteMem with evidence-backed Room memory for teams
+using DeepSeek Harness, Pi, or MCP clients. A teammate can publish a verified
+conclusion once. Other members can recall it on their next request, and
+withdrawing the evidence removes the conclusion from future recalls. The
+service uses QuoteMem's bundled HeavenBase runtime as its authoritative store.
+
+Start with the [two-person DSH trial](docs/dsh-room-intake.md#two-person-trial)
+for the full publish, recall, and withdrawal flow.
 
 ## Run the demo
 
@@ -15,8 +19,9 @@ python3 -m examples.two_agents
 ```
 
 The demo starts an ephemeral HTTP service, creates two credentials and shows
-task handoff, selective sharing, context refresh and source withdrawal. The package the `quotemem-team` and `quotemem-team-mcp` commands. To run the example against a fresh persistent workspace, issue
-credentials and start the service:
+task handoff, selective sharing, context refresh and source withdrawal. The
+package installs `quotemem-team` and `quotemem-team-mcp`. For a persistent
+workspace, issue credentials and start the service:
 
 ```sh
 export ALICE_TOKEN="$(python3 -m quotemem_team member demo alice)"
@@ -414,3 +419,8 @@ unfinished jobs at the configured URL. A temporary upstream failure leaves
 local copies withdrawn. A changed upstream revision is kept pending for
 operator investigation instead of forgetting a newer revision implicitly.
 Use this only when authorized to erase that memory from the upstream service.
+
+## License
+
+MIT. See [LICENSE](LICENSE). The service installs the separately distributed
+QuoteMem package and uses its bundled HeavenBase runtime.

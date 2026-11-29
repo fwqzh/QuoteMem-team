@@ -4,6 +4,45 @@ Use the native DSH bundle to submit Room work and recall shared memory at
 provider request time. Start with a disposable DSH profile and a separate
 Team workspace.
 
+## Two-person trial
+
+The operator creates a disposable Room with a verified synthetic conclusion,
+an author credential, and a separate reader credential. From the repository
+root with the package installed, run:
+
+```sh
+trial_dir=$(mktemp -d)
+python -m examples.prepare_dsh_trial "$trial_dir/authority" > "$trial_dir/trial.json"
+quotemem-team --data-dir "$trial_dir/authority" serve --port 8770
+```
+
+Set the classifier environment below before starting the Team server. Give
+each participant only their own agent credential from `trial.json` and the
+connection values `TEAM_WORKSPACE=dsh-trial`, `TEAM_ROOM_ID=dfx`, and
+`TEAM_URL=http://127.0.0.1:8770` for sessions on the same machine. For separate
+machines, use the [HTTPS setup](deployment.md). Set each participant's own
+`DSH_HOME` and `DSH_AGENTS_HOME` to disposable paths during the trial.
+
+1. The reader asks DSH `DFX 灰度请求为什么排队？` and saves the session ID.
+   Before publication, the Team context should have no matching conclusion.
+2. The author tells DSH to submit the exact `conclusion` in `trial.json` with
+   `memory_room_intake`, using `evidence_id` from that file and a fresh
+   operation ID such as `dfx-trial-publish`. Keep the receipt.
+3. The reader asks again in the same session. Check the exact conclusion and
+   its evidence ID with `memory_context`, or inspect the shared context in the
+   next model request. The author's Shared memory panel shows delivery.
+4. The author withdraws the registered source using
+   `POST /v1/workspaces/dsh-trial/evidence/EVIDENCE_ID/withdraw` with their
+   own credential and an empty JSON object. The reader asks again in the
+   same session and checks that the context no longer includes the source.
+
+Record publication-to-recall and withdrawal-to-refresh times, any manual
+lookup needed, and whether each participant would use the workflow again.
+The trial tests retrieval and handoff. Existing conversation text remains
+in the transcript, so check the refreshed Team context directly.
+
+## Configure the native plugin
+
 1. Configure the Team server's classifier with `TEAM_SHARING_MODEL_URL`
    (OpenAI-compatible base URL), `TEAM_SHARING_MODEL`, and
    `TEAM_SHARING_MODEL_KEY`. The classifier receives the work record,
@@ -113,3 +152,20 @@ change. The requests were started immediately and include host startup.
 These measurements use scripted responses on loopback. The [storage
 benchmark](storage-boundaries.md#local-scale-check) measures authority latency
 separately.
+
+### Real classification
+
+Set `TEAM_DFX_REAL_CLASSIFIER=1` and the three `TEAM_SHARING_MODEL_*` settings
+to exercise a real OpenAI-compatible classifier with the synthetic DFX
+record. Set `CODEX_BIN`, `PI_BIN` and `DSH_BIN` to the three executables and run:
+
+```sh
+python -m unittest discover -s tests -p test_dfx_harnesses.py -v
+```
+
+A local run with Qwen3-4B-Instruct-2507 (4-bit MLX) split the four excerpts,
+published the root cause, queued rollout for review, and kept the log and
+personal note private. After the Room and member updates, the next rollout
+record published through Pi and appeared in DSH. Existing private records
+stayed private. The real classifier made the sharing suggestions. The three
+harness provider fixtures scripted tool invocation and observed delivery.

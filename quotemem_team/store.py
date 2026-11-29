@@ -546,12 +546,15 @@ class Store:
                *, room=None, stats=None):
         query_terms = terms(query)
         arguments = {**scoped(actor), **memory_index.search_args(db, actor, room, query_terms, required_keys, shared_only)}
+        coverage = memory_index.coverage(db, actor["workspace"])
+        candidates = memory_index.MATCHES if coverage["ready"] else memory_index.AUTHORITY_HEADS
         if stats is not None:
+            stats.update(coverage)
             stats["candidates"] = db.execute(
-                "WITH " + memory_index.MATCHES + " SELECT count(*) FROM candidates", arguments,
+                "WITH " + candidates + " SELECT count(*) FROM candidates", arguments,
             ).fetchone()[0]
         rows = db.execute(
-            BLOCKED_TASKS + "," + memory_index.MATCHES + """,
+            BLOCKED_TASKS + "," + candidates + """,
             lineage(root,id) AS (
                 SELECT id,id FROM candidates
                 UNION SELECT a.root,d.parent FROM lineage a JOIN version_dependencies d ON d.child=a.id
@@ -577,6 +580,8 @@ class Store:
             "CROSS JOIN versions v ON v.id=c.id CROSS JOIN memories m ON m.id=v.memory_id AND m.current=v.id "
             "JOIN evidence e ON e.id=v.evidence_id LEFT JOIN lesson_specs l ON l.revision_id=v.id "
             "WHERE m.workspace=:workspace AND " + visible_sql("m") +
+            " AND EXISTS(SELECT 1 FROM json_each(:partitions) permitted "
+            "WHERE m.scope=json_extract(permitted.value,'$[0]') AND m.owner=json_extract(permitted.value,'$[1]'))" +
             " AND NOT EXISTS(SELECT 1 FROM invalid_roots WHERE id=c.id)",
             arguments,
         )

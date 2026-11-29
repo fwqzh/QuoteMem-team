@@ -105,6 +105,20 @@ class HarnessModel(BaseHTTPRequestHandler):
 @unittest.skipUnless(all(os.environ.get(name) for name in ("CODEX_BIN", "PI_BIN", "DSH_BIN")),
                      "Set CODEX_BIN, PI_BIN and DSH_BIN for the live three-Harness DFX fixture")
 class ThreeHarnessDFXTest(RoomIntakeFixture, unittest.TestCase):
+    def sharing_classifier(self):
+        if os.environ.get("TEAM_DFX_REAL_CLASSIFIER") != "1":
+            return super().sharing_classifier()
+        from quotemem_team.sharing_model import SharingModel
+
+        model = SharingModel.from_environment()
+        self.assertIsNotNone(model, "Set the TEAM_SHARING_MODEL settings for real DFX classification")
+
+        def classify(payload):
+            self.model_calls.append(payload)
+            return model(payload)
+
+        return classify
+
     def local_server(self, factory):
         server = self.start_server(factory)
         server.requests = []
@@ -166,9 +180,13 @@ approval_mode = "approve"
                                         for row in codex.requests[0].get("tools", [])]))
         self.assertEqual(len(self.model_calls), 1, codex_output)
         first = self.codex.post("rooms/dfx/intake", record, operation_id="dfx-codex")
-        self.assertEqual([item["state"] for item in first["candidates"]], ["shared", "pending", "private", "private"])
-        self.assertEqual(first["candidates"][0]["credential"], "codex")
-        root_revision = first["candidates"][0]["revision_id"]
+        candidates = first["candidates"]
+        self.assertEqual(len(candidates), 4, candidates)
+        self.assertEqual({item["text"]: item["state"] for item in candidates},
+                         {ROOT: "shared", ROLL: "pending", LOG: "private", NOTE: "private"}, candidates)
+        root = next(item for item in candidates if item["text"] == ROOT)
+        self.assertEqual(root["credential"], "codex")
+        root_revision = root["revision_id"]
 
         update = self.lead.post("rooms/dfx/position/propose", {
             "expected_version": 1, "profile": {"categories": ["root_cause", "rollout"]}, "reason": "Rollout is in scope",

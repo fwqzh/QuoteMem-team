@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import delivery, intake, journal, lessons, positioning, rooms, verification, workspace
+from . import delivery, intake, journal, lessons, memory_index, positioning, rooms, verification, workspace
 from .client import WorkspaceClient
 from .quotemem import enqueue_withdrawal, read_quote, reconcile, run_withdrawals
 from .store import Problem, Store, digest, encode, text
@@ -272,6 +272,9 @@ def main():
     compact = commands.add_parser("compact-events", help="Retain the newest workspace events")
     compact.add_argument("workspace")
     compact.add_argument("--keep", type=int, default=10000)
+    index = commands.add_parser("memory-index", help="Inspect or rebuild workspace search postings")
+    index.add_argument("workspace")
+    index.add_argument("--rebuild", action="store_true")
     commands.add_parser("prune-contexts", help="Remove expired local context handles")
     migration = commands.add_parser("migrate-sqlite", help="Snapshot a legacy Team SQLite file into a new HeavenBase workspace")
     migration.add_argument("source", type=Path)
@@ -418,6 +421,11 @@ def main():
         with store.transaction(write=True) as db:
             removed = journal.compact(db, args.workspace, args.keep)
         print(encode({"removed": removed}))
+    elif args.command == "memory-index":
+        with store.transaction(write=args.rebuild) as db:
+            if args.rebuild:
+                memory_index.rebuild_projection(db, args.workspace)
+            print(encode(memory_index.coverage(db, args.workspace)))
     elif args.command == "reconcile-quotes":
         result = reconcile(store, args.url, args.workspace)
         print(encode(result))
