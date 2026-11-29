@@ -3,7 +3,7 @@
 import json
 
 from .search import terms
-from .visibility import role_scope
+from .visibility import MAINTAINER_SUFFIX, role_scope
 
 MIGRATION = """
 CREATE TABLE memory_postings(
@@ -68,14 +68,19 @@ def partitions(db, actor, room, shared_only):
     from .rooms import require_member
 
     if room is not None:
-        require_member(db, actor, room)
-        return [(f"room:{room}", "")]
+        role = require_member(db, actor, room)
+        result = [(f"room:{room}", "")]
+        if role == "maintainer":
+            result.append((f"room:{room}{MAINTAINER_SUFFIX}", ""))
+        return result
     result = [("team", ""), (role_scope(actor), "")]
     if not shared_only:
         result.append(("private", actor["principal"]))
-    for row in db.execute("SELECT room_id FROM room_members WHERE workspace=? AND principal=?",
+    for row in db.execute("SELECT room_id,role FROM room_members WHERE workspace=? AND principal=?",
                           (actor["workspace"], actor["principal"])):
         result.append((f"room:{row[0]}", ""))
+        if row[1] == "maintainer":
+            result.append((f"room:{row[0]}{MAINTAINER_SUFFIX}", ""))
     return sorted(set(result))
 
 

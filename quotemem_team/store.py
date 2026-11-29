@@ -11,7 +11,7 @@ from uuid import uuid4
 from . import delivery, journal, memory_index, rooms, sharing
 from .migrations import migrate
 from .search import rank, selected_cutoff, terms
-from .visibility import BLOCKED_TASKS, permits_derivation, role_scope, scoped, visible_sql
+from .visibility import BLOCKED_TASKS, permits_derivation, readable_support_sql, role_scope, room_audience, scoped, visible_sql
 
 
 class Problem(Exception):
@@ -40,8 +40,12 @@ def digest(value):
 
 def write_scope(db, actor, body):
     scope = body.get("scope", "private")
-    if isinstance(scope, str) and scope.startswith("room:"):
-        rooms.require_member(db, actor, rooms.room_id(scope[5:]))
+    audience = room_audience(scope)
+    if audience:
+        from .room_scope import RoomScope
+
+        room, access = audience
+        RoomScope(actor["workspace"], room, access).authorize(db, actor)
     elif scope not in ("private", "team", role_scope(actor)):
         raise Problem(422, "invalid_scope")
     return scope
@@ -109,11 +113,7 @@ CREATE INDEX IF NOT EXISTS context_expiry_time ON context_expiry(expires_at);
 """
 
 
-UNREADABLE_SOURCE = """
-    v.state='withdrawn' OR e.withdrawn=1 OR (
-        e.scope<>'team' AND (e.scope<>m.scope OR (e.scope='private' AND m.owner<>e.owner))
-    )
-"""
+UNREADABLE_SOURCE = "v.state='withdrawn' OR e.withdrawn=1 OR NOT " + readable_support_sql("m", "e")
 
 INACCESSIBLE_REVISIONS = BLOCKED_TASKS + f""", invalid(id) AS (
     SELECT v.id FROM versions v JOIN memories m ON m.id=v.memory_id
@@ -309,6 +309,12 @@ class Store:
                                     "revision_id": row["revision_id"], "quote_index": row["quote_index"]}
         else:
             result["provenance"] = {"kind": "quotemem"}
+        if row["quote"] is not None:
+            span = db.execute("SELECT source_id,quote_span FROM room_evidence_spans WHERE evidence_id=?",
+                              (evidence_id,)).fetchone()
+            if span is not None:
+                result["citation"] = {"source_evidence_id": span["source_id"],
+                                      "span": json.loads(span["quote_span"])}
         return result
 
     @staticmethod
@@ -381,7 +387,7 @@ class Store:
             raise Problem(409, "dependency_replaced_by_write")
 
     @staticmethod
-    def publish(db, actor, body, *, propose_shared=False):
+    def publish(db, actor, body, *, propose_shared=False, managed_intake=False):
         key = text(body.get("key"), 120)
         lesson = body.get("lesson")
         if lesson is not None:
@@ -389,6 +395,8 @@ class Store:
 
             lesson = validate(lesson)
         scope = write_scope(db, actor, body)
+        if not managed_intake and Store.requires_intake(db, actor, scope):
+            raise Problem(409, "room_intake_required")
         kind = body.get("kind", "observation")
         if kind not in ("observation", "decision"):
             raise Problem(422, "invalid_memory_kind")
@@ -490,9 +498,19 @@ class Store:
         return {"memory_id": memory_id, "revision_id": revision}
 
     @staticmethod
+    def requires_intake(db, actor, scope):
+        audience = room_audience(scope)
+        if not audience:
+            return False
+        from .positioning import current_profiles
+
+        profile, _ = current_profiles(db, actor, audience[0])
+        return bool(profile["profile"]["categories"])
+
+    @staticmethod
     def manage_version(db, actor, revision, *, confirm):
         row = db.execute(
-            "SELECT v.state,v.proposed_from,v.proposed_epoch,m.current,m.head_epoch,m.id AS memory_id FROM versions v "
+            "SELECT v.state,v.proposed_from,v.proposed_epoch,m.current,m.head_epoch,m.scope,m.id AS memory_id FROM versions v "
             "JOIN memories m ON m.id=v.memory_id WHERE m.workspace=:workspace AND v.id=:id "
             "AND (v.author=:owner OR :is_admin) AND v.state<>'withdrawn' AND " + visible_sql("m"),
             {**scoped(actor), "id": revision},
@@ -502,6 +520,8 @@ class Store:
         if confirm:
             Store.authorized_revision(db, actor, revision)
             if row["state"] == "proposed":
+                if Store.requires_intake(db, actor, row["scope"]):
+                    raise Problem(409, "room_intake_required")
                 if row["proposed_from"] != row["current"] or row["proposed_epoch"] != row["head_epoch"]:
                     raise Problem(409, "revision_conflict")
                 db.execute("UPDATE versions SET state='confirmed' WHERE id=?", (revision,))

@@ -1194,6 +1194,10 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         apply_statements(db, journal.SCHEMA)
 
     def restore_v8_positions(self, db):
+        db.execute("DROP TRIGGER withdraw_narrowed_copies")
+        db.execute("DROP TABLE room_evidence_spans")
+        db.execute("DROP TABLE sharing_candidates")
+        db.execute("DROP TABLE room_intakes")
         for table in ("context_room_filters", "memory_postings", "position_heads", "position_versions", "actor_credentials"):
             db.execute(f"DROP TABLE {table}")
 

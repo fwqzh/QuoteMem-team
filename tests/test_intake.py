@@ -1,0 +1,188 @@
+"""Exercise the Room intake and policy control plane over the real authority."""
+
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import HTTPError
+
+from quotemem_team.__main__ import handler
+from quotemem_team.client import WorkspaceClient
+from quotemem_team.store import Store
+
+
+ROOT = "DFX 连接池过载导致请求排队"
+ROLL = "DFX 灰度验证通过 rollout-one"
+ROLL2 = "DFX 灰度验证通过 rollout-two"
+LOG = "DFX internal_raw_log 非公开"
+NOTE = "DFX personal_note 个人备忘"
+
+
+class RoomIntakeTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.store = Store(root / "authority")
+        self.addCleanup(self.store.close)
+        self.store.member("project", "lead", "admin")
+        self.store.member("project", "alice", "member")
+        self.store.member("project", "bob", "member")
+        self.model_calls = []
+        self.suggest = []
+        self.before_model_result = None
+
+        def classifier(payload):
+            self.model_calls.append(payload)
+            if self.before_model_result:
+                self.before_model_result()
+            return self.suggest
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler(self.store, classifier=classifier))
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.url = f"http://127.0.0.1:{server.server_port}"
+        self.lead = self.client("lead", "human", "admin")
+        self.human = self.client("alice", "human", "review")
+        self.codex = self.client("alice", "agent", "codex")
+        self.pi = self.client("alice", "agent", "pi")
+        self.dsh = self.client("bob", "agent", "dsh")
+        self.lead.post("rooms", {"room_id": "dfx", "position": {
+            "purpose": "Verified troubleshooting conclusions", "categories": ["root_cause"],
+        }})
+        for name in ("alice", "bob"):
+            self.lead.post("rooms/dfx/members", {"principal": name, "role": "member"})
+        self.human.post("rooms/dfx/member-position/update", {
+            "expected_version": 1, "profile": {"grants": {"root_cause": "room"}, "private_categories": ["raw_log"]},
+            "reason": "Share diagnosis and keep raw logs private",
+        })
+
+    def client(self, member, kind, name):
+        return WorkspaceClient(self.url, "project", self.store.issue_credential("project", member, kind, name))
+
+    def evidence(self, body, scope):
+        return self.codex.post("evidence", {"scope": scope, "source": "test:dfx", "quote": body,
+                                            "evidence_mode": "quote"})["evidence_id"]
+
+    @staticmethod
+    def draft(quote, category, support=None, action="share", audience="room"):
+        return {"quote": quote, "category": category, "action": action, "audience": audience,
+                "support": support, "reason": "DFX review"}
+
+    def recall(self, query):
+        return self.dsh.post("contexts", {"query": query, "room_id": "dfx", "shared_only": True})
+
+    def test_policy_changes_can_publish_new_rollout_without_releasing_previous_private_work(self):
+        root = self.evidence(ROOT + "；此处不应出现在记忆引用", "room:dfx")
+        rollout = self.evidence(ROLL, "room:dfx")
+        restricted = self.evidence(LOG, "private")
+        self.suggest = [self.draft(ROOT, "root_cause", root), self.draft(ROLL, "rollout", rollout),
+                        self.draft(LOG, "raw_log", restricted), self.draft(NOTE, "note", action="private")]
+        first_body = {"record": "\n".join((ROOT, ROLL, LOG, NOTE)), "evidence_ids": [root, rollout, restricted]}
+        first = self.codex.post("rooms/dfx/intake", first_body, operation_id="first")
+        replay = self.codex.post("rooms/dfx/intake", first_body, operation_id="first")
+        self.assertEqual(first, replay)
+        self.assertEqual(len(self.model_calls), 1)
+        self.assertEqual([row["state"] for row in first["candidates"]], ["shared", "pending", "private", "private"])
+        self.assertEqual(first["candidates"][0]["credential"], "codex")
+        self.assertEqual(first["candidates"][0]["decision_member_version"], 2)
+        view = self.recall("DFX 连接池 灰度 internal_raw_log personal_note")
+        self.assertEqual([row["assertion"] for row in view["items"]], [ROOT])
+        self.assertEqual(view["items"][0]["quote"], ROOT)
+        citation = self.dsh.post(f"evidence/{view['items'][0]['evidence_id']}/read", {})["citation"]
+        self.assertEqual(citation["source_evidence_id"], root)
+        self.assertEqual(citation["span"]["byte_end"] - citation["span"]["byte_start"], len(ROOT.encode()))
+        with self.assertRaises(HTTPError) as bypass:
+            self.codex.post("memories", {"key": "shortcut", "scope": "room:dfx", "evidence_id": root,
+                                         "assertion": ROOT, "allow_declared": True})
+        self.assertEqual(bypass.exception.code, 409)
+
+        proposed = self.lead.post("rooms/dfx/position/propose", {
+            "expected_version": 1, "profile": {"categories": ["root_cause", "rollout"]},
+            "reason": "The room follows deployment verification",
+        })
+        self.lead.post("rooms/dfx/position/decide", {"version": proposed["version"], "approve": True})
+        self.human.post("rooms/dfx/member-position/update", {
+            "expected_version": 2, "profile": {"grants": {"root_cause": "room", "rollout": "room"}},
+            "reason": "I authorize future rollout verification results",
+        })
+        latest = self.evidence(ROLL2, "room:dfx")
+        self.suggest = [self.draft(ROLL2, "rollout", latest)]
+        new = self.pi.post("rooms/dfx/intake", {"record": ROLL2, "evidence_ids": [latest]}, operation_id="rollout")
+        new = new["candidates"][0]
+        self.assertEqual((new["state"], new["credential"], new["room_version"], new["member_version"]),
+                         ("shared", "pi", 2, 3))
+        updated = self.recall("DFX 灰度 rollout-two")
+        self.assertEqual({row["assertion"] for row in updated["items"]}, {ROOT, ROLL2})
+        with self.assertRaises(HTTPError) as unauthorized:
+            self.dsh.post(f"rooms/dfx/intake/{first['intake_id']}/read", {})
+        self.assertEqual(unauthorized.exception.code, 404)
+        self.codex.post(f"evidence/{root}/withdraw", {})
+        fresh = self.dsh.post(f"contexts/{updated['context_id']}/refresh", {"generation": updated["generation"]})
+        self.assertIn(first["candidates"][0]["revision_id"], fresh["remove"])
+        self.assertEqual(fresh["order"], [new["revision_id"]])
+
+    def test_human_once_always_feedback_and_private_override(self):
+        source = self.evidence(ROOT, "room:dfx")
+        self.suggest = [self.draft(ROOT, "root_cause", source, "review")]
+        body = {"record": ROOT, "evidence_ids": [source]}
+        draft = self.codex.post("rooms/dfx/intake", body, operation_id="review-one")["candidates"][0]
+        decision = f"rooms/dfx/candidates/{draft['id']}/decide"
+        with self.assertRaises(HTTPError) as agent:
+            self.pi.post(decision, {"choice": "once"})
+        self.assertEqual(agent.exception.code, 403)
+        first = self.human.post(decision, {"choice": "once"})
+        self.assertEqual(first, self.human.post(decision, {"choice": "once"}))
+        self.assertEqual(first["candidates"][0]["decision_member_version"], 2)
+
+        rejected = self.pi.post("rooms/dfx/intake", body, operation_id="review-two")["candidates"][0]
+        self.human.post(f"rooms/dfx/candidates/{rejected['id']}/decide", {"choice": "dismiss"})
+        self.suggest = [self.draft(ROOT, "root_cause", source)]
+        hidden = self.pi.post("rooms/dfx/intake", {**body, "task_context": "这次先留给我"},
+                              operation_id="private")["candidates"][0]
+        self.assertEqual(hidden["state"], "private")
+        feedback = self.model_calls[-1]["feedback"]
+        self.assertEqual({row["decision_kind"] for row in feedback}, {"once", "dismiss"})
+
+    def test_rechecks_profiles_after_the_model_and_refuses_unshareable_support(self):
+        source = self.evidence(ROOT, "private")
+        self.suggest = [self.draft(ROOT, "root_cause", source)]
+        body = {"record": ROOT, "evidence_ids": [source]}
+        self.before_model_result = lambda: self.human.post("rooms/dfx/member-position/update", {
+            "expected_version": 2, "profile": {"grants": {"root_cause": "room"}}, "reason": "changed during model call",
+        })
+        with self.assertRaises(HTTPError) as raced:
+            self.codex.post("rooms/dfx/intake", body, operation_id="race")
+        self.assertEqual(raced.exception.code, 409)
+        self.before_model_result = None
+        pending = self.codex.post("rooms/dfx/intake", body, operation_id="race")["candidates"][0]
+        self.assertEqual(pending["state"], "pending")
+        with self.assertRaises(HTTPError) as restricted:
+            self.human.post(f"rooms/dfx/candidates/{pending['id']}/decide", {"choice": "always"})
+        self.assertEqual(restricted.exception.code, 422)
+        self.assertEqual(self.recall("DFX 连接池")["items"], [])
+
+
+    def test_human_always_creates_a_new_grant_and_restricts_maintainer_audience(self):
+        self.lead.post("rooms/dfx/members", {"principal": "alice", "role": "maintainer"})
+        self.human.post("rooms/dfx/member-position/update", {
+            "expected_version": 2, "profile": {}, "reason": "Start with no grants",
+        })
+        evidence = self.evidence(ROOT, "room:dfx")
+        record = {"record": ROOT, "evidence_ids": [evidence]}
+        self.suggest = [self.draft(ROOT, "root_cause", evidence, audience="maintainers")]
+        draft = self.codex.post("rooms/dfx/intake", record, operation_id="narrow")["candidates"][0]
+        self.assertEqual(draft["state"], "pending")
+        saved = self.human.post(f"rooms/dfx/candidates/{draft['id']}/decide", {"choice": "always"})
+        self.assertEqual(saved["candidates"][0]["decision_member_version"], 4)
+        self.assertEqual(self.recall("DFX 连接池")["items"], [])
+        visible = self.pi.post("contexts", {"query": ROOT, "room_id": "dfx", "shared_only": True})
+        self.assertEqual([row["assertion"] for row in visible["items"]], [ROOT])
+        grant = self.pi.post("rooms/dfx/member-position/read", {})["current"]["profile"]["grants"]
+        self.assertEqual(grant, {"root_cause": "maintainers"})
+        self.suggest = [self.draft(ROOT, "root_cause", evidence, audience="room")]
+        broader = self.pi.post("rooms/dfx/intake", record, operation_id="broader")["candidates"][0]
+        self.assertEqual(broader["state"], "pending")
+        self.assertEqual(self.recall("DFX 连接池")["items"], [])

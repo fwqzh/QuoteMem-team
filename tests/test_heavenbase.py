@@ -66,7 +66,15 @@ class HeavenBaseRoomTest(unittest.TestCase):
                                                 "expected_revision_id": first["revision_id"]})
             member = legacy.authenticate(db, "team", f"Bearer {peer}")
             view = legacy.build(db, member, {"query": "DFX 连接池"})
-        counts = migrate_legacy(legacy.path, root / "authority")["counts"]
+        with legacy.transaction(write=True) as db:
+            db.execute("DROP TRIGGER withdraw_narrowed_copies")
+            for table in ("room_evidence_spans", "sharing_candidates", "room_intakes", "memory_postings",
+                          "context_room_filters", "position_heads", "position_versions", "actor_credentials"):
+                db.execute(f"DROP TABLE {table}")
+            db.execute("PRAGMA user_version=8")
+        migration = migrate_legacy(legacy.path, root / "authority")
+        self.assertEqual(migration["source_schema"], 8)
+        counts = migration["counts"]
         self.assertEqual((counts["memories"], counts["versions"], counts["contexts"]), (1, 2, 1))
         authority = Store(root / "authority")
         self.addCleanup(authority.close)

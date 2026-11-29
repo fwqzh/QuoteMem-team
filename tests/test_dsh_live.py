@@ -233,3 +233,83 @@ class LiveDshTest(unittest.TestCase):
                        if any(tool["name"] == "memory_context" for tool in request.get("tools", []))]
         self.assertEqual([second_marker in payload for payload in within_turn], [True, False])
         self.assertTrue(all(payload.count("[QuoteMem-team shared memory]") == 1 for payload in within_turn))
+
+    def test_dfx_native_intake_and_request_time_withdrawal(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        store = Store(folder / "authority")
+        self.addCleanup(store.close)
+        lead = store.member("demo", "lead", "admin")
+        store.member("demo", "alice", "member")
+        author = store.issue_credential("demo", "alice", "agent", "dsh-author")
+        human = store.issue_credential("demo", "alice", "human", "review")
+        reader = store.member("demo", "bob", "member")
+        root = "DFX 连接池耗尽 ROOT_INTAKE_FIXTURE"
+        private = "DFX 私有日志 PRIVATE_INTAKE_FIXTURE"
+        src = None
+
+        def classify(snapshot):
+            self.assertEqual(snapshot["room"]["categories"], ["root_cause"])
+            return [
+                {"quote": root, "category": "root_cause", "action": "share", "audience": "room",
+                 "support": src, "reason": "Room supports evidence-backed causes"},
+                {"quote": private, "category": "raw_log", "action": "private", "audience": "room",
+                 "support": None, "reason": "Raw logs are private"},
+            ]
+
+        _, endpoint = self.start(handler(store, classifier=classify))
+        model, provider = self.start(ScriptedDshModel)
+        model.requests = []
+        model.tool_prefix = ""
+        admin = WorkspaceClient(endpoint, "demo", lead)
+        admin.post("rooms", {"room_id": "dfx", "position": {"categories": ["root_cause"]}})
+        for principal in ("alice", "bob"):
+            admin.post("rooms/dfx/members", {"principal": principal, "role": "member"})
+        WorkspaceClient(endpoint, "demo", human).post("rooms/dfx/member-position/update", {
+            "expected_version": 1,
+            "profile": {"grants": {"root_cause": "room"}, "private_categories": ["raw_log"]},
+            "reason": "Allow root cause only",
+        })
+        alice = WorkspaceClient(endpoint, "demo", author)
+        src = alice.post("evidence", {"source": "dfx:analysis", "quote": root, "evidence_mode": "quote",
+                                      "scope": "room:dfx"})["evidence_id"]
+        env = {"PATH": os.environ["PATH"], "DSH_AGENTS_HOME": str(folder / "agents"),
+               "DSH_TELEMETRY_DISABLED": "1", "DEEPSEEK_API_KEY": "fixture-model-key",
+               "DEEPSEEK_BASE_URL": provider, "TEAM_URL": endpoint, "TEAM_WORKSPACE": "demo",
+               "TEAM_ROOM_ID": "dfx"}
+
+        def dsh(person, token, *arguments):
+            process = subprocess.run([os.environ["DSH_BIN"], *arguments], cwd=folder,
+                                     env={**env, "DSH_HOME": str(folder / person), "TEAM_TOKEN": token},
+                                     text=True, capture_output=True, timeout=55)
+            self.assertEqual(process.returncode, 0, process.stderr.replace(token, "[redacted]"))
+            return process.stdout
+
+        for person, token in (("alice", author), ("bob", reader)):
+            dsh(person, token, "plugin", "--profile", "headless", "add", "--offline",
+                ROOT / "quotemem_team/dsh_native")
+        model.plan = (("memory_room_intake", {"record": f"{root}\n{private}", "evidence_ids": [src],
+                                              "operation_id": "dfx-native-write"}),)
+        result = [json.loads(line) for line in dsh("alice", author, "--profile", "headless", "--json",
+                                                   "Submit this DFX intake.").splitlines()]
+        self.assertTrue(any(event["type"] == "tool_result" for event in result), result[-1])
+        bob = WorkspaceClient(endpoint, "demo", reader)
+        view = bob.post("contexts", {"query": root, "room_id": "dfx"})
+        self.assertEqual([item["assertion"] for item in view["items"]], [root])
+        self.assertEqual(view["items"][0]["quote"], root)
+
+        model.plan = ()
+        model.requests.clear()
+        model.answer = lambda body: ("DFX found." if root in json.dumps(body["messages"], ensure_ascii=False)
+                                     else "DFX withdrawn.")
+        before = [json.loads(line) for line in dsh("bob", reader, "--profile", "headless", "--json",
+                                                   "DFX 连接池耗尽是什么？").splitlines()]
+        self.assertEqual(before[-1]["text"], "DFX found.")
+        alice.post(f"evidence/{src}/withdraw", {})
+        session = before[0]["sessionId"]
+        after = [json.loads(line) for line in dsh("bob", reader, "--profile", "headless", "--json", "--session-id",
+                                                  session, "DFX 连接池耗尽是什么？").splitlines()]
+        self.assertEqual(after[-1]["text"], "DFX withdrawn.")
+        native = [json.dumps(body["messages"], ensure_ascii=False) for body in model.requests
+                  if any(tool["name"] == "memory_room_intake" for tool in body.get("tools", []))]
+        self.assertEqual([root in body for body in native], [True, False])
+        self.assertTrue(all(private not in body for body in native))

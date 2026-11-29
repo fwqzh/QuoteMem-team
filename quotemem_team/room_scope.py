@@ -29,6 +29,12 @@ class RoomScope:
             raise ValueError("Invalid Room scope")
 
     @property
+    def storage_label(self):
+        if self.audience == "private":
+            return "private"
+        return f"room:{self.room}" + (":maintainers" if self.audience == "maintainers" else "")
+
+    @property
     def identity(self):
         return canonical_json(["quotemem-team.room.v1", self.workspace, self.room, self.audience, self.owner])
 

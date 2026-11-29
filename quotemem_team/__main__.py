@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import delivery, journal, lessons, positioning, rooms, verification, workspace
+from . import delivery, intake, journal, lessons, positioning, rooms, verification, workspace
 from .client import WorkspaceClient
 from .quotemem import enqueue_withdrawal, read_quote, reconcile, run_withdrawals
 from .store import Problem, Store, digest, encode, text
@@ -18,7 +18,7 @@ from .store import Problem, Store, digest, encode, text
 DSH_BUNDLE = Path(__file__).with_name("dsh_bundle").resolve()
 
 
-def handler(store):
+def handler(store, *, classifier=None):
     class Handler(BaseHTTPRequestHandler):
         timeout = 15
 
@@ -57,6 +57,10 @@ def handler(store):
                     raise Problem(400, "invalid_json") from None
                 route = parts[3:]
                 authorization = self.headers.get("Authorization")
+                if len(route) == 3 and route[0] == "rooms" and route[2] == "intake":
+                    self.reply(200, intake.submit(store, parts[2], authorization, route[1], body,
+                                                  self.headers.get("Idempotency-Key"), classifier))
+                    return
                 if len(route) == 3 and route[0] == "contexts" and route[-1] == "validate":
                     self.reply(200, store.validate(parts[2], authorization, route[1], body))
                     return
@@ -129,6 +133,12 @@ def dispatch(store, db, actor, route, body):
             return rooms.create(db, actor, body)
         case ["rooms", "list"]:
             return rooms.list_rooms(db, actor)
+        case ["rooms", ref, "intake", "list"]:
+            return intake.list_pending(db, actor, ref)
+        case ["rooms", ref, "intake", batch, "read"]:
+            return intake.read(db, actor, ref, batch)
+        case ["rooms", ref, "candidates", candidate, "decide"]:
+            return intake.decide(db, actor, ref, candidate, body)
         case ["rooms", ref, "members"]:
             return rooms.set_member(db, actor, ref, body.get("principal"), body.get("role"))
         case ["rooms", ref, "position" | "member-position" as target, "read"]:
@@ -230,6 +240,12 @@ def main():
             room_command.add_argument("principal")
         if name == "room-add":
             room_command.add_argument("--role", choices=("member", "maintainer"), default="member")
+    review = commands.add_parser("review-room-intake", help="Review or approve an intake using a human credential")
+    review.add_argument("workspace")
+    review.add_argument("room")
+    review.add_argument("intake")
+    review.add_argument("--url", default="http://127.0.0.1:8770")
+    review.add_argument("--ca-file")
     revoke = commands.add_parser("revoke-member", help="Disable a principal's workspace credential")
     revoke.add_argument("workspace")
     revoke.add_argument("principal")
@@ -265,6 +281,14 @@ def main():
     args = cli.parse_args()
     if args.command == "dsh-bundle":
         print(DSH_BUNDLE.with_name("dsh_native") if args.native else DSH_BUNDLE)
+        return
+    if args.command == "review-room-intake":
+        from .human_review import review_intake
+
+        try:
+            review_intake(args)
+        except (OSError, Problem, ValueError) as error:
+            cli.exit(1, f"{error.code if isinstance(error, Problem) else str(error)}\n")
         return
     os.umask(0o077)
     if args.command == "migrate-sqlite":
@@ -400,7 +424,13 @@ def main():
         if result["unavailable"]:
             cli.exit(1)
     else:
-        with ThreadingHTTPServer(("127.0.0.1", args.port), handler(store)) as server:
+        from .sharing_model import SharingModel
+
+        try:
+            classifier = SharingModel.from_environment()
+        except ValueError as error:
+            cli.error(str(error))
+        with ThreadingHTTPServer(("127.0.0.1", args.port), handler(store, classifier=classifier)) as server:
             try:
                 server.serve_forever()
             except KeyboardInterrupt:

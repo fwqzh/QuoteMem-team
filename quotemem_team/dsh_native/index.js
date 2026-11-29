@@ -8,6 +8,11 @@ const section = 'quotemem-team:shared-memory';
 const marker = '[QuoteMem-team shared memory]';
 const unavailable = `${marker}\nShared memory could not be refreshed.`;
 const string = { type: 'string' };
+const roomPattern = /^[a-z][a-z0-9_-]{0,31}$/;
+const validRoom = name => {
+  if (typeof name !== 'string' || !roomPattern.test(name)) throw new Error('Invalid Room ID.');
+  return name;
+};
 
 function hostRequire() {
   if (process.env.DSH_INSTALL_DIR) return createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'));
@@ -27,6 +32,7 @@ function configuration() {
       TEAM_URL: Schema.string().description('QuoteMem-team service URL.'),
       TEAM_WORKSPACE: Schema.string().description('Workspace name.'),
       TEAM_TOKEN: Schema.string().description('Independent device credential.'),
+      TEAM_ROOM_ID: Schema.string().description('Room for automatic recall and write proposals.'),
     });
   } catch {
     return undefined;
@@ -53,14 +59,18 @@ export function teamClient(config, fetchImpl = fetch) {
       endpoint.username || endpoint.password || endpoint.search || endpoint.hash)) {
     throw new Error('Use an HTTPS or loopback QuoteMem-team endpoint.');
   }
-  return async function post(route, body, signal) {
+  return async function post(route, body, signal, { operationId, timeout = 2500 } = {}) {
     if (!endpoint || !token || !/^[A-Za-z0-9_.-]+$/.test(workspace ?? '') || ['.', '..'].includes(workspace)) {
       throw new Error('Configure the QuoteMem-team connection first.');
     }
-    const bounded = AbortSignal.timeout(2500);
+    if (operationId !== undefined && (typeof operationId !== 'string' || !/^[!-~]{1,128}$/.test(operationId))) {
+      throw new Error('Invalid operation ID.');
+    }
+    const bounded = AbortSignal.timeout(timeout);
     const response = await fetchImpl(`${endpoint.href.replace(/\/$/, '')}/v1/workspaces/${workspace}/${route}`, {
       method: 'POST', redirect: 'error', body: JSON.stringify(body),
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json',
+        ...(operationId === undefined ? {} : { 'Idempotency-Key': operationId }) },
       signal: signal ? AbortSignal.any([bounded, signal]) : bounded,
     });
     const payload = await response.json();
@@ -86,8 +96,9 @@ export function applyPatch(view, patch) {
   return { ...view, generation: patch.generation, items: patch.order.map(id => items.get(id)) };
 }
 
-function selector(query) {
-  return { query, shared_only: true, max_items: 6, budget_bytes: 6000, ttl_seconds: 900 };
+function selector(query, room) {
+  return { query, shared_only: true, max_items: 6, budget_bytes: 6000, ttl_seconds: 900,
+    ...(room ? { room_id: validRoom(room) } : {}) };
 }
 
 function latestText(messages) {
@@ -133,6 +144,7 @@ export function rewriteMessages(input, current, createUserMessage) {
 
 export async function apply(ctx, config) {
   const post = teamClient(config);
+  const defaultRoom = config.TEAM_ROOM_ID ? validRoom(config.TEAM_ROOM_ID) : undefined;
   const [{ defineTool }, { createUserMessage, isAgentLoopRequest, markAgentLoopRequest }] = await Promise.all([
     hostModule('@deepseek-ai/dsh-tools'), hostModule('@deepseek-ai/dsh-llm'),
   ]);
@@ -153,7 +165,7 @@ export async function apply(ctx, config) {
           if (![404, 409, 410].includes(error.status)) throw error;
         }
       }
-      view ??= await post('contexts', selector(query), signal);
+      view ??= await post('contexts', selector(query, defaultRoom), signal);
       sessions.set(agent, { query, view, text: blockFor(view) });
     } catch {
       sessions.set(agent, { query, text: unavailable });
@@ -215,9 +227,48 @@ export async function apply(ctx, config) {
     { revision_id: { ...string, required: true } },
     args => ({ status: 'needs_human_confirmation', revision_id: args.revision_id }));
   define('memory_context', 'Retrieve the current confirmed memory for an explicit shared search.',
-    { query: { ...string, required: true } }, (args, signal) => post('contexts', selector(args.query), signal));
+    { query: { ...string, required: true }, room_id: string },
+    (args, signal) => post('contexts', selector(args.query, args.room_id || defaultRoom), signal));
+  define('memory_room_intake', 'Submit a Room work record for policy-aware sharing. Show pending drafts to the user. Keep the same operation ID on retry.',
+    { room_id: string, record: { ...string, required: true }, operation_id: { ...string, required: true },
+      source: string, task_id: string, task_context: string, evidence_ids: { type: 'array', items: string },
+      private_only: { type: 'boolean' } },
+    ({ room_id, operation_id, ...body }, signal) => post(`rooms/${validRoom(room_id || defaultRoom)}/intake`,
+      body, signal, { operationId: operation_id, timeout: 35000 }));
+  define('memory_room_intake_read', 'Read the exact preview for a Room intake.',
+    { room_id: string, intake_id: { ...string, required: true } },
+    ({ room_id, intake_id }, signal) => {
+      if (!/^[0-9a-f]{32}$/.test(intake_id)) throw new Error('Invalid intake ID.');
+      return post(`rooms/${validRoom(room_id || defaultRoom)}/intake/${intake_id}/read`, {}, signal);
+    });
 
   ctx.inject(['commands'], scope => {
+    scope.commands.register({
+      name: 'team-intakes', description: 'List pending drafts in a Room', recordInput: false,
+      async handler({ rawInput, signal }) {
+        const room = rawInput.trim() || defaultRoom;
+        try {
+          const valid = validRoom(room);
+          return { kind: 'success', text: JSON.stringify(await post(`rooms/${valid}/intake/list`, {}, signal)) };
+        } catch (error) {
+          return { kind: 'error', text: error.message };
+        }
+      },
+    });
+    scope.commands.register({
+      name: 'team-intake-review', description: 'Read a Room intake and preview its pending drafts', recordInput: false,
+      async handler({ rawInput, signal }) {
+        const [room, id, ...extra] = rawInput.trim().split(/\s+/);
+        if (extra.length || !roomPattern.test(room) || !/^[0-9a-f]{32}$/.test(id)) {
+          return { kind: 'error', text: 'Usage: /team-intake-review <room> <intake-id>' };
+        }
+        try {
+          return { kind: 'success', text: JSON.stringify(await post(`rooms/${room}/intake/${id}/read`, {}, signal)) };
+        } catch (error) {
+          return { kind: 'error', text: error.message };
+        }
+      },
+    });
     for (const [name, description, action] of [
       ['team-shared', 'List my shared memory versions', () => 'memories/mine'],
       ['team-readers', 'List context deliveries for my shared version', id => `memories/${id}/readers`],

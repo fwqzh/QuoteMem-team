@@ -3,6 +3,7 @@
 import sqlite3
 
 from .delivery import MIGRATION as DELIVERY_MIGRATION
+from .intake_schema import MIGRATION as INTAKE_MIGRATION
 from .journal import EVIDENCE_EVENT_MIGRATION
 from .memory_index import MIGRATION as MEMORY_INDEX_MIGRATION, rebuild
 from .positioning import MIGRATION as POSITION_MIGRATION
@@ -10,7 +11,7 @@ from .rooms import MIGRATION as ROOM_MIGRATION
 from .sharing import MIGRATION as SHARING_MIGRATION
 
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -36,6 +37,7 @@ CREATE INDEX IF NOT EXISTS task_labels_lookup ON task_labels(workspace,label,tas
     8: DELIVERY_MIGRATION,
     9: POSITION_MIGRATION,
     10: MEMORY_INDEX_MIGRATION,
+    11: INTAKE_MIGRATION,
 }
 
 
