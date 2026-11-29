@@ -37,9 +37,9 @@ dsh --profile headless --json '查一下 DFX 已共享的排障结论'
 ```
 
 The server compares the model's proposed excerpt against original evidence
-using QuoteMem's UTF-8 quote locator. It requires separate evidence visible
-to the proposed audience before publishing. A member can say
-“这次先留给我” or set `private_only` for a private record. Room membership,
+using QuoteMem's UTF-8 quote locator. It requires separate evidence registered
+in the same Room and visible to the proposed audience before publishing.
+A member can say “这次先留给我” or set `private_only` for a private record. Room membership,
 Room categories, the member's grants and source visibility are checked
 before the write. A Room stays governed by intake once it has an approved
 policy with a purpose, collaboration scope or categories.

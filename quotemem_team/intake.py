@@ -86,10 +86,15 @@ def _policy(snapshot, category, audience):
     return "needs_grant"
 
 
+def _room_support(binding, source):
+    scope = source["scope"]
+    return scope != "team" and permits_derivation(binding.storage_label, scope)
+
+
 def _publish(db, actor, binding, candidate_id, body, source, span):
     """Commit the exact quoted excerpt and its revocable supporting source."""
     target = binding.storage_label
-    if not permits_derivation(target, source["scope"]):
+    if not _room_support(binding, source):
         raise Problem(422, "restricted_evidence")
     from .room_quotes import render
 
@@ -131,7 +136,7 @@ def _record_candidate(db, actor, room, batch, raw_id, record, snapshot, data, or
             "key": f"room-note-{id_}", "assertion": excerpt, "scope": "private", "evidence_id": raw_id,
         }, managed_intake=True)["revision_id"]
     elif (action == "share" and policy == "granted" and support_span is not None
-          and permits_derivation(binding.storage_label, source["scope"])
+          and _room_support(binding, source)
           and (audience == "room" or rooms.require_member(db, actor, room) == "maintainer")):
         decision, state = "automatic", "shared"
         binding.authorize(db, actor)

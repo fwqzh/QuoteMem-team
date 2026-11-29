@@ -224,6 +224,22 @@ class RoomIntakeTest(RoomIntakeFixture, unittest.TestCase):
         self.assertEqual(restricted.exception.code, 422)
         self.assertEqual(self.recall("DFX 连接池")["items"], [])
 
+    def test_legacy_workspace_evidence_cannot_supply_managed_room_sharing(self):
+        legacy = self.codex.post("evidence", {"scope": "team", "source": "test:legacy", "quote": ROOT,
+                                              "evidence_mode": "quote"})["evidence_id"]
+        self.suggest = [self.draft(ROOT, "root_cause", legacy)]
+        pending = self.codex.post("rooms/dfx/intake", {"record": ROOT, "evidence_ids": [legacy]},
+                                  operation_id="legacy-evidence")["candidates"][0]
+        self.assertEqual(pending["state"], "pending")
+        decision = f"rooms/dfx/candidates/{pending['id']}/decide"
+        with self.assertRaises(HTTPError) as rejected:
+            self.human.post(decision, {"choice": "once"})
+        self.assertEqual(rejected.exception.code, 422)
+        scoped = self.evidence(ROOT, "room:dfx")
+        approved = self.human.post(decision, {"choice": "once", "support_id": scoped})["candidates"][0]
+        self.assertEqual(approved["state"], "shared")
+        self.assertEqual([item["assertion"] for item in self.recall("DFX 连接池")["items"]], [ROOT])
+
 
     def test_human_always_creates_a_new_grant_and_restricts_maintainer_audience(self):
         self.lead.post("rooms/dfx/members", {"principal": "alice", "role": "maintainer"})
