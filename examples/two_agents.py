@@ -74,7 +74,7 @@ def main():
         return
 
     with tempfile.TemporaryDirectory(prefix="quotemem-team-demo-") as directory:
-        store = Store(directory + "/team.sqlite3")
+        store = Store(directory + "/team-authority")
         alice = store.member("demo", "alice", "member")
         bob = store.member("demo", "bob", "reviewer")
         with ThreadingHTTPServer(("127.0.0.1", 0), handler(store)) as server:

@@ -1,6 +1,7 @@
 """Local CLI and HTTP transport."""
 
 import argparse
+import atexit
 import json
 import os
 import sqlite3
@@ -199,7 +200,7 @@ def dispatch(store, db, actor, route, body):
 
 def main():
     cli = argparse.ArgumentParser(prog="python -m quotemem_team")
-    cli.add_argument("--db", default="team.sqlite3")
+    cli.add_argument("--data-dir", type=Path, help="Private QuoteMem / HeavenBase workspace")
     commands = cli.add_subparsers(dest="command", required=True)
     member = commands.add_parser("member", help="Issue or rotate a local member credential")
     member.add_argument("workspace")
@@ -256,6 +257,9 @@ def main():
     compact.add_argument("workspace")
     compact.add_argument("--keep", type=int, default=10000)
     commands.add_parser("prune-contexts", help="Remove expired local context handles")
+    migration = commands.add_parser("migrate-sqlite", help="Snapshot a legacy Team SQLite file into a new HeavenBase workspace")
+    migration.add_argument("source", type=Path)
+    migration.add_argument("destination", type=Path)
     serve = commands.add_parser("serve")
     serve.add_argument("--port", type=int, default=8770)
     args = cli.parse_args()
@@ -263,7 +267,18 @@ def main():
         print(DSH_BUNDLE.with_name("dsh_native") if args.native else DSH_BUNDLE)
         return
     os.umask(0o077)
-    store = Store(args.db)
+    if args.command == "migrate-sqlite":
+        from .legacy_import import migrate_legacy
+
+        try:
+            print(encode(migrate_legacy(args.source, args.destination)))
+        except (OSError, RuntimeError, ValueError) as error:
+            cli.exit(1, f"{error}\n")
+        return
+    if args.data_dir is None and not Path("team-authority").exists() and Path("team.sqlite3").exists():
+        cli.error("Existing team.sqlite3 found. Run migrate-sqlite team.sqlite3 team-authority first.")
+    store = Store(args.data_dir or Path("team-authority"))
+    atexit.register(store.close)
     if args.command == "member":
         try:
             print(store.member(args.workspace, args.principal, args.role))

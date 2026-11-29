@@ -54,7 +54,7 @@ def main():
     private = RoomScope(room.workspace, room.room, "private", "alice")
     maintainer = RoomScope(room.workspace, room.room, "maintainers")
     with tempfile.TemporaryDirectory(prefix="qm-team-project-scope-") as tmp:
-        team = Store(Path(tmp) / "team.sqlite3")
+        team = Store(Path(tmp) / "team-authority")
         lead = team.member(room.workspace, "lead", "admin")
         alice = team.member(room.workspace, "alice", "member")
         codex = team.issue_credential(room.workspace, "alice", "agent", "codex")

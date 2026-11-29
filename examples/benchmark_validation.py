@@ -10,7 +10,7 @@ from quotemem_team.store import Store
 
 def run(records, rounds):
     with tempfile.TemporaryDirectory() as folder:
-        store = Store(folder + "/bench.sqlite3")
+        store = Store(folder + "/bench-authority")
         author = {"workspace": "bench", "principal": "writer", "role": "member"}
         reader = {"workspace": "bench", "principal": "reader", "role": "member"}
         query, budget, limit = "release migration", 4096, 5

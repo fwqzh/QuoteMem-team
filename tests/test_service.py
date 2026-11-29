@@ -30,7 +30,8 @@ class WorkspaceTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.store = Store(temporary.name + "/team.sqlite3")
+        self.store = Store(Path(temporary.name) / "team-authority")
+        self.addCleanup(self.store.close)
         self.alice = self.store.member("project", "alice", "member")
         self.bob = self.store.member("project", "bob", "member")
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler(self.store))
@@ -139,7 +140,7 @@ class WorkspaceTest(unittest.TestCase):
         with self.store.transaction(write=True) as db:
             self.restore_v8_positions(db)
             db.execute("PRAGMA user_version=8")
-        Store(self.store.path)
+        Store(self.store.root).close()
         self.assertEqual(self.post(self.alice, "rooms/team/position/read", {})["current"]["version"], 1)
         member = self.post(self.bob, "rooms/team/member-position/read", {})["current"]
         self.assertEqual((member["version"], member["subject"], member["profile"]["grants"]), (1, "bob", {}))
@@ -160,7 +161,7 @@ class WorkspaceTest(unittest.TestCase):
         self.post(self.alice, route, version, status=401)
 
     def test_join_rolls_back_a_conflicting_batch_and_preserves_member_credentials(self):
-        command = [sys.executable, "-m", "quotemem_team", "--db", self.store.path,
+        command = [sys.executable, "-m", "quotemem_team", "--data-dir", str(self.store.root),
                    "join", "project", "--members"]
         failed = subprocess.run(command + ["new:member", "alice:admin"], capture_output=True, text=True, timeout=5)
         self.assertEqual((failed.returncode, failed.stdout, failed.stderr), (1, "", "member_already_exists\n"))
@@ -502,7 +503,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
     print(server.server_port, flush=True)
     server.serve_forever()
 """
-        with subprocess.Popen([sys.executable, "-c", script, self.store.path],
+        with subprocess.Popen([sys.executable, "-c", script, str(self.store.root)],
                               stdout=subprocess.PIPE, text=True) as child:
             try:
                 self.assertTrue(select.select([child.stdout], [], [], 5)[0])
@@ -1063,7 +1064,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             manifest.write_text(encode(proposal))
             artifact = catalog / checksum
             def run(*flags, for_task=task_id):
-                command = [sys.executable, "-m", "quotemem_team", "--db", self.store.path,
+                command = [sys.executable, "-m", "quotemem_team", "--data-dir", str(self.store.root),
                            "attest-local-artifacts", "project", "operator", for_task, rule["version"],
                            str(manifest), "--artifact-dir", str(catalog)]
                 return subprocess.run([*command, *flags], capture_output=True, text=True, timeout=5)
@@ -1193,7 +1194,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         apply_statements(db, journal.SCHEMA)
 
     def restore_v8_positions(self, db):
-        for table in ("position_heads", "position_versions", "actor_credentials"):
+        for table in ("context_room_filters", "memory_postings", "position_heads", "position_versions", "actor_credentials"):
             db.execute(f"DROP TABLE {table}")
 
     def restore_v6_sharing(self, db):
@@ -1228,13 +1229,13 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             db.execute("PRAGMA user_version=4")
         with patch("quotemem_team.migrations.MIGRATIONS", {5: journal.EVIDENCE_EVENT_MIGRATION + "INVALID;\n"}):
             with self.assertRaises(sqlite3.OperationalError):
-                Store(self.store.path)
+                Store(self.store.root).close()
         with self.store.transaction() as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
             self.assertNotIn("evidence_id", {row[1] for row in db.execute("PRAGMA table_info(workspace_events)")})
             trigger = db.execute("SELECT sql FROM sqlite_master WHERE name='journal_withdrawal'").fetchone()[0]
             self.assertNotIn("evidence_id", trigger)
-        Store(self.store.path)
+        Store(self.store.root).close()
 
     def test_room_migration_rolls_back_audience_rename_and_preserves_existing_members(self):
         with self.store.transaction(write=True) as db:
@@ -1242,12 +1243,12 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             db.execute("PRAGMA user_version=5")
         with patch("quotemem_team.migrations.MIGRATIONS", {6: rooms.MIGRATION + "INVALID;\n"}):
             with self.assertRaises(sqlite3.OperationalError):
-                Store(self.store.path)
+                Store(self.store.root).close()
         with self.store.transaction() as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
             db.execute("SELECT role FROM context_roles")
             self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='rooms'").fetchone())
-        Store(self.store.path)
+        Store(self.store.root).close()
         self.assertEqual(self.post(self.alice, "rooms/list", {})["items"], [
             {"room_id": "team", "name": "team", "kind": "team", "role": "maintainer"},
         ])
@@ -1262,13 +1263,13 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             db.execute("PRAGMA user_version=6")
         with patch("quotemem_team.migrations.MIGRATIONS", {7: sharing.MIGRATION + "INVALID;\n"}):
             with self.assertRaises(sqlite3.OperationalError):
-                Store(self.store.path)
+                Store(self.store.root).close()
         with self.store.transaction() as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
             self.assertNotIn("state", {row[1] for row in db.execute("PRAGMA table_info(versions)")})
             self.assertEqual(db.execute("SELECT next_revision FROM memory_event_heads").fetchone()[0],
                              legacy["revision_id"])
-        Store(self.store.path)
+        Store(self.store.root).close()
         self.post(self.bob, f"contexts/{view['context_id']}/refresh", {"generation": 1}, status=410)
         rebuilt = self.post(self.bob, "contexts", {"query": "migration"})
         self.assertEqual(rebuilt["items"][0]["revision_id"], legacy["revision_id"])
@@ -1283,11 +1284,11 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             db.execute("PRAGMA user_version=7")
         with patch("quotemem_team.migrations.MIGRATIONS", {8: delivery.MIGRATION + "INVALID;\n"}):
             with self.assertRaises(sqlite3.OperationalError):
-                Store(self.store.path)
+                Store(self.store.root).close()
         with self.store.transaction() as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 7)
             self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='context_deliveries'").fetchone())
-        Store(self.store.path)
+        Store(self.store.root).close()
         route = f"contexts/{view['context_id']}/refresh"
         self.assertEqual(self.post(self.bob, route, {"generation": 1})["order"], [version["revision_id"]])
 
@@ -1299,7 +1300,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             self.restore_v4_evidence_events(db)
             db.execute("PRAGMA user_version=0")
             db.execute("PRAGMA application_id=0")
-        Store(self.store.path)
+        Store(self.store.root).close()
         with closing(sqlite3.connect(self.store.path)) as db, db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
         selected = self.post(self.bob, "contexts", {"query": "migration"})
@@ -1307,7 +1308,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         with closing(sqlite3.connect(self.store.path)) as db, db:
             db.execute("PRAGMA user_version=99")
         with self.assertRaisesRegex(RuntimeError, "newer"):
-            Store(self.store.path)
+            Store(self.store.root).close()
 
     def test_context_without_audience_proof_must_be_rebuilt(self):
         view = self.post(self.alice, "contexts", {"query": "migration"})
@@ -1316,7 +1317,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             self.restore_v4_evidence_events(db)
             db.execute("DROP TABLE context_roles")
             db.execute("PRAGMA user_version=1")
-        Store(self.store.path)
+        Store(self.store.root).close()
         route = f"contexts/{view['context_id']}/refresh"
         self.assertEqual(self.post(self.alice, route, {"generation": 1}, status=410),
                          {"error": "context_audience_changed"})
@@ -1332,18 +1333,20 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
             self.restore_v5_rooms(db)
             self.restore_v4_evidence_events(db)
             db.execute("PRAGMA user_version=3")
-        Store(self.store.path)
+        Store(self.store.root).close()
         route = f"contexts/{view['context_id']}/refresh"
         self.post(self.bob, route, {"generation": 1}, status=410)
         rebuilt = self.post(self.bob, "contexts", {"query": "数据库迁移", "max_items": 1})
         self.assertEqual([item["revision_id"] for item in rebuilt["items"]], [memory["revision_id"]])
 
     def test_store_wont_initialize_an_unrelated_database(self):
-        other = str(self.store.path) + ".external"
+        root = self.store.root.parent / "unrelated"
+        root.mkdir()
+        other = root / "memory.db"
         with closing(sqlite3.connect(other)) as db, db:
             db.execute("CREATE TABLE provider_data(content TEXT)")
-        with self.assertRaisesRegex(RuntimeError, "not a recognized workspace"):
-            Store(other)
+        with self.assertRaisesRegex(RuntimeError, "Not a recognized Team HeavenBase workspace"):
+            Store(root)
         with closing(sqlite3.connect(other)) as db, db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 0)
             self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "delete")

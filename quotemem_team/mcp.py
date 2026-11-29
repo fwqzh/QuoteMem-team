@@ -18,7 +18,7 @@ TOOLS = {
     "workspace_identity": ("Identify the authenticated workspace, principal and role.", "identity", {}, []),
     "room_list": ("List rooms in your current audience.", "rooms/list", {}, []),
     "context_build": ("Build an authorized context.", "contexts",
-                      {"query": STRING, "task_id": STRING, "budget_bytes": INTEGER, "max_items": INTEGER,
+                      {"query": STRING, "task_id": STRING, "room_id": STRING, "budget_bytes": INTEGER, "max_items": INTEGER,
                        "required_keys": ARRAY, "ttl_seconds": INTEGER, "shared_only": BOOLEAN}, ["query"]),
     "context_validate": ("Check a context generation.", "contexts/{context_id}/validate",
                          {"context_id": STRING, "generation": INTEGER}, ["context_id", "generation"]),

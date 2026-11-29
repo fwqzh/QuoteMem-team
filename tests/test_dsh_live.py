@@ -91,11 +91,11 @@ class LiveDshTest(unittest.TestCase):
 
     def test_installed_mcp_bundle_checks_all_four_room_properties(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        database = folder / "team.sqlite3"
+        database = folder / "team-authority"
         _, endpoint = self.start(handler(Store(database)))
         model, provider = self.start(ScriptedDshModel)
         joined = subprocess.check_output(
-            [sys.executable, "-m", "quotemem_team", "--db", str(database), "join", "demo", "--url", endpoint,
+            [sys.executable, "-m", "quotemem_team", "--data-dir", str(database), "join", "demo", "--url", endpoint,
              "--members", "alice:admin", "bob:member", "carol:member"], cwd=ROOT, text=True, timeout=10,
         )
         entries = {entry["principal"]: entry for entry in map(json.loads, joined.splitlines())}
@@ -168,7 +168,7 @@ class LiveDshTest(unittest.TestCase):
 
     def test_native_bundle_replaces_shared_context_in_the_model_request(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        store = Store(folder / "team.sqlite3")
+        store = Store(folder / "team-authority")
         author = store.member("demo", "alice", "admin")
         recipient = store.member("demo", "bob", "member")
         _, endpoint = self.start(handler(store))

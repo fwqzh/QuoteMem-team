@@ -3,20 +3,19 @@
 A verifiable shared memory service for teams of agents. Team members confirm
 the memory versions their agents can retrieve, and agents can check and refresh
 their context when shared decisions or evidence change. The service runs on a
-single node backed by SQLite.
+single node using QuoteMem’s bundled HeavenBase runtime.
 
 ## Run the demo
 
-Requires Python 3.11 or later. Run from the repository root:
+Requires Python 3.12 or later. Install the package and run the example from the repository root:
 
 ```sh
+python3 -m pip install .
 python3 -m examples.two_agents
 ```
 
 The demo starts an ephemeral HTTP service, creates two credentials and shows
-task handoff, selective sharing, context refresh and source withdrawal. Install
-with `python3 -m pip install .` for the `quotemem-team` and `quotemem-team-mcp`
-commands. To run the example against a fresh persistent workspace, issue
+task handoff, selective sharing, context refresh and source withdrawal. The package the `quotemem-team` and `quotemem-team-mcp` commands. To run the example against a fresh persistent workspace, issue
 credentials and start the service:
 
 ```sh
@@ -33,7 +32,10 @@ python3 -m examples.two_agents
 kill "$TEAM_PID"
 ```
 
-Use `--db /path/to/file` before the subcommand to select a different database.
+Use `--data-dir /path/to/workspace` before the subcommand to select a different
+private HeavenBase workspace. Existing `team.sqlite3` files must be migrated
+with `quotemem-team migrate-sqlite team.sqlite3 team-authority` while the old
+service is stopped.
 The server listens on loopback. The demo uses synthetic quotes and a fresh
 database. For clients on other machines, follow the
 [single-node HTTPS deployment guide](docs/deployment.md).
@@ -188,7 +190,7 @@ Task and artifact records currently use workspace-wide visibility.
 An operator can provision a group in one transaction.
 
 ```sh
-quotemem-team --db team.sqlite3 join demo --members alice:admin bob:member --url http://127.0.0.1:8770
+quotemem-team --data-dir team-authority join demo --members alice:admin bob:member --url http://127.0.0.1:8770
 ```
 
 The command prints one JSON line per participant with a new token, a DSH
@@ -199,10 +201,10 @@ participant's local PATH. A conflicting principal rolls the entire batch back.
 Operators can use the same room permissions through the CLI.
 
 ```sh
-quotemem-team --db team.sqlite3 room-create demo alice backend
-quotemem-team --db team.sqlite3 room-add demo alice backend bob
-quotemem-team --db team.sqlite3 room-list demo bob
-quotemem-team --db team.sqlite3 room-remove demo alice backend bob
+quotemem-team --data-dir team-authority room-create demo alice backend
+quotemem-team --data-dir team-authority room-add demo alice backend bob
+quotemem-team --data-dir team-authority room-list demo bob
+quotemem-team --data-dir team-authority room-remove demo alice backend bob
 ```
 
 Start the HTTP service, then configure the host to launch the stdio bridge
@@ -354,7 +356,7 @@ For a Unix deployment with an immutable, content-addressed filesystem, a local
 administrator can hash proposal files and issue the same receipt:
 
 ```sh
-quotemem-team --db "$TEAM_DB" attest-local-artifacts \
+quotemem-team --data-dir "$TEAM_DATA_DIR" attest-local-artifacts \
   demo operator TASK_ID RULE_VERSION contribution.json --artifact-dir /srv/team/objects
 ```
 

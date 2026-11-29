@@ -8,13 +8,20 @@ separate workspace credentials for each agent.
 
 Create a dedicated service account and a private state directory writable by
 that account. Run the following database commands as that account. Replace
-`$TEAM_DB` with an absolute path in its state directory.
+`$TEAM_DATA_DIR` with an absolute path to its private HeavenBase workspace.
 
 ```sh
-quotemem-team --db "$TEAM_DB" member review alice
-quotemem-team --db "$TEAM_DB" member review bob
-quotemem-team --db "$TEAM_DB" serve --port 8770
+quotemem-team --data-dir "$TEAM_DATA_DIR" member review alice
+quotemem-team --data-dir "$TEAM_DATA_DIR" member review bob
+quotemem-team --data-dir "$TEAM_DATA_DIR" serve --port 8770
 ```
+
+For an existing Team installation, stop writers on the legacy database and
+run `quotemem-team migrate-sqlite OLD_SQLITE_FILE "$TEAM_DATA_DIR"` first. The
+destination must be a new path. The migration takes a read-only snapshot
+(including committed WAL transactions), checks its schema and foreign keys,
+and publishes the workspace only after those checks pass. Keep the source as
+an offline backup. It is not read or written by the new service.
 
 Store each printed credential in the corresponding host's secret configuration.
 Use a supervisor to restart the backend and proxy after a reboot. The backend
@@ -47,7 +54,7 @@ The local operator can rotate a credential by reissuing it for the same
 principal with `member`. Use the following command to disable one principal.
 
 ```sh
-quotemem-team --db "$TEAM_DB" revoke-member review alice
+quotemem-team --data-dir "$TEAM_DATA_DIR" revoke-member review alice
 ```
 
 The next request with the disabled token returns HTTP 401. Previously delivered

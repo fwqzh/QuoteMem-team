@@ -169,11 +169,11 @@ class LiveQuoteMemTest(unittest.TestCase):
             evidence = read_quote(url, "test-user", memory, revision, 0)
         self.assertEqual(evidence["quote"], QUOTE)
 
-        team_db = root / "team.sqlite"
+        team_db = root / "team-authority"
         store = Store(team_db)
         store.member("project", "author", "member")
         reader = {"workspace": "project", "principal": "author", "role": "member"}
-        cli = [sys.executable, "-m", "quotemem_team", "--db", str(team_db)]
+        cli = [sys.executable, "-m", "quotemem_team", "--data-dir", str(team_db)]
         importer_env = {**env, "QUOTEMEM_TOKEN": "local-fixture-token"}
         imported = subprocess.run(
             cli + ["import-quote", "project", "author", "test-user", memory, revision,

@@ -4,12 +4,13 @@ import sqlite3
 
 from .delivery import MIGRATION as DELIVERY_MIGRATION
 from .journal import EVIDENCE_EVENT_MIGRATION
+from .memory_index import MIGRATION as MEMORY_INDEX_MIGRATION, rebuild
 from .positioning import MIGRATION as POSITION_MIGRATION
 from .rooms import MIGRATION as ROOM_MIGRATION
 from .sharing import MIGRATION as SHARING_MIGRATION
 
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -34,6 +35,7 @@ CREATE INDEX IF NOT EXISTS task_labels_lookup ON task_labels(workspace,label,tas
     7: SHARING_MIGRATION,
     8: DELIVERY_MIGRATION,
     9: POSITION_MIGRATION,
+    10: MEMORY_INDEX_MIGRATION,
 }
 
 
@@ -48,7 +50,7 @@ def apply_statements(db, script):
         raise ValueError("Incomplete migration SQL")
 
 
-def migrate(db, initial_schema):
+def migrate(db, initial_schema, *, system_tables=()):
     # executescript() can implicitly commit a connection. Execute each complete
     # DDL statement on the same transaction as the version update instead.
     db.execute("BEGIN IMMEDIATE")
@@ -65,10 +67,13 @@ def migrate(db, initial_schema):
             tables = {row[0] for row in db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
             )}
+            tables.difference_update(system_tables)
             if tables and not {"members", "evidence", "contexts"} <= tables:
                 raise RuntimeError("Database is not a recognized workspace")
         for version in range(current + 1, SCHEMA_VERSION + 1):
             apply_statements(db, initial_schema if version == 1 else MIGRATIONS[version])
+            if version == 10:
+                rebuild(db)
             db.execute(f"PRAGMA user_version={version}")
         db.execute(f"PRAGMA application_id={APPLICATION_ID}")
         db.commit()

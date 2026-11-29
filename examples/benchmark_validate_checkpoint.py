@@ -11,7 +11,7 @@ from quotemem_team.store import Store
 def benchmark(rounds):
     workspace = "benchmark"
     with tempfile.TemporaryDirectory() as directory:
-        store = Store(directory + "/checkpoints.sqlite3")
+        store = Store(directory + "/checkpoints-authority")
         auth = "Bearer " + store.member(workspace, "reader", "member")
         with store.transaction(write=True) as db:
             actor = store.authenticate(db, workspace, auth)

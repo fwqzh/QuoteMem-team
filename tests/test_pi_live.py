@@ -25,7 +25,7 @@ class LivePiTest(unittest.TestCase):
         config.mkdir()
         read_file = root / "fixture.txt"
         read_file.write_text("safe local fixture")
-        store = Store(root / "team.sqlite3")
+        store = Store(root / "team-authority")
         reader = store.member("demo", "reader", "member")
         writer = store.member("demo", "author", "member")
         author = {"workspace": "demo", "role": "member", "principal": "author"}

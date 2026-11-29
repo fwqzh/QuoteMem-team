@@ -120,7 +120,7 @@ def replay(seed, rounds):
     refresh_ms = []
     oracle_ms = []
     with tempfile.TemporaryDirectory() as directory:
-        store = ReplayStore(directory + "/workspace.sqlite3")
+        store = ReplayStore(directory + "/workspace-authority")
         workload = Workload(store, seed)
         store.join("replay", ["operator:admin", "alice:member", "bob:member", "carol:member"])
         with store.transaction(write=True) as db:

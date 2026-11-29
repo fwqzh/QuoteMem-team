@@ -72,14 +72,14 @@ def check_scope(alice, bob, outsider, scope):
 
 def main():
     with tempfile.TemporaryDirectory(prefix="quotemem-five-minutes-") as directory:
-        db = f"{directory}/team.sqlite3"
+        db = f"{directory}/team-authority"
         with ThreadingHTTPServer(("127.0.0.1", 0), handler(Store(db))) as server:
             thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
             thread.start()
             try:
                 url = f"http://127.0.0.1:{server.server_port}"
                 members = "alice:admin bob:member carol:member dana:member eve:member".split()
-                joined = subprocess.check_output([sys.executable, "-m", "quotemem_team", "--db", db, "join",
+                joined = subprocess.check_output([sys.executable, "-m", "quotemem_team", "--data-dir", db, "join",
                                                   "demo", "--url", url, "--members", *members], text=True, timeout=10)
                 clients = {}
                 for line in joined.splitlines():
