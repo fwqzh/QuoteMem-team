@@ -238,7 +238,7 @@ class Store:
     @staticmethod
     def local_actor(db, workspace, principal):
         actor = db.execute(
-            "SELECT workspace,principal,role FROM members "
+            "SELECT workspace,principal,role,'local' AS credential,'human' AS credential_kind FROM members "
             "WHERE workspace=? AND principal=? AND token_hash IS NOT NULL",
             (workspace, principal),
         ).fetchone()
@@ -278,6 +278,8 @@ class Store:
         source = text(body.get("source"), 1024)
         scope = write_scope(db, actor, body)
         mode = sharing.evidence_mode(body)
+        if Store.requires_intake(db, actor, scope) and dict(actor).get("credential_kind") != "human":
+            raise Problem(403, "human_evidence_scope_required")
         ref = uuid4().hex
         db.execute(
             "INSERT INTO evidence(id,workspace,owner,scope,quote,source,evidence_mode) VALUES (?,?,?,?,?,?,?)",
@@ -502,10 +504,13 @@ class Store:
         audience = room_audience(scope)
         if not audience:
             return False
-        from .positioning import current_profiles
-
-        profile, _ = current_profiles(db, actor, audience[0])
-        return bool(profile["profile"]["categories"])
+        # A governed room remains governed after removing its last category.
+        return db.execute(
+            "SELECT 1 FROM position_versions WHERE workspace=? AND room_id=? AND subject='' "
+            "AND state='approved' AND (json_array_length(profile,'$.categories')>0 "
+            "OR json_extract(profile,'$.purpose')<>'' OR json_extract(profile,'$.collaboration')<>'') LIMIT 1",
+            (actor["workspace"], audience[0]),
+        ).fetchone() is not None
 
     @staticmethod
     def manage_version(db, actor, revision, *, confirm):

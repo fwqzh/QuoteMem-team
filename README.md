@@ -223,9 +223,13 @@ over stdio and does not edit the host's model prompt.
 
 ## Install in DeepSeek Harness
 
+For policy-aware Room intake and automatic recall, use the
+[native DSH setup](docs/dsh-room-intake.md). It covers the test profile,
+Room selection, and the member's approval workflow.
+
 Each participant installs this project locally so `quotemem-team-mcp` is
 available on their PATH. The team operator runs `join` and gives each person
-their own connection values.
+their own connection values for the explicit MCP bundle.
 
 1. In DeepSeek Harness, open **Plugins** and select **Add plugin**.
 2. Select the local directory printed by `quotemem-team dsh-bundle`. This is
@@ -237,10 +241,10 @@ their own connection values.
 
 | Host | Access |
 | --- | --- |
-| DeepSeek Harness with the native bundle | Request-time shared recall, explicit native tools and an author panel |
+| DeepSeek Harness with the native bundle | Room intake, draft preview, request-time shared recall and an author panel |
 | DeepSeek Harness with the MCP bundle | Explicit tools for listing your rooms, recall, proposing, confirmation and withdrawal |
 | Codex and other MCP clients | Explicit tools through the stdio bridge |
-| Pi extension | Request-time refresh for a configured selector |
+| Pi extension | Room intake and request-time refresh for a configured selector |
 
 The MCP bridge leaves prompt assembly to the host. For a declared source,
 pass `allow_declared: true` only when the user explicitly accepts it.
@@ -248,11 +252,13 @@ pass `allow_declared: true` only when the user explicitly accepts it.
 ### Automatic recall and shared memory panel
 
 Select the directory from `quotemem-team dsh-bundle --native` in **Add plugin**
-and set the same three connection values. In an active conversation, open
+and set the same connection values. Set `TEAM_ROOM_ID` to select a specific
+Room for automatic recall and the intake tool. In an active conversation, open
 **Shared memory** under the composer to review proposals, confirm a version,
 see context deliveries, or withdraw it. The `memory_share` tool creates the
 proposal. `memory_confirm` guides the author to confirm that exact revision in
-the panel. `memory_context` runs an explicit lookup.
+the panel for legacy proposals. Rooms with a configured policy use
+`memory_room_intake`. `memory_context` runs an explicit lookup.
 
 The native integration selects shared memory from the latest user request and
 refreshes its own block before the provider call. It keeps the personal

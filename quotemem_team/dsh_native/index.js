@@ -241,6 +241,20 @@ export async function apply(ctx, config) {
       if (!/^[0-9a-f]{32}$/.test(intake_id)) throw new Error('Invalid intake ID.');
       return post(`rooms/${validRoom(room_id || defaultRoom)}/intake/${intake_id}/read`, {}, signal);
     });
+  const positionRoute = (room, member) =>
+    `rooms/${validRoom(room || defaultRoom)}/${member ? 'member-position' : 'position'}`;
+  define('memory_room_position_read', 'Read the current Room position or your own member position and its version.',
+    { room_id: string, member: { type: 'boolean' } },
+    ({ room_id, member }, signal) => post(`${positionRoute(room_id, member)}/read`, {}, signal));
+  define('memory_room_position_propose', 'Propose a complete Room position or your own member position for human approval.',
+    { room_id: string, member: { type: 'boolean' }, expected_version: { type: 'integer', required: true },
+      reason: { ...string, required: true }, evidence_ids: { type: 'array', items: string },
+      profile: { type: 'object', required: true, additionalProperties: false, properties: {
+        purpose: string, collaboration: string, categories: { type: 'array', items: string },
+        responsibilities: string, preferences: string, private_categories: { type: 'array', items: string },
+        grants: { type: 'object', additionalProperties: true },
+      } } },
+    ({ room_id, member, ...body }, signal) => post(`${positionRoute(room_id, member)}/propose`, body, signal));
 
   ctx.inject(['commands'], scope => {
     scope.commands.register({

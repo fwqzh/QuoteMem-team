@@ -18,7 +18,8 @@ Use the room's purpose and categories, the author's private preferences and gran
 the task context and prior feedback. If a suitable shareable evidence excerpt exactly
 supports a draft, set support to its supplied id. Keep raw logs or personal notes
 private when required. Never combine facts or insert words into a quote. Return at
-most 24 candidates. A previously discarded category may need a narrower draft."""
+most 24 candidates. Prior decisions with narrowed=1 favor shorter drafts in
+that category. A previously discarded category may need a narrower draft."""
 
 
 class SharingModel:

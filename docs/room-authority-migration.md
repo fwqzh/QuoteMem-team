@@ -2,9 +2,9 @@
 
 ## Source check
 
-The Team P4 service owns the full memory record in its SQLite store.
-`quotemem_bindings` verifies an exact upstream evidence revision, but does
-not make the upstream service the authority for a shared memory.
+Before this cutover, the Team P4 service owned the full memory record in
+its application SQLite store. `quotemem_bindings` verified exact upstream
+evidence revisions.
 
 QuoteMem 0.3.3 contains a native `project` scope. Its `Writer.register_scope`
 can initialize that scope using a fresh `PrincipalGrant`. The public Add,
@@ -36,23 +36,18 @@ scope controls, independent device credentials, wrong-scope rejection,
 membership removal, private visibility and maintainer visibility. It does
 not exercise publication or recall.
 
-## Cutover gates
+## Cutover implementation
 
-- Add a project-scope intake and an exact publication producer. Record the
-  source support and exact expected head, and carry a stable Team operation
-  ID through the Writer's commit. Retain the quote and withholding semantics.
-- Bind authorization at execution and on read. A queued publication must
-  pass a fresh audience, policy version and evidence check before it is
-  eligible to return to a Room member.
-- Separate durable intent from authority across the Team and QuoteMem
-  transactions. An operation with an uncertain response must reconcile its
-  original receipt before a replay. Evidence withdrawal must fail closed
-  while its authority update is pending. A consumer only receives a
-  revision whose scope, evidence and current head still agree.
-- Cut over after migration and parity validation. The active Team store may
-  keep membership, tasks, operation state and opaque cross-store references.
-  A legacy reader belongs in the migration command. A rebuildable index
-  cannot become a second content authority.
-- Measure indexed candidate examination and refresh independently. The
-  current Team selector is an oracle for replay comparisons. It walks all
-  current, visible memory heads and is not the scalable production plan.
+The Team storage adapter opens the QuoteMem-bundled HeavenBase workspace and
+commits Team records through its backend transaction. Room intake produces
+an exact authorized quote and commits its evidence dependency, revision,
+postings and receipt in that transaction. Legacy edits compare the expected
+revision against the current head. Project scope grants, policy versions and
+evidence permissions are rechecked at commit. Reads check the current head
+and its evidence, including transitive dependencies.
+
+An intake with an uncertain response looks up its existing receipt by
+operation ID before contacting the classifier again. Staff can migrate an
+existing Team database as an offline snapshot, then start the service on the
+new workspace. See [deployment](deployment.md) for the command and
+[storage boundaries](storage-boundaries.md) for retrieval measurements.

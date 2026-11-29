@@ -1,14 +1,17 @@
 """Exercise the Room intake and policy control plane over the real authority."""
 
+import json
 import tempfile
 import threading
 import unittest
-from http.server import ThreadingHTTPServer
+from http.client import RemoteDisconnected
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
 
 from quotemem_team.__main__ import handler
 from quotemem_team.client import WorkspaceClient
+from quotemem_team.sharing_model import SharingModel
 from quotemem_team.store import Store
 
 
@@ -19,7 +22,7 @@ LOG = "DFX internal_raw_log 非公开"
 NOTE = "DFX personal_note 个人备忘"
 
 
-class RoomIntakeTest(unittest.TestCase):
+class RoomIntakeFixture:
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.store = Store(root / "authority")
@@ -30,19 +33,40 @@ class RoomIntakeTest(unittest.TestCase):
         self.model_calls = []
         self.suggest = []
         self.before_model_result = None
+        self.drop_intake_reply = False
 
-        def classifier(payload):
-            self.model_calls.append(payload)
-            if self.before_model_result:
-                self.before_model_result()
-            return self.suggest
+        fixture = self
 
-        server = ThreadingHTTPServer(("127.0.0.1", 0), handler(self.store, classifier=classifier))
-        thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
-        thread.start()
-        self.addCleanup(thread.join)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        class ClassifierFixture(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                if self.path != "/v1/chat/completions" or self.headers.get("Authorization") != "Bearer test-model-key":
+                    self.send_error(404)
+                    return
+                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                fixture.model_calls.append(json.loads(request["messages"][1]["content"]))
+                if fixture.before_model_result:
+                    fixture.before_model_result()
+                proposals = json.dumps({"candidates": fixture.suggest})
+                result = {"choices": [{"message": {"content": proposals}}]}
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(result).encode())
+
+        model = self.start_server(ClassifierFixture)
+        classifier = SharingModel(f"http://127.0.0.1:{model.server_port}/v1", "fixture", "test-model-key")
+
+        class IntakeHandler(handler(self.store, classifier=classifier)):
+            def reply(self, status, body):
+                if status == 200 and fixture.drop_intake_reply and self.path.endswith("/dfx/intake"):
+                    fixture.drop_intake_reply = False
+                    self.close_connection = True
+                    return
+                super().reply(status, body)
+
+        server = self.start_server(IntakeHandler)
         self.url = f"http://127.0.0.1:{server.server_port}"
         self.lead = self.client("lead", "human", "admin")
         self.human = self.client("alice", "human", "review")
@@ -59,11 +83,20 @@ class RoomIntakeTest(unittest.TestCase):
             "reason": "Share diagnosis and keep raw logs private",
         })
 
+    def start_server(self, factory):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), factory)
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
     def client(self, member, kind, name):
         return WorkspaceClient(self.url, "project", self.store.issue_credential("project", member, kind, name))
 
     def evidence(self, body, scope):
-        return self.codex.post("evidence", {"scope": scope, "source": "test:dfx", "quote": body,
+        return self.human.post("evidence", {"scope": scope, "source": "test:dfx", "quote": body,
                                             "evidence_mode": "quote"})["evidence_id"]
 
     @staticmethod
@@ -74,6 +107,23 @@ class RoomIntakeTest(unittest.TestCase):
     def recall(self, query):
         return self.dsh.post("contexts", {"query": query, "room_id": "dfx", "shared_only": True})
 
+
+class RoomIntakeTest(RoomIntakeFixture, unittest.TestCase):
+    def test_retry_after_losing_publication_response(self):
+        source = self.evidence(ROOT, "room:dfx")
+        self.suggest = [self.draft(ROOT, "root_cause", source)]
+        body = {"record": ROOT, "evidence_ids": [source]}
+        self.drop_intake_reply = True
+        with self.assertRaises(RemoteDisconnected):
+            self.codex.post("rooms/dfx/intake", body, operation_id="lost-response")
+        before = self.recall("DFX 连接池")["items"]
+        self.assertEqual(len(before), 1)
+        receipt = self.codex.post("rooms/dfx/intake", body, operation_id="lost-response")
+        self.assertEqual(len(self.model_calls), 1)
+        self.assertEqual(receipt["candidates"][0]["revision_id"], before[0]["revision_id"])
+        with self.store.transaction() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM versions").fetchone()[0], 1)
+
     def test_policy_changes_can_publish_new_rollout_without_releasing_previous_private_work(self):
         root = self.evidence(ROOT + "；此处不应出现在记忆引用", "room:dfx")
         rollout = self.evidence(ROLL, "room:dfx")
@@ -81,6 +131,9 @@ class RoomIntakeTest(unittest.TestCase):
         self.suggest = [self.draft(ROOT, "root_cause", root), self.draft(ROLL, "rollout", rollout),
                         self.draft(LOG, "raw_log", restricted), self.draft(NOTE, "note", action="private")]
         first_body = {"record": "\n".join((ROOT, ROLL, LOG, NOTE)), "evidence_ids": [root, rollout, restricted]}
+        with self.assertRaises(HTTPError) as scope_bypass:
+            self.codex.post("evidence", {"scope": "room:dfx", "source": "test:restricted", "quote": LOG})
+        self.assertEqual(scope_bypass.exception.code, 403)
         first = self.codex.post("rooms/dfx/intake", first_body, operation_id="first")
         replay = self.codex.post("rooms/dfx/intake", first_body, operation_id="first")
         self.assertEqual(first, replay)
@@ -133,9 +186,15 @@ class RoomIntakeTest(unittest.TestCase):
         with self.assertRaises(HTTPError) as agent:
             self.pi.post(decision, {"choice": "once"})
         self.assertEqual(agent.exception.code, 403)
-        first = self.human.post(decision, {"choice": "once"})
-        self.assertEqual(first, self.human.post(decision, {"choice": "once"}))
-        self.assertEqual(first["candidates"][0]["decision_member_version"], 2)
+        edited = {"choice": "once", "excerpt": "连接池过载导致请求排队"}
+        with self.assertRaises(HTTPError):
+            self.human.post(decision, {"choice": "once", "excerpt": "没有在草稿里出现的文字"})
+        first = self.human.post(decision, edited)
+        self.assertEqual(first, self.human.post(decision, edited))
+        saved = first["candidates"][0]
+        self.assertEqual(saved["decision_member_version"], 2)
+        self.assertEqual((saved["text"], saved["confirmed_text"]), (ROOT, edited["excerpt"]))
+        self.assertEqual([item["assertion"] for item in self.recall("连接池过载")["items"]], [edited["excerpt"]])
 
         rejected = self.pi.post("rooms/dfx/intake", body, operation_id="review-two")["candidates"][0]
         self.human.post(f"rooms/dfx/candidates/{rejected['id']}/decide", {"choice": "dismiss"})
@@ -145,6 +204,7 @@ class RoomIntakeTest(unittest.TestCase):
         self.assertEqual(hidden["state"], "private")
         feedback = self.model_calls[-1]["feedback"]
         self.assertEqual({row["decision_kind"] for row in feedback}, {"once", "dismiss"})
+        self.assertEqual({row["decision_kind"]: row["narrowed"] for row in feedback}, {"once": 1, "dismiss": 0})
 
     def test_rechecks_profiles_after_the_model_and_refuses_unshareable_support(self):
         source = self.evidence(ROOT, "private")

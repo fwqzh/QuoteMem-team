@@ -9,8 +9,10 @@ export default function configure(pi) {
     TEAM_TOKEN: token,
     TEAM_CONTEXT_QUERY: query,
     TEAM_TASK_ID: taskId,
+    TEAM_ROOM_ID: room,
   } = process.env;
-  if (!workspace || !token || !query) return;
+  if (!workspace || !token || (!query && !room)) return;
+  if (room && !/^[a-z][a-z0-9_-]{0,31}$/.test(room)) throw new Error("Invalid QuoteMem-team Room");
   const endpoint = new URL(TEAM_URL);
   if (endpoint.protocol !== "https:" &&
       !(endpoint.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname))) {
@@ -22,15 +24,18 @@ export default function configure(pi) {
   }
   const base = `${endpoint.href.replace(/\/$/, "")}/v1/workspaces/${workspace}`;
   const selector = {query, max_items: 8, budget_bytes: 6000};
+  if (room) Object.assign(selector, {room_id: room, shared_only: true});
   if (taskId) selector.task_id = taskId;
   let current = null;
 
-  async function post(path, body) {
+  async function post(path, body, {operationId, signal, timeout = 2000} = {}) {
+    const deadline = AbortSignal.timeout(timeout);
     const response = await fetch(`${base}/${path}`, {
       method: "POST",
-      headers: {Authorization: `Bearer ${token}`, "Content-Type": "application/json"},
+      headers: {Authorization: `Bearer ${token}`, "Content-Type": "application/json",
+                ...(operationId ? {"Idempotency-Key": operationId} : {})},
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(2000),
+      signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
       redirect: "error",
     });
     if (!response.ok) {
@@ -63,12 +68,45 @@ export default function configure(pi) {
     return {...baseView, generation: delta.generation, items: delta.order.map(id => items.get(id))};
   }
 
+  if (room) {
+    pi.registerTool({
+      name: "memory_room_intake",
+      label: "Submit Room intake",
+      description: "Submit a Room work record for policy-aware sharing. Reuse the operation ID on retry.",
+      parameters: {
+        type: "object",
+        properties: {
+          operation_id: {type: "string", minLength: 1, maxLength: 128},
+          record: {type: "string", minLength: 1, maxLength: 4000},
+          source: {type: "string"},
+          task_context: {type: "string"},
+          evidence_ids: {type: "array", items: {type: "string"}},
+          private_only: {type: "boolean"},
+        },
+        required: ["operation_id", "record"],
+        additionalProperties: false,
+      },
+      async execute(_call, {operation_id, ...body}, signal) {
+        if (!/^[!-~]{1,128}$/.test(operation_id)) throw new Error("Invalid Room operation ID");
+        const result = await post(`rooms/${room}/intake`, taskId ? {...body, task_id: taskId} : body,
+                                  {operationId: operation_id, timeout: 35000, signal});
+        return {content: [{type: "text", text: JSON.stringify(result)}], details: result};
+      },
+    });
+  }
+
   pi.on("session_start", async () => { current = null; });
   pi.on("context", async (event) => {
     const messages = event.messages.filter(message => message.customType !== managedType);
+    const content = messages.findLast(message => message.role === "user")?.content;
+    const latest = query || (typeof content === "string" ? content :
+      content?.filter(part => part.type === "text").map(part => part.text).join("\n"))?.trim();
+    if (!latest) return {messages};
+    const options = {...selector, query: Array.from(latest).slice(0, 2000).join("")};
+    if (current?.query !== options.query) current = null;
     try {
       if (!current) {
-        current = await post("contexts", selector);
+        current = {...await post("contexts", options), query: options.query};
       } else {
         try {
           const id = encodeURIComponent(current.context_id);
@@ -76,7 +114,7 @@ export default function configure(pi) {
           current = apply(current, next);
         } catch (error) {
           if (![404, 409, 410].includes(error.status)) throw error;
-          current = await post("contexts", selector);
+          current = {...await post("contexts", options), query: options.query};
         }
       }
       if (current.items.length) {

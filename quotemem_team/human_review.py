@@ -29,6 +29,9 @@ def review_intake(args):
             continue
         body = {"choice": decision}
         if decision != "dismiss":
+            excerpt = input("Shorter exact excerpt, or Enter to keep the displayed draft: ").strip()
+            if excerpt:
+                body["excerpt"] = excerpt
             support = input("Replacement evidence ID, or Enter to use the displayed evidence: ").strip()
             if support:
                 body["support_id"] = support

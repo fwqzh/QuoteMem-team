@@ -47,7 +47,10 @@ def _snapshot(db, actor, room, refs, task):
         "task": workspace.get_task(db, actor, task) if task is not None else None,
         "feedback": [
             dict(row) for row in db.execute(
-                "SELECT c.category,c.decision_kind FROM room_intakes b JOIN sharing_candidates c ON c.intake_id=b.id "
+                "SELECT c.category,c.decision_kind,coalesce(length(CAST(v.assertion AS BLOB)) "
+                "< json_extract(c.excerpt_span,'$.byte_end')-json_extract(c.excerpt_span,'$.byte_start'),0) AS narrowed "
+                "FROM room_intakes b JOIN sharing_candidates c ON c.intake_id=b.id "
+                "LEFT JOIN versions v ON v.id=c.revision_id "
                 "WHERE b.workspace=? AND b.room_id=? AND b.principal=? "
                 "AND c.decision_kind IN ('once','always','dismiss') "
                 "ORDER BY b.created_at DESC,c.ordinal LIMIT 24",
@@ -177,6 +180,8 @@ def _drafts(db, actor, batch):
             except Problem as failure:
                 if failure.code != "not_found":
                     raise
+        if row["decision_kind"] in ("once", "always") and "text" in entry and "support" in entry:
+            entry["confirmed_text"] = entry["support"]["quote"]
     return {"intake_id": batch, "candidates": result}
 
 
@@ -262,6 +267,8 @@ def decide(db, actor, room, candidate, body):
     choice = body.get("choice")
     if choice not in ("once", "always", "dismiss"):
         raise Problem(422, "invalid_sharing_decision")
+    if choice == "dismiss" and {"excerpt", "support_id"} & body.keys():
+        raise Problem(422, "invalid_sharing_decision")
     row = db.execute(
         "SELECT c.*,b.evidence_id,b.task_id,b.task_generation FROM sharing_candidates c "
         "JOIN room_intakes b ON b.id=c.intake_id WHERE c.id=? AND b.workspace=? AND b.room_id=? AND b.principal=?",
@@ -271,6 +278,12 @@ def decide(db, actor, room, candidate, body):
         raise Problem(404, "not_found")
     if row["state"] != "pending":
         if row["decision_kind"] == choice:
+            if "excerpt" in body:
+                confirmed = db.execute("SELECT assertion FROM versions WHERE id=?", (row["revision_id"],)).fetchone()
+                if not confirmed or confirmed[0] != body["excerpt"]:
+                    raise Problem(409, "sharing_already_decided")
+            if "support_id" in body and row["support_id"] != body["support_id"]:
+                raise Problem(409, "sharing_already_decided")
             return _drafts(db, actor, row["intake_id"])
         raise Problem(409, "sharing_already_decided")
     state, revision = "dismissed", None
@@ -291,6 +304,11 @@ def decide(db, actor, room, candidate, body):
         supporting = _source(db, actor, support_id)
         original = _source(db, actor, row["evidence_id"])
         excerpt = render(QuoteSpanV1.model_validate_json(row["excerpt_span"]), original["quote"])
+        if "excerpt" in body:
+            edit = text(body["excerpt"], 4000)
+            if edit not in excerpt:
+                raise Problem(422, "ungrounded_candidate")
+            excerpt = edit
         confirmed_span, _ = quote_span(supporting["id"], supporting["quote"], excerpt)
         revision = _publish(db, actor, binding, candidate, excerpt, supporting, confirmed_span)
         state, support_span = "shared", confirmed_span.model_dump_json()

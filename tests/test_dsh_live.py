@@ -270,7 +270,8 @@ class LiveDshTest(unittest.TestCase):
             "reason": "Allow root cause only",
         })
         alice = WorkspaceClient(endpoint, "demo", author)
-        src = alice.post("evidence", {"source": "dfx:analysis", "quote": root, "evidence_mode": "quote",
+        src = WorkspaceClient(endpoint, "demo", human).post(
+            "evidence", {"source": "dfx:analysis", "quote": root, "evidence_mode": "quote",
                                       "scope": "room:dfx"})["evidence_id"]
         env = {"PATH": os.environ["PATH"], "DSH_AGENTS_HOME": str(folder / "agents"),
                "DSH_TELEMETRY_DISABLED": "1", "DEEPSEEK_API_KEY": "fixture-model-key",
@@ -287,11 +288,23 @@ class LiveDshTest(unittest.TestCase):
         for person, token in (("alice", author), ("bob", reader)):
             dsh(person, token, "plugin", "--profile", "headless", "add", "--offline",
                 ROOT / "quotemem_team/dsh_native")
-        model.plan = (("memory_room_intake", {"record": f"{root}\n{private}", "evidence_ids": [src],
-                                              "operation_id": "dfx-native-write"}),)
+        model.plan = (
+            ("memory_room_position_read", {"member": True}),
+            ("memory_room_position_propose", lambda results: {
+                "member": True, "expected_version": results[0]["current"]["version"],
+                "reason": "Keep logs private during DFX verification",
+                "profile": {"private_categories": ["raw_log"], "grants": {"root_cause": "room"}},
+            }),
+            ("memory_room_intake", {"record": f"{root}\n{private}", "evidence_ids": [src],
+                                    "operation_id": "dfx-native-write"}),
+        )
         result = [json.loads(line) for line in dsh("alice", author, "--profile", "headless", "--json",
                                                    "Submit this DFX intake.").splitlines()]
         self.assertTrue(any(event["type"] == "tool_result" for event in result), result[-1])
+        position = alice.post("rooms/dfx/member-position/read", {})
+        self.assertEqual(position["current"]["version"], 2)
+        proposal = next(row for row in position["versions"] if row["state"] == "proposed")
+        self.assertEqual(proposal["profile"]["grants"], {"root_cause": "room"})
         bob = WorkspaceClient(endpoint, "demo", reader)
         view = bob.post("contexts", {"query": root, "room_id": "dfx"})
         self.assertEqual([item["assertion"] for item in view["items"]], [root])
