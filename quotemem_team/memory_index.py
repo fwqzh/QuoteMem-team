@@ -17,6 +17,28 @@ CREATE TABLE context_room_filters(
 );
 """
 
+COVERAGE_MIGRATION = """
+CREATE TABLE memory_index_coverage(
+    workspace TEXT PRIMARY KEY, authority_seq INTEGER NOT NULL, indexed_through INTEGER,
+    CHECK(indexed_through IS NULL OR indexed_through <= authority_seq)
+);
+CREATE TRIGGER journal_memory_index_coverage AFTER INSERT ON workspace_events
+WHEN new.kind IN ('memory','room_created') BEGIN
+    INSERT INTO memory_index_coverage VALUES(new.workspace,
+        CASE WHEN new.kind='memory' THEN new.seq ELSE 0 END,
+        CASE WHEN new.kind='room_created' THEN 0 END)
+    ON CONFLICT(workspace) DO UPDATE SET authority_seq=new.seq WHERE new.kind='memory';
+END;
+"""
+
+INITIAL_COVERAGE = """
+INSERT OR IGNORE INTO memory_index_coverage(workspace,authority_seq)
+SELECT m.workspace, max(
+    coalesce((SELECT max(seq) FROM workspace_events WHERE workspace=m.workspace AND kind='memory'),0),
+    coalesce((SELECT compacted_through FROM journal_floors WHERE workspace=m.workspace),0)
+) FROM (SELECT DISTINCT workspace FROM members) m
+"""
+
 HEAD = """SELECT m.workspace,m.scope,m.owner,m.key,v.id AS revision_id,v.assertion,v.kind
           FROM memories m JOIN versions v ON v.id=m.current"""
 
@@ -33,6 +55,21 @@ candidates(id) AS MATERIALIZED (
 )
 """
 
+AUTHORITY_HEADS = """
+candidates(id) AS MATERIALIZED (
+    SELECT m.current FROM json_each(:partitions) audience CROSS JOIN memories m
+    WHERE m.workspace=:workspace AND m.scope=json_extract(audience.value,'$[0]')
+      AND m.owner=json_extract(audience.value,'$[1]') AND m.current IS NOT NULL
+)
+"""
+
+
+def coverage(db, workspace):
+    row = db.execute("SELECT authority_seq,indexed_through FROM memory_index_coverage WHERE workspace=?",
+                     (workspace,)).fetchone()
+    authority, indexed = (row[0], row[1]) if row is not None else (0, None)
+    return {"authority_seq": authority, "indexed_through": indexed, "ready": indexed == authority}
+
 
 def _post(db, row):
     keys = {"text:" + value for value in terms(f"{row['key']} {row['assertion']}")}
@@ -47,21 +84,32 @@ def _post(db, row):
 
 
 def replace_head(db, memory_id, revision, *, current_only=None):
-    row = db.execute("SELECT current FROM memories WHERE id=?", (memory_id,)).fetchone()
-    previous = row[0]
+    row = db.execute("SELECT current,workspace FROM memories WHERE id=?", (memory_id,)).fetchone()
+    previous, workspace = row[0], row[1]
     if (current_only is not None and previous != current_only) or previous == revision:
         return
+    ready = coverage(db, workspace)["ready"]
     db.execute("UPDATE memories SET current=? WHERE id=?", (revision, memory_id))
     if previous is not None:
         db.execute("DELETE FROM memory_postings WHERE revision_id=?", (previous,))
     if revision is not None:
         _post(db, db.execute(HEAD + " WHERE m.id=?", (memory_id,)).fetchone())
+    if ready:
+        db.execute("UPDATE memory_index_coverage SET indexed_through=authority_seq WHERE workspace=?", (workspace,))
 
 
-def rebuild(db):
-    db.execute("DELETE FROM memory_postings")
-    for row in db.execute(HEAD):
+def rebuild(db, workspace=None):
+    where, args = (" WHERE workspace=?", (workspace,)) if workspace is not None else ("", ())
+    db.execute("DELETE FROM memory_postings" + where, args)
+    for row in db.execute(HEAD + where, args):
         _post(db, row)
+
+
+def rebuild_projection(db, workspace=None):
+    rebuild(db, workspace)
+    where, args = (" WHERE workspace=?", (workspace,)) if workspace is not None else ("", ())
+    db.execute(INITIAL_COVERAGE + where, args)
+    db.execute("UPDATE memory_index_coverage SET indexed_through=authority_seq" + where, args)
 
 
 def partitions(db, actor, room, shared_only):

@@ -18,7 +18,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from quotemem_team import delivery, journal, rooms, sharing
+from quotemem_team import delivery, journal, memory_index, rooms, sharing
 from quotemem_team.__main__ import handler
 from quotemem_team.client import apply_context_patch
 from quotemem_team.migrations import SCHEMA_VERSION, apply_statements
@@ -70,6 +70,42 @@ class WorkspaceTest(unittest.TestCase):
         if receipt.get("state") == "proposed":
             self.post(actor, f"memories/{receipt['revision_id']}/confirm", {})
         return receipt
+
+    def test_room_projection_detects_lag_and_rechecks_authoritative_scope(self):
+        admin = self.store.member("project", "lead", "admin")
+        for room in ("dfx", "other"):
+            self.post(admin, "rooms", {"room_id": room})
+            self.post(admin, f"rooms/{room}/members", {"principal": "bob", "role": "member"})
+        source = self.source(admin, "room:dfx")
+        dfx = self.memory(admin, source, "dfx", "rootcause", "room:dfx")
+        other = self.memory(admin, self.source(admin, "room:other"), "other", "rootcause", "room:other")
+        with self.store.transaction(write=True) as db:
+            reader = self.store.authenticate(db, "project", f"Bearer {self.bob}")
+            current = memory_index.coverage(db, "project")
+            self.assertTrue(current["ready"])
+            db.execute("INSERT INTO memory_postings VALUES (?,?,?,?,?)",
+                       ("project", "room:dfx", "", "text:rootcause", other["revision_id"]))
+            result = self.store.select(db, reader, "rootcause", 4096, shared_only=True, room="dfx")
+            self.assertEqual([item["revision_id"] for item in result], [dfx["revision_id"]])
+            db.execute("UPDATE memories SET current=NULL WHERE id=?", (dfx["memory_id"],))
+            db.execute("UPDATE memories SET current=? WHERE id=?", (dfx["revision_id"], dfx["memory_id"]))
+            db.execute("DELETE FROM memory_postings WHERE revision_id=?", (dfx["revision_id"],))
+            journal.compact(db, "project", 0)
+            lagged = memory_index.coverage(db, "project")
+            self.assertGreater(lagged["authority_seq"], current["authority_seq"])
+            self.assertEqual(lagged["indexed_through"], current["indexed_through"])
+
+        view = self.post(self.bob, "contexts", {"query": "rootcause", "room_id": "dfx", "shared_only": True})
+        self.assertEqual([item["revision_id"] for item in view["items"]], [dfx["revision_id"]])
+        self.post(admin, f"evidence/{source}/withdraw", {})
+        delta = self.post(self.bob, f"contexts/{view['context_id']}/refresh", {"generation": 1})
+        self.assertEqual(delta["remove"], [dfx["revision_id"]])
+        with self.store.transaction(write=True) as db:
+            self.assertFalse(memory_index.coverage(db, "project")["ready"])
+            memory_index.rebuild_projection(db, "project")
+            self.assertTrue(memory_index.coverage(db, "project")["ready"])
+        fresh = self.post(self.bob, "contexts", {"query": "rootcause", "room_id": "dfx", "shared_only": True})
+        self.assertEqual(fresh["items"], [])
 
     def test_room_and_member_position_history_is_scoped_and_human_confirmed(self):
         admin = self.store.member("project", "lead", "admin")
@@ -1194,6 +1230,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         apply_statements(db, journal.SCHEMA)
 
     def restore_v8_positions(self, db):
+        db.execute("DROP TRIGGER journal_memory_index_coverage")
+        db.execute("DROP TABLE memory_index_coverage")
         db.execute("DROP TRIGGER withdraw_narrowed_copies")
         db.execute("DROP TABLE room_evidence_spans")
         db.execute("DROP TABLE sharing_candidates")

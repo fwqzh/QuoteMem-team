@@ -5,13 +5,13 @@ import sqlite3
 from .delivery import MIGRATION as DELIVERY_MIGRATION
 from .intake_schema import MIGRATION as INTAKE_MIGRATION
 from .journal import EVIDENCE_EVENT_MIGRATION
-from .memory_index import MIGRATION as MEMORY_INDEX_MIGRATION, rebuild
+from .memory_index import COVERAGE_MIGRATION, MIGRATION as MEMORY_INDEX_MIGRATION, rebuild_projection
 from .positioning import MIGRATION as POSITION_MIGRATION
 from .rooms import MIGRATION as ROOM_MIGRATION
 from .sharing import MIGRATION as SHARING_MIGRATION
 
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -38,6 +38,7 @@ CREATE INDEX IF NOT EXISTS task_labels_lookup ON task_labels(workspace,label,tas
     9: POSITION_MIGRATION,
     10: MEMORY_INDEX_MIGRATION,
     11: INTAKE_MIGRATION,
+    12: COVERAGE_MIGRATION,
 }
 
 
@@ -74,8 +75,8 @@ def migrate(db, initial_schema, *, system_tables=()):
                 raise RuntimeError("Database is not a recognized workspace")
         for version in range(current + 1, SCHEMA_VERSION + 1):
             apply_statements(db, initial_schema if version == 1 else MIGRATIONS[version])
-            if version == 10:
-                rebuild(db)
+            if version == 12:
+                rebuild_projection(db)
             db.execute(f"PRAGMA user_version={version}")
         db.execute(f"PRAGMA application_id={APPLICATION_ID}")
         db.commit()

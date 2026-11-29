@@ -68,8 +68,10 @@ class HeavenBaseRoomTest(unittest.TestCase):
             view = legacy.build(db, member, {"query": "DFX 连接池"})
         with legacy.transaction(write=True) as db:
             db.execute("DROP TRIGGER withdraw_narrowed_copies")
+            db.execute("DROP TRIGGER journal_memory_index_coverage")
             for table in ("room_evidence_spans", "sharing_candidates", "room_intakes", "memory_postings",
-                          "context_room_filters", "position_heads", "position_versions", "actor_credentials"):
+                          "context_room_filters", "position_heads", "position_versions", "actor_credentials",
+                          "memory_index_coverage"):
                 db.execute(f"DROP TABLE {table}")
             db.execute("PRAGMA user_version=8")
         migration = migrate_legacy(legacy.path, root / "authority")
