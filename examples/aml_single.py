@@ -59,8 +59,9 @@ def upstream(args, conversation):
            "QUOTEMEM_JOB_ID": "team-receipts-aml-solo"}
     binary = Path(sys.executable).with_name("quotemem")
     contexts = args.output / "quotemem-contexts.json"
+    workspace = args.native_workspace or args.output / "quotemem"
     with (args.output / "quotemem-service.log").open("x") as log:
-        service = subprocess.Popen([str(binary), "bench", "serve", "--workspace", str(args.output / "quotemem"),
+        service = subprocess.Popen([str(binary), "bench", "serve", "--workspace", str(workspace),
                                     "--host", "127.0.0.1", "--port", str(port), "--add-mode", "lean-local"],
                                    stdout=log, stderr=log, env=env)
         try:
@@ -81,7 +82,8 @@ def upstream(args, conversation):
                     "--auth-mode", "bearer", "--top-k", "10", "--trial-key", "withdrawal-solo",
                     "--search-contexts-output", str(contexts)]
             with (args.output / "quotemem-replay.log").open("x") as replay_log:
-                status = subprocess.run(argv, env=env, stdout=replay_log, stderr=replay_log, timeout=3600).returncode
+                status = subprocess.run(argv, env=env, stdout=replay_log, stderr=replay_log,
+                                        timeout=args.native_replay_timeout).returncode
             if status:
                 print(f"QuoteMem benchmark replay exited {status}. See quotemem-replay.log.", flush=True)
             return status
@@ -313,7 +315,12 @@ def main():
     cli.add_argument("--semantic", action="store_true")
     cli.add_argument("--answer-model")
     cli.add_argument("--answer-url", default="https://dashscope.aliyuncs.com/compatible-mode/v1")
+    cli.add_argument("--native-workspace", type=Path,
+                     help="Reuse a stopped native QuoteMem workspace with the same corpus and provider config")
+    cli.add_argument("--native-replay-timeout", type=int, default=3600, metavar="SECONDS")
     args = cli.parse_args()
+    if args.native_replay_timeout < 1:
+        cli.error("--native-replay-timeout must be positive")
     os.umask(0o077)
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)

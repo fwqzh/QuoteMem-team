@@ -153,6 +153,29 @@ state and local scripted providers. The benchmark measures the ranking fast
 path in a sparse-write workload. It is not a claim about general harness
 latency or large deployments.
 
+### Codex-to-DSH test on two machines
+
+Run the same DFX test with `TEAM_DFX_DSH_SSH_HOST` set to the intended DSH
+machine's SSH alias. The local machine runs Codex, Pi, Team, Caddy, and the
+scripted model. The SSH machine needs Python 3, DSH, and pnpm on its SSH
+command path. `TEAM_DFX_REMOTE_DSH_BIN` can select an installed DSH
+executable, and `TEAM_DFX_SSH_CONFIG` can select a test SSH client config.
+The host must already be trusted by the SSH client and allow reverse
+forwarding on loopback.
+
+```sh
+TEAM_DFX_DSH_SSH_HOST=your-test-host \
+  python3 -m unittest discover -s tests -p test_dfx_harnesses.py -v
+```
+
+Set `CODEX_BIN`, `PI_BIN`, and `CADDY_BIN` locally before running. The test
+creates separate workspace credentials and transfers the plugin bundle and
+Caddy public certificate to a private temporary directory. It uses SSH
+loopback forwards for the HTTPS Team endpoint and scripted model, then
+removes its remote profile and closes the forwards. It checks the actual
+DSH model-request context before and after withdrawal. Record the two
+machines separately when using this test as physical-device evidence.
+
 ## Mixed-write replay
 
 Two fixed-seed runs compare the applied patch with full selection on the same

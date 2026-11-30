@@ -10,6 +10,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from test_dsh_live import ScriptedDshModel
 from test_intake import LOG, NOTE, ROOT, ROLL, ROLL2, RoomIntakeFixture
@@ -102,8 +103,9 @@ class HarnessModel(BaseHTTPRequestHandler):
                   for output, reason in ((delta, None), ({}, finish))])
 
 
-@unittest.skipUnless(all(os.environ.get(name) for name in ("CODEX_BIN", "PI_BIN", "DSH_BIN")),
-                     "Set CODEX_BIN, PI_BIN and DSH_BIN for the live three-Harness DFX fixture")
+@unittest.skipUnless(os.environ.get("CODEX_BIN") and os.environ.get("PI_BIN")
+                     and (os.environ.get("DSH_BIN") or os.environ.get("TEAM_DFX_DSH_SSH_HOST")),
+                     "Set CODEX_BIN, PI_BIN and DSH_BIN or TEAM_DFX_DSH_SSH_HOST for the DFX fixture")
 class ThreeHarnessDFXTest(RoomIntakeFixture, unittest.TestCase):
     def sharing_classifier(self):
         if os.environ.get("TEAM_DFX_REAL_CLASSIFIER") != "1":
@@ -133,15 +135,19 @@ class ThreeHarnessDFXTest(RoomIntakeFixture, unittest.TestCase):
             env.update(TEAM_URL=self.proxy_url, TEAM_CA_FILE=str(self.ca_file),
                        NODE_EXTRA_CA_CERTS=str(self.ca_file))
         outcome = subprocess.run([path, *args], cwd=folder, env=env, capture_output=True, text=True, timeout=65)
+        return self.checked_host_output(outcome, extra["TEAM_TOKEN"])
+
+    def checked_host_output(self, outcome, token):
         self.assertEqual(outcome.returncode, 0,
-                         (outcome.stderr + outcome.stdout).replace(extra["TEAM_TOKEN"], "[redacted]")[-4000:])
+                         (outcome.stderr + outcome.stdout).replace(token, "[redacted]")[-4000:])
         return outcome.stdout
 
     def test_one_dfx_room_across_codex_pi_and_dsh(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        dsh_host = os.environ.get("TEAM_DFX_DSH_SSH_HOST")
+        if dsh_host:
+            self.assertTrue(os.environ.get("CADDY_BIN"), "Set CADDY_BIN to test DSH over SSH and HTTPS")
         if os.environ.get("CADDY_BIN"):
-            from urllib.parse import urlsplit
-
             from test_caddy_live import caddy_endpoint
 
             self.proxy_url, self.ca_file = self.enterContext(caddy_endpoint(folder, urlsplit(self.url).port))
@@ -243,10 +249,25 @@ approval_mode = "approve"
         dsh_env = {"DSH_HOME": str(folder / "dsh"), "DSH_AGENTS_HOME": str(folder / "dsh-agent"),
                    "DSH_TELEMETRY_DISABLED": "1", "DEEPSEEK_API_KEY": "fixture-key", "DEEPSEEK_BASE_URL": provider,
                    "TEAM_TOKEN": self.dsh.token}
+        bundle = str(REPO / "quotemem_team/dsh_native")
+        remote = None
+        if dsh_host:
+            from remote_dsh import remote_dsh
+
+            remote = self.enterContext(remote_dsh(
+                dsh_host, os.environ.get("TEAM_DFX_REMOTE_DSH_BIN", "dsh"), bundle=Path(bundle), ca_file=self.ca_file,
+                service_port=urlsplit(self.proxy_url).port, model_port=dsh.server_port,
+                ssh_config=os.environ.get("TEAM_DFX_SSH_CONFIG"),
+            ))
+
         def run_dsh(*arguments):
+            if remote is not None:
+                args = [remote.root + "/bundle" if arg == bundle else arg for arg in arguments]
+                result = remote.run(args, workspace="project", room="dfx", token=self.dsh.token)
+                return self.checked_host_output(result, self.dsh.token)
             return self.run_host(os.environ["DSH_BIN"], arguments, folder, dsh_env)
 
-        run_dsh("plugin", "--profile", "headless", "add", "--offline", str(REPO / "quotemem_team/dsh_native"))
+        run_dsh("plugin", "--profile", "headless", "add", "--offline", bundle)
         prompt = "DFX 连接池与灰度验证"
         events = [json.loads(line) for line in run_dsh("--profile", "headless", "--json", prompt).splitlines()]
         before = json.dumps(next(payload for payload in dsh.requests if main_request(payload))["messages"],

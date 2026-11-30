@@ -109,6 +109,13 @@ requires its own benchmark provider environment variables documented upstream.
 The withdrawal results and model scores are written separately. Model scores
 from one conversation are diagnostic.
 
+If the native replay times out, use a fresh output directory with
+`--arm quotemem --native-workspace /path/to/previous-output/quotemem` after
+the previous service stops. Use the same dataset, conversation, and QuoteMem
+provider configuration. The runner uses the same upstream replay IDs so
+committed source requests can be replayed idempotently. Allow more time
+with `--native-replay-timeout SECONDS`.
+
 Pass `--semantic` with `TEAM_SEMANTIC_EMBED_KEY` to build the optional room
 index and use hybrid recall. The runner writes `team-retrieval.json` with the
 number of questions that retrieved any or all annotated sources. Use the same
