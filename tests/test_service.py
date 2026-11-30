@@ -1230,6 +1230,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
         apply_statements(db, journal.SCHEMA)
 
     def restore_v8_positions(self, db):
+        for table in ("withdrawal_receipt_jobs", "withdrawal_segments", "withdrawal_receipts"):
+            db.execute(f"DROP TABLE {table}")
         db.execute("DROP TRIGGER journal_memory_index_coverage")
         db.execute("DROP TABLE memory_index_coverage")
         db.execute("DROP TRIGGER withdraw_narrowed_copies")

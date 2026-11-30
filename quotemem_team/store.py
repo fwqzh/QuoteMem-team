@@ -361,7 +361,7 @@ class Store:
     @staticmethod
     def require_evidence_owner(db, actor, evidence_id):
         row = db.execute(
-            "SELECT e.owner,e.scope FROM evidence e WHERE e.workspace=:workspace AND e.id=:id "
+            "SELECT e.owner,e.scope,e.withdrawn FROM evidence e WHERE e.workspace=:workspace AND e.id=:id "
             "AND (substr(e.scope,1,5)<>'room:' OR " + visible_sql("e") + ")",
             {**scoped(actor), "id": evidence_id},
         ).fetchone()
@@ -371,12 +371,25 @@ class Store:
             or (row["scope"] != "private" and actor["role"] == "admin")
         ):
             raise Problem(404, "not_found")
+        return row
 
     @classmethod
-    def withdraw(cls, db, actor, evidence_id):
-        cls.require_evidence_owner(db, actor, evidence_id)
+    def withdraw(cls, db, actor, evidence_id, *, operation=None, reason="requested"):
+        row = cls.require_evidence_owner(db, actor, evidence_id)
+        return cls.retract_evidence(db, actor, evidence_id, row, operation=operation, reason=reason)
+
+    @staticmethod
+    def retract_evidence(db, actor, evidence_id, row, *, operation=None, reason="requested", local_operator=False):
+        from . import receipts
+
+        result = {"evidence_id": evidence_id, "withdrawn": True}
+        if row["withdrawn"]:
+            return {**result, **(receipts.replay(db, actor, "evidence", evidence_id, operation=operation,
+                                                reason=reason, local_operator=local_operator) or {})}
+        before = receipts.inaccessible(db, actor["workspace"])
         db.execute("UPDATE evidence SET withdrawn=1 WHERE id=?", (evidence_id,))
-        return {"evidence_id": evidence_id, "withdrawn": True}
+        return {**result, **receipts.start(db, actor, "evidence", evidence_id, row["scope"], row["owner"], before,
+                                           operation=operation, reason=reason)}
 
     @staticmethod
     def require_live_publications(db, actor, revisions):
@@ -513,15 +526,23 @@ class Store:
         ).fetchone() is not None
 
     @staticmethod
-    def manage_version(db, actor, revision, *, confirm):
+    def manage_version(db, actor, revision, *, confirm, operation=None, reason="requested"):
+        from . import receipts
+
         row = db.execute(
-            "SELECT v.state,v.proposed_from,v.proposed_epoch,m.current,m.head_epoch,m.scope,m.id AS memory_id FROM versions v "
+            "SELECT v.state,v.author,v.proposed_from,v.proposed_epoch,m.current,m.head_epoch,m.scope,m.id AS memory_id FROM versions v "
             "JOIN memories m ON m.id=v.memory_id WHERE m.workspace=:workspace AND v.id=:id "
-            "AND (v.author=:owner OR :is_admin) AND v.state<>'withdrawn' AND " + visible_sql("m"),
+            "AND (v.author=:owner OR :is_admin) AND " + visible_sql("m"),
             {**scoped(actor), "id": revision},
         ).fetchone()
         if row is None:
             raise Problem(404, "not_found")
+        if row["state"] == "withdrawn":
+            existing = None if confirm else receipts.replay(db, actor, "revision", revision, operation=operation, reason=reason)
+            if existing is None:
+                raise Problem(404, "not_found")
+            return {"memory_id": row["memory_id"], "revision_id": revision, "state": "withdrawn", **existing}
+        receipt = {}
         if confirm:
             Store.authorized_revision(db, actor, revision)
             if row["state"] == "proposed":
@@ -534,12 +555,15 @@ class Store:
                 Store.require_live_publications(db, actor, [revision])
             state = "confirmed"
         else:
+            before = receipts.inaccessible(db, actor["workspace"])
             memory_index.replace_head(db, row["memory_id"], None, current_only=revision)
             db.execute("UPDATE versions SET state='withdrawn' WHERE id=?", (revision,))
             db.execute("INSERT INTO workspace_events(workspace,kind,scope,owner) VALUES (?,'memory_withdrawn','private',?)",
                        (actor["workspace"], actor["principal"]))
             state = "withdrawn"
-        return {"memory_id": row["memory_id"], "revision_id": revision, "state": state}
+            receipt = receipts.start(db, actor, "revision", revision, row["scope"], row["author"], before,
+                                     operation=operation, reason=reason)
+        return {"memory_id": row["memory_id"], "revision_id": revision, "state": state, **receipt}
 
     @staticmethod
     def select(db, actor, query, budget, task_id=None, max_items=None, required_keys=(), shared_only=False,

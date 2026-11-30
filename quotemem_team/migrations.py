@@ -11,7 +11,7 @@ from .rooms import MIGRATION as ROOM_MIGRATION
 from .sharing import MIGRATION as SHARING_MIGRATION
 
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -74,7 +74,12 @@ def migrate(db, initial_schema, *, system_tables=()):
             if tables and not {"members", "evidence", "contexts"} <= tables:
                 raise RuntimeError("Database is not a recognized workspace")
         for version in range(current + 1, SCHEMA_VERSION + 1):
-            apply_statements(db, initial_schema if version == 1 else MIGRATIONS[version])
+            if version == 13:
+                from .receipts import MIGRATION as RECEIPT_MIGRATION
+
+                apply_statements(db, RECEIPT_MIGRATION)
+            else:
+                apply_statements(db, initial_schema if version == 1 else MIGRATIONS[version])
             if version == 12:
                 rebuild_projection(db)
             db.execute(f"PRAGMA user_version={version}")

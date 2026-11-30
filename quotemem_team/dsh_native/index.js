@@ -289,10 +289,13 @@ export async function apply(ctx, config) {
       ['team-readers', 'List context deliveries for my shared version', id => `memories/${id}/readers`],
       ['team-confirm', 'Confirm a shared memory version', id => `memories/${id}/confirm`],
       ['team-withdraw', 'Withdraw a shared memory version', id => `memories/${id}/withdraw`],
+      ['team-receipt', 'Read a withdrawal receipt', id => `receipts/${id}/read`],
     ]) {
       scope.commands.register({ name, description, recordInput: false, async handler({ rawInput, signal }) {
         const id = rawInput.trim();
-        if (name !== 'team-shared' && !/^[a-f0-9]{32}$/.test(id)) return { kind: 'error', text: 'Invalid revision ID.' };
+        if (name !== 'team-shared' && !/^[a-f0-9]{32}$/.test(id)) {
+          return { kind: 'error', text: name === 'team-receipt' ? 'Invalid receipt ID.' : 'Invalid revision ID.' };
+        }
         try {
           return { kind: 'success', text: JSON.stringify(await post(action(id), {}, signal)) };
         } catch (error) {

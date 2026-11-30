@@ -64,6 +64,8 @@ Send `Authorization: Bearer <member-token>` and JSON to
 | `/memories` | Writes a private version or proposes a shared version. Pass `key`, `scope`, `kind`, and either an `evidence_id` and `assertion` or an owned `source_revision_id`. Use `expected_revision_id` to replace a current version. |
 | `/memories/{revision_id}/confirm` | The author or an authorized administrator confirms the exact proposed version. |
 | `/memories/{revision_id}/withdraw` | The author or an authorized administrator withdraws the exact version. Dependent memories become unavailable. |
+| `/receipts/{receipt_id}/read` | Read the withdrawal chain for an authorized target. |
+| `/receipts/{receipt_id}/verify` | Verify a signed receipt and check whether the chain is current. |
 | `/memories/mine` | Lists the caller's shared versions and their states. |
 | `/memories/{revision_id}/readers` | The version author can look up authorized context deliveries by principal, `context_id` and `generation`. |
 | `/contexts` | `query`, optional `max_items`, `budget_bytes`, `required_keys`, `ttl_seconds` and `shared_only`. Shared-only selection excludes private memories and can include confirmed decisions after lexical matches. Required keys resolve team-visible memory and preserve an explicit unavailable slot. Returns items and a context generation. The budget covers the canonical JSON items array. |
@@ -135,6 +137,7 @@ of a prerequisite invalidates dependent revisions recursively. It does not recal
 data a client already received. The client is responsible for replacing its
 managed prompt block. Pi replaces that block before each model request.
 The managed upstream withdrawal queue and reconciliation commands are described below.
+See [withdrawal receipts](docs/deletion-receipt.md) for the receipt, offline verification, and single-user AMLB trial.
 
 Run the test suite with:
 

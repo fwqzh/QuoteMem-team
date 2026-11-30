@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import delivery, intake, journal, lessons, memory_index, positioning, rooms, verification, workspace
+from . import delivery, intake, journal, lessons, memory_index, positioning, receipts, rooms, verification, workspace
 from .client import WorkspaceClient
 from .quotemem import enqueue_withdrawal, read_quote, reconcile, run_withdrawals
 from .store import Problem, Store, digest, encode, text
@@ -65,12 +65,13 @@ def handler(store, *, classifier=None):
                     self.reply(200, store.validate(parts[2], authorization, route[1], body))
                     return
                 with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history", "list",
-                                                                "identity", "mine", "readers"}) as db:
+                                                                "identity", "mine", "readers"}
+                                            and route[:1] != ["receipts"]) as db:
                     actor = store.authenticate(db, parts[2], authorization)
                     if route in (["evidence"], ["memories"], ["tasks"], ["proposals"]) or route[-1] in {"claim", "contribute", "adopt", "feedback"}:
                         result = self.publish_once(db, actor, route, body)
                     else:
-                        result = dispatch(store, db, actor, route, body)
+                        result = dispatch(store, db, actor, route, body, operation_id=self.headers.get("Idempotency-Key"))
                 self.reply(200, result)
             except Problem as error:
                 self.reply(error.status, {"error": error.code})
@@ -125,7 +126,7 @@ def authorize_receipt(store, db, actor, route, result):
                 store.authorized_revision(db, actor, memory["revision_id"])
 
 
-def dispatch(store, db, actor, route, body):
+def dispatch(store, db, actor, route, body, *, operation_id=None):
     match route:
         case ["identity"]:
             return {field: actor[field] for field in ("workspace", "principal", "role")}
@@ -164,10 +165,17 @@ def dispatch(store, db, actor, route, body):
             return delivery.own_shared(db, actor, limit)
         case ["memories", ref, "readers"]:
             return delivery.readers(db, actor, ref)
-        case ["memories", ref, "confirm" | "withdraw" as action]:
-            return store.manage_version(db, actor, ref, confirm=action == "confirm")
+        case ["memories", ref, "confirm"]:
+            return store.manage_version(db, actor, ref, confirm=True)
+        case ["memories", ref, "withdraw"]:
+            return store.manage_version(db, actor, ref, confirm=False, operation=operation_id,
+                                        reason=body.get("reason_code", "requested"))
         case ["evidence", ref, "withdraw"]:
-            return store.withdraw(db, actor, ref)
+            return store.withdraw(db, actor, ref, operation=operation_id, reason=body.get("reason_code", "requested"))
+        case ["receipts", ref, "read"]:
+            return receipts.sign(receipts.read(db, ref, actor=actor))
+        case ["receipts", ref, "verify"]:
+            return receipts.verify_against_current(body.get("receipt"), receipts.read(db, ref, actor=actor))
         case ["memories"]:
             return store.publish(db, actor, body, propose_shared=True)
         case ["proposals"]:
@@ -269,6 +277,18 @@ def main():
     withdraw.add_argument("--forget-entire-upstream-memory", action="store_true", required=True)
     worker = commands.add_parser("run-quote-withdrawals", help="Run pending QuoteMem withdrawal jobs")
     worker.add_argument("--url", default="http://127.0.0.1:8765")
+    receipt = commands.add_parser("receipt", help="Inspect or verify withdrawal statements")
+    receipt_actions = receipt.add_subparsers(dest="receipt_action", required=True)
+    keys = receipt_actions.add_parser("keygen")
+    keys.add_argument("--private-key", type=Path, required=True)
+    keys.add_argument("--public-key", type=Path, required=True)
+    show = receipt_actions.add_parser("show")
+    show.add_argument("id")
+    show.add_argument("--internal", action="store_true")
+    verify_receipt = receipt_actions.add_parser("verify")
+    verify_receipt.add_argument("file", type=Path)
+    verify_receipt.add_argument("--public-key", type=Path, required=True)
+    receipt_actions.add_parser("skip-upstream").add_argument("id")
     compact = commands.add_parser("compact-events", help="Retain the newest workspace events")
     compact.add_argument("workspace")
     compact.add_argument("--keep", type=int, default=10000)
@@ -294,6 +314,16 @@ def main():
             cli.exit(1, f"{error.code if isinstance(error, Problem) else str(error)}\n")
         return
     os.umask(0o077)
+    if args.command == "receipt" and args.receipt_action in {"keygen", "verify"}:
+        try:
+            if args.receipt_action == "keygen":
+                receipts.keygen(args.private_key, args.public_key)
+                return
+            result = receipts.verify(json.loads(args.file.read_text(encoding="utf-8")), args.public_key.read_bytes())
+        except (OSError, ValueError) as error:
+            cli.exit(1, f"{error}\n")
+        print(encode(result))
+        cli.exit(0 if result["verified"] else 2 if result["reason"] == "pending" else 1)
     if args.command == "migrate-sqlite":
         from .legacy_import import migrate_legacy
 
@@ -411,6 +441,18 @@ def main():
         print(encode(result))
         if result["outstanding"]:
             cli.exit(1)
+    elif args.command == "receipt":
+        try:
+            with store.transaction(write=args.receipt_action == "skip-upstream") as db:
+                if args.receipt_action == "skip-upstream":
+                    result = receipts.skip_upstream(db, args.id)
+                else:
+                    result = receipts.read(db, args.id, internal=args.internal)
+                    if not args.internal:
+                        result = receipts.sign(result)
+            print(encode(result))
+        except Problem as error:
+            cli.exit(1, f"{error.code}\n")
     elif args.command == "prune-contexts":
         with store.transaction(write=True) as db:
             removed = store.prune_contexts(db)

@@ -67,6 +67,8 @@ class HeavenBaseRoomTest(unittest.TestCase):
             member = legacy.authenticate(db, "team", f"Bearer {peer}")
             view = legacy.build(db, member, {"query": "DFX 连接池"})
         with legacy.transaction(write=True) as db:
+            for table in ("withdrawal_receipt_jobs", "withdrawal_segments", "withdrawal_receipts"):
+                db.execute(f"DROP TABLE {table}")
             db.execute("DROP TRIGGER withdraw_narrowed_copies")
             db.execute("DROP TRIGGER journal_memory_index_coverage")
             for table in ("room_evidence_spans", "sharing_candidates", "room_intakes", "memory_postings",

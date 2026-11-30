@@ -129,17 +129,29 @@ def reconcile(store, endpoint, workspace):
         counts["checked"] += 1
         if retire:
             with store.transaction(write=True) as db:
-                result = db.execute(
-                    "UPDATE evidence SET withdrawn=1 WHERE id=? AND withdrawn=0",
+                row = db.execute(
+                    "SELECT workspace,scope,owner,withdrawn FROM evidence WHERE id=? AND withdrawn=0",
                     (binding["evidence_id"],),
-                )
-                counts["withdrawn"] += result.rowcount
+                ).fetchone()
+                if row:
+                    from . import receipts
+
+                    result = store.retract_evidence(db, _operator(row), binding["evidence_id"], row,
+                                                    reason="upstream_requested", local_operator=True)
+                    receipts.append(db, result["receipt_id"], "upstream_unavailable")
+                    counts["withdrawn"] += 1
     return counts
+
+
+def _operator(row):
+    return {"workspace": row["workspace"], "principal": "local-operator", "credential_kind": "human"}
 
 
 def enqueue_withdrawal(store, evidence_id):
     """Stage a whole-memory upstream forget after hiding all matching copies."""
     with store.transaction(write=True) as db:
+        from . import receipts
+
         binding = db.execute("SELECT * FROM quotemem_bindings WHERE evidence_id=?",
                              (evidence_id,)).fetchone()
         if binding is None:
@@ -149,14 +161,28 @@ def enqueue_withdrawal(store, evidence_id):
             "INSERT OR IGNORE INTO quote_withdrawals(id,endpoint,user_id,memory_id,revision_id) "
             "VALUES (?,?,?,?,?)", (uuid4().hex, *target, binding["revision_id"]),
         )
-        db.execute(
-            "UPDATE evidence SET withdrawn=1 WHERE id IN (SELECT evidence_id FROM quotemem_bindings "
-            "WHERE endpoint=? AND user_id=? AND memory_id=?)", target,
-        )
-        return dict(db.execute(
-            "SELECT id AS operation_id,state FROM quote_withdrawals "
+        job = dict(db.execute(
+            "SELECT id AS operation_id,state,revision_id FROM quote_withdrawals "
             "WHERE endpoint=? AND user_id=? AND memory_id=?", target,
         ).fetchone())
+        expected_revision = job.pop("revision_id")
+        copies = db.execute("SELECT e.id,e.workspace,e.scope,e.owner,e.withdrawn FROM evidence e JOIN "
+                            "quotemem_bindings b ON b.evidence_id=e.id WHERE b.endpoint=? AND b.user_id=? "
+                            "AND b.memory_id=? ORDER BY e.id", target).fetchall()
+        for row in copies:
+            local = store.retract_evidence(db, _operator(row), row["id"], row, reason="upstream_requested",
+                                           local_operator=True)
+            ref = local.get("receipt_id")
+            if ref and local["stage"] == "upstream_skipped" and job["state"] != "done":
+                raise Problem(409, "upstream_previously_skipped")
+            if ref and local["stage"] == "local_retracted" and job["state"] != "done":
+                db.execute("INSERT INTO withdrawal_receipt_jobs VALUES (?,?)", (ref, job["operation_id"]))
+                local = receipts.append(db, ref, "upstream_pending", upstream_operation_id=job["operation_id"],
+                                        endpoint=binding["endpoint"], user_id=binding["user_id"],
+                                        memory_id=binding["memory_id"], revision_id=expected_revision)
+            if ref and row["id"] == evidence_id:
+                job.update(receipt_id=ref, stage=local["stage"])
+        return job
 
 
 def forget_job(job):
@@ -171,7 +197,7 @@ def forget_job(job):
             "target": {"kind": "memory", "memory_id": job["memory_id"]},
         })
     except QuoteUnavailable:
-        return
+        return "upstream_unavailable"
     data = reply.get("data") if isinstance(reply, dict) else None
     if not isinstance(data, dict) or data.get("revision_id") != job["revision_id"]:
         raise Problem(409, "quotemem_revision_changed")
@@ -181,6 +207,7 @@ def forget_job(job):
     result = upstream_post(job["endpoint"], "/memory/forget/confirm", plan["confirmation"])
     if not isinstance(result, dict) or result.get("status") != "verified":
         raise Problem(502, "quotemem_forget_not_verified")
+    return "upstream_confirmed"
 
 
 def run_withdrawals(store, endpoint):
@@ -206,15 +233,22 @@ def run_withdrawals(store, endpoint):
                 continue
             job = db.execute("SELECT * FROM quote_withdrawals WHERE id=?", (ref,)).fetchone()
         state = "done"
+        details = {}
         try:
-            forget_job(job)
-        except Problem:
+            stage = forget_job(job)
+        except Problem as error:
             state = "pending"
+            stage = "upstream_failed"
+            details["reason_code"] = error.code
         with store.transaction(write=True) as db:
             applied = db.execute(
                 "UPDATE quote_withdrawals SET state=?,owner=NULL,lease_until=NULL WHERE id=? AND owner=?",
                 (state, ref, owner),
             ).rowcount
+            if applied:
+                from . import receipts
+
+                receipts.job_transition(db, ref, stage, **details)
         counts[state] += applied
     with store.transaction() as db:
         counts["outstanding"] = db.execute(

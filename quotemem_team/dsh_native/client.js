@@ -8,13 +8,13 @@ window.__ModuleLoader__.load({
       title: 'Shared memory', refresh: 'Refresh', readers: 'Context deliveries', confirm: 'Confirm',
       withdraw: 'Withdraw', empty: 'No shared versions.', nobody: 'No deliveries to other members.',
       proposed: 'Proposed', confirmed: 'Confirmed', withdrawn: 'Withdrawn', superseded: 'Superseded',
-      unavailable: 'Shared memory could not be loaded.',
+      unavailable: 'Shared memory could not be loaded.', receipt: 'Withdrawal receipt', receiptStatus: 'Receipt status',
     };
     const zh = {
       title: '共享记忆', refresh: '刷新', readers: '已提供给', confirm: '确认', withdraw: '撤回',
       empty: '暂无已提交的共享版本。', nobody: '暂未向其他成员提供。',
       proposed: '待确认', confirmed: '已确认', withdrawn: '已撤回', superseded: '已替换',
-      unavailable: '无法读取共享记忆。',
+      unavailable: '无法读取共享记忆。', receipt: '撤回回执', receiptStatus: '查看回执状态',
     };
     const panelStyle = { color: 'var(--dsw-alias-text-l1)', width: '100%', maxHeight: '18rem', overflowY: 'auto' };
     const rowStyle = { borderTop: '1px solid var(--dsw-alias-border-l1)', padding: '0.45rem 0' };
@@ -37,6 +37,7 @@ window.__ModuleLoader__.load({
           const sessionId = useSession(view => view.sessionId ?? view.id);
           const [items, setItems] = React.useState(null);
           const [receipts, setReceipts] = React.useState({});
+          const [withdrawals, setWithdrawals] = React.useState({});
           const [error, setError] = React.useState('');
           const [busy, setBusy] = React.useState(false);
           const refresh = async () => setItems((await operation(sessionId, '/team-shared')).items);
@@ -53,7 +54,8 @@ window.__ModuleLoader__.load({
           }
           function action(command, revision) {
             return request(async () => {
-              await operation(sessionId, `/${command} ${revision}`);
+              const result = await operation(sessionId, `/${command} ${revision}`);
+              if (result.receipt_id) setWithdrawals(current => ({ ...current, [revision]: result }));
               await refresh();
             });
           }
@@ -75,6 +77,12 @@ window.__ModuleLoader__.load({
               })),
               item.state === 'proposed' && button('confirm', () => action('team-confirm', item.revision_id)),
               ['proposed', 'confirmed'].includes(item.state) && button('withdraw', () => action('team-withdraw', item.revision_id))),
+            withdrawals[item.revision_id] && h('div', { role: 'status' },
+              t('receipt'), ' ', withdrawals[item.revision_id].receipt_id, ' · ', withdrawals[item.revision_id].stage, ' ',
+              button('receiptStatus', () => request(async () => {
+                const result = await operation(sessionId, `/team-receipt ${withdrawals[item.revision_id].receipt_id}`);
+                setWithdrawals(current => ({ ...current, [item.revision_id]: result }));
+              }))),
             receipts[item.revision_id] && (receipts[item.revision_id].length ? h('ul', null,
               receipts[item.revision_id].map(row => h('li', { key: row.principal },
                 row.principal, ' · ', new Date(row.delivered_at * 1000).toLocaleString()))) : h('p', null, t('nobody'))))));

@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from quotemem_team import receipts
 from quotemem_team.quotemem import read_quote
 from quotemem_team.store import Store
 
@@ -223,10 +224,11 @@ class LiveQuoteMemTest(unittest.TestCase):
                    "--url", url], env=importer_env, capture_output=True, text=True, check=True, timeout=10,
         )
         queue_ref = json.loads(imported.stdout)["evidence_id"]
-        subprocess.run(
+        enqueued = subprocess.run(
             cli + ["enqueue-quote-withdrawal", queue_ref, "--forget-entire-upstream-memory"],
             capture_output=True, text=True, check=True, timeout=10,
         )
+        queue_receipt = json.loads(enqueued.stdout)["receipt_id"]
         with store.transaction() as db:
             withdrawn = db.execute("SELECT withdrawn FROM evidence WHERE id=?", (queue_ref,)).fetchone()
         self.assertEqual(withdrawn[0], 1)
@@ -273,3 +275,29 @@ quotemem.run_withdrawals(Store(sys.argv[1]), sys.argv[2])
         )
         self.assertEqual(json.loads(retried.stdout), {"done": 1, "pending": 0, "outstanding": 0})
         self.assertEqual(post("/memory/list", {"user_id": "queued-user"})["memories"], [])
+        with store.transaction() as db:
+            self.assertEqual([segment["stage"] for segment in receipts.read(db, queue_receipt)["segments"]],
+                             ["local_retracted", "upstream_pending", "upstream_failed", "upstream_unavailable"])
+
+        post("/memory/add", {
+            "user_id": "confirm-user", "session_id": "queue-test", "request_id": "confirmed-add",
+            "messages": [{"role": "user", "content": QUOTE}],
+        })
+        confirm_memory = post("/memory/list", {"user_id": "confirm-user"})["memories"][0]["memory_id"]
+        confirm_rev = post("/memory/provenance", {
+            "schema_version": 2, "user_id": "confirm-user",
+            "target": {"kind": "memory", "memory_id": confirm_memory},
+        })["data"]["revision_id"]
+        imported = subprocess.run(
+            cli + ["import-quote", "project", "author", "confirm-user", confirm_memory, confirm_rev,
+                   "--url", url], env=importer_env, capture_output=True, text=True, check=True, timeout=10,
+        )
+        enqueued = subprocess.run(
+            cli + ["enqueue-quote-withdrawal", json.loads(imported.stdout)["evidence_id"], "--forget-entire-upstream-memory"],
+            capture_output=True, text=True, check=True, timeout=10,
+        )
+        subprocess.run(cli + ["run-quote-withdrawals", "--url", url], env=importer_env, capture_output=True,
+                       text=True, check=True, timeout=10)
+        with store.transaction() as db:
+            self.assertEqual(receipts.read(db, json.loads(enqueued.stdout)["receipt_id"])["stage"], "upstream_confirmed")
+        self.assertEqual(post("/memory/list", {"user_id": "confirm-user"})["memories"], [])
