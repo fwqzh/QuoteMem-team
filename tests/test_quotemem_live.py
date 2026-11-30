@@ -238,6 +238,10 @@ class LiveQuoteMemTest(unittest.TestCase):
         )
         self.assertEqual(failed.returncode, 1)
         self.assertEqual(json.loads(failed.stdout)["outstanding"], 1)
+        with store.transaction() as db:
+            self.assertEqual(receipts.read(db, queue_receipt)["stage"], "upstream_needs_review")
+        subprocess.run(cli + ["receipt", "retry-upstream", queue_receipt], env=importer_env, capture_output=True,
+                       text=True, check=True, timeout=10)
         crash_script = """
 import os
 import sys
@@ -277,7 +281,8 @@ quotemem.run_withdrawals(Store(sys.argv[1]), sys.argv[2])
         self.assertEqual(post("/memory/list", {"user_id": "queued-user"})["memories"], [])
         with store.transaction() as db:
             self.assertEqual([segment["stage"] for segment in receipts.read(db, queue_receipt)["segments"]],
-                             ["local_retracted", "upstream_pending", "upstream_failed", "upstream_unavailable"])
+                             ["local_retracted", "upstream_pending", "upstream_needs_review",
+                              "upstream_pending", "upstream_unavailable"])
 
         post("/memory/add", {
             "user_id": "confirm-user", "session_id": "queue-test", "request_id": "confirmed-add",

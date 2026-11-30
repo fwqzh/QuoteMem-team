@@ -129,6 +129,9 @@ class ThreeHarnessDFXTest(RoomIntakeFixture, unittest.TestCase):
         env = {"PATH": os.environ["PATH"], "NO_PROXY": "127.0.0.1,localhost",
                "PYTHONPATH": os.environ.get("PYTHONPATH", str(REPO)),
                "TEAM_URL": self.url, "TEAM_WORKSPACE": "project", "TEAM_ROOM_ID": "dfx", **extra}
+        if os.environ.get("CADDY_BIN"):
+            env.update(TEAM_URL=self.proxy_url, TEAM_CA_FILE=str(self.ca_file),
+                       NODE_EXTRA_CA_CERTS=str(self.ca_file))
         outcome = subprocess.run([path, *args], cwd=folder, env=env, capture_output=True, text=True, timeout=65)
         self.assertEqual(outcome.returncode, 0,
                          (outcome.stderr + outcome.stdout).replace(extra["TEAM_TOKEN"], "[redacted]")[-4000:])
@@ -136,6 +139,12 @@ class ThreeHarnessDFXTest(RoomIntakeFixture, unittest.TestCase):
 
     def test_one_dfx_room_across_codex_pi_and_dsh(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        if os.environ.get("CADDY_BIN"):
+            from urllib.parse import urlsplit
+
+            from test_caddy_live import caddy_endpoint
+
+            self.proxy_url, self.ca_file = self.enterContext(caddy_endpoint(folder, urlsplit(self.url).port))
         source = self.evidence(ROOT, "room:dfx")
         early_rollout = self.evidence(ROLL, "room:dfx")
         raw = self.evidence(LOG, "private")
@@ -160,7 +169,7 @@ tool_search = false
 [mcp_servers.team]
 command = {json.dumps(sys.executable)}
 args = ["-m", "quotemem_team.mcp"]
-env_vars = ["TEAM_URL", "TEAM_WORKSPACE", "TEAM_TOKEN", "PYTHONPATH"]
+env_vars = ["TEAM_URL", "TEAM_WORKSPACE", "TEAM_TOKEN", "TEAM_CA_FILE", "PYTHONPATH"]
 [mcp_servers.team.tools.memory_room_intake]
 approval_mode = "approve"
 [mcp_servers.team.tools.context_build]

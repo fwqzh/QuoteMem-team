@@ -11,7 +11,7 @@ from .rooms import MIGRATION as ROOM_MIGRATION
 from .sharing import MIGRATION as SHARING_MIGRATION
 
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 15
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -39,6 +39,13 @@ CREATE INDEX IF NOT EXISTS task_labels_lookup ON task_labels(workspace,label,tas
     10: MEMORY_INDEX_MIGRATION,
     11: INTAKE_MIGRATION,
     12: COVERAGE_MIGRATION,
+    14: """
+CREATE TABLE IF NOT EXISTS quote_withdrawal_schedule(
+    job_id TEXT PRIMARY KEY REFERENCES quote_withdrawals(id),
+    attempts INTEGER NOT NULL,
+    retry_at REAL NOT NULL
+);
+""",
 }
 
 
@@ -74,7 +81,11 @@ def migrate(db, initial_schema, *, system_tables=()):
             if tables and not {"members", "evidence", "contexts"} <= tables:
                 raise RuntimeError("Database is not a recognized workspace")
         for version in range(current + 1, SCHEMA_VERSION + 1):
-            if version == 13:
+            if version == 15:
+                from .semantic import MIGRATION as SEMANTIC_MIGRATION
+
+                apply_statements(db, SEMANTIC_MIGRATION)
+            elif version == 13:
                 from .receipts import MIGRATION as RECEIPT_MIGRATION
 
                 apply_statements(db, RECEIPT_MIGRATION)

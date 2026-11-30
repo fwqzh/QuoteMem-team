@@ -35,13 +35,37 @@ def own_shared(db, actor, take):
         "SELECT v.id AS revision_id,m.key,m.scope,v.kind,CASE "
         "WHEN v.id IN (SELECT id FROM invalid) THEN 'withdrawn' "
         "WHEN v.state='confirmed' AND m.current IS NOT v.id THEN 'superseded' ELSE v.state END AS state,"
-        "CASE WHEN v.id NOT IN (SELECT id FROM invalid) THEN v.assertion END AS assertion "
-        "FROM versions v JOIN memories m ON m.id=v.memory_id WHERE m.workspace=:workspace "
+        "CASE WHEN v.id NOT IN (SELECT id FROM invalid) THEN v.assertion END AS assertion,"
+        "r.id AS receipt_id,json_extract(s.payload,'$.stage') AS receipt_stage,"
+        "json_extract(s.payload,'$.reason_code') AS receipt_reason,"
+        "json_extract(s.payload,'$.retry_at_ms') AS receipt_retry_at_ms "
+        "FROM versions v JOIN memories m ON m.id=v.memory_id JOIN evidence e ON e.id=v.evidence_id "
+        "LEFT JOIN withdrawal_receipts r ON r.workspace=m.workspace AND " + visible_sql("r") +
+        " AND v.id IN (SELECT id FROM invalid) AND r.id=coalesce("
+        "(SELECT id FROM withdrawal_receipts WHERE workspace=m.workspace AND target_kind='revision' AND target_id=v.id),"
+        "(SELECT id FROM withdrawal_receipts WHERE workspace=m.workspace AND target_kind='evidence' "
+        "AND target_id=e.id AND owner=:owner),"
+        "(SELECT id FROM withdrawal_receipts WHERE workspace=m.workspace AND target_kind='evidence' "
+        "AND target_id=e.source_evidence_id AND owner=:owner)) "
+        "LEFT JOIN withdrawal_segments s ON s.receipt_id=r.id AND s.seq="
+        "(SELECT max(seq) FROM withdrawal_segments WHERE receipt_id=r.id) "
+        "WHERE m.workspace=:workspace "
         "AND v.author=:owner AND m.scope<>'private' AND " + visible_sql("m") +
         " ORDER BY v.rowid DESC LIMIT :limit",
         {**scoped(actor), "limit": take},
     )
-    return {"items": [dict(row) for row in rows]}
+    items = []
+    for row in rows:
+        item = dict(row)
+        receipt_id = item.pop("receipt_id")
+        stage = item.pop("receipt_stage")
+        reason = item.pop("receipt_reason")
+        retry_at_ms = item.pop("receipt_retry_at_ms")
+        if receipt_id is not None:
+            item["withdrawal_receipt"] = {"receipt_id": receipt_id, "stage": stage,
+                                          "reason_code": reason, "retry_at_ms": retry_at_ms}
+        items.append(item)
+    return {"items": items}
 
 
 def readers(db, actor, revision):

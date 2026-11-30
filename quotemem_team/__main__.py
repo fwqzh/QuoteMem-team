@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import delivery, intake, journal, lessons, memory_index, positioning, receipts, rooms, verification, workspace
+from . import delivery, intake, journal, lessons, memory_index, positioning, receipts, rooms, semantic, verification, workspace
 from .client import WorkspaceClient
 from .quotemem import enqueue_withdrawal, read_quote, reconcile, run_withdrawals
 from .store import Problem, Store, digest, encode, text
@@ -18,7 +18,7 @@ from .store import Problem, Store, digest, encode, text
 DSH_BUNDLE = Path(__file__).with_name("dsh_bundle").resolve()
 
 
-def handler(store, *, classifier=None):
+def handler(store, *, classifier=None, embed=None):
     class Handler(BaseHTTPRequestHandler):
         timeout = 15
 
@@ -64,11 +64,16 @@ def handler(store, *, classifier=None):
                 if len(route) == 3 and route[0] == "contexts" and route[-1] == "validate":
                     self.reply(200, store.validate(parts[2], authorization, route[1], body))
                     return
+                vector = None
+                if embed is not None and route == ["contexts"] and "room_id" in body and body.get("shared_only") is True:
+                    vector = semantic.query_vector(store, parts[2], authorization, body, embed)
                 with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history", "list",
                                                                 "identity", "mine", "readers"}
                                             and route[:1] != ["receipts"]) as db:
                     actor = store.authenticate(db, parts[2], authorization)
-                    if route in (["evidence"], ["memories"], ["tasks"], ["proposals"]) or route[-1] in {"claim", "contribute", "adopt", "feedback"}:
+                    if vector is not None:
+                        result = store.build(db, actor, body, semantic_query=vector)
+                    elif route in (["evidence"], ["memories"], ["tasks"], ["proposals"]) or route[-1] in {"claim", "contribute", "adopt", "feedback"}:
                         result = self.publish_once(db, actor, route, body)
                     else:
                         result = dispatch(store, db, actor, route, body, operation_id=self.headers.get("Idempotency-Key"))
@@ -289,12 +294,18 @@ def main():
     verify_receipt.add_argument("file", type=Path)
     verify_receipt.add_argument("--public-key", type=Path, required=True)
     receipt_actions.add_parser("skip-upstream").add_argument("id")
+    retry = receipt_actions.add_parser("retry-upstream")
+    retry.add_argument("id")
+    retry.add_argument("--expected-revision")
     compact = commands.add_parser("compact-events", help="Retain the newest workspace events")
     compact.add_argument("workspace")
     compact.add_argument("--keep", type=int, default=10000)
     index = commands.add_parser("memory-index", help="Inspect or rebuild workspace search postings")
     index.add_argument("workspace")
     index.add_argument("--rebuild", action="store_true")
+    semantic_index = commands.add_parser("semantic-index", help="Index confirmed shared records in one Room using QuoteMem embeddings")
+    semantic_index.add_argument("workspace")
+    semantic_index.add_argument("room")
     commands.add_parser("prune-contexts", help="Remove expired local context handles")
     migration = commands.add_parser("migrate-sqlite", help="Snapshot a legacy Team SQLite file into a new HeavenBase workspace")
     migration.add_argument("source", type=Path)
@@ -443,9 +454,11 @@ def main():
             cli.exit(1)
     elif args.command == "receipt":
         try:
-            with store.transaction(write=args.receipt_action == "skip-upstream") as db:
+            with store.transaction(write=args.receipt_action in {"skip-upstream", "retry-upstream"}) as db:
                 if args.receipt_action == "skip-upstream":
                     result = receipts.skip_upstream(db, args.id)
+                elif args.receipt_action == "retry-upstream":
+                    result = receipts.retry_upstream(db, args.id, args.expected_revision)
                 else:
                     result = receipts.read(db, args.id, internal=args.internal)
                     if not args.internal:
@@ -468,6 +481,16 @@ def main():
             if args.rebuild:
                 memory_index.rebuild_projection(db, args.workspace)
             print(encode(memory_index.coverage(db, args.workspace)))
+    elif args.command == "semantic-index":
+        from quotemem.providers.adapters import ProviderError
+
+        try:
+            with semantic.open_embedder() as embed:
+                if embed is None:
+                    cli.exit(1, "Set TEAM_SEMANTIC_EMBED_KEY before indexing a Room.\n")
+                print(encode(semantic.index_room(store, args.workspace, args.room, embed)))
+        except (ProviderError, Problem, ValueError) as error:
+            cli.exit(1, f"{error.code if isinstance(error, Problem) else 'semantic_index_unavailable'}\n")
     elif args.command == "reconcile-quotes":
         result = reconcile(store, args.url, args.workspace)
         print(encode(result))
@@ -478,13 +501,15 @@ def main():
 
         try:
             classifier = SharingModel.from_environment()
+            with semantic.open_embedder() as embed, ThreadingHTTPServer(
+                ("127.0.0.1", args.port), handler(store, classifier=classifier, embed=embed),
+            ) as server:
+                try:
+                    server.serve_forever()
+                except KeyboardInterrupt:
+                    pass
         except ValueError as error:
             cli.error(str(error))
-        with ThreadingHTTPServer(("127.0.0.1", args.port), handler(store, classifier=classifier)) as server:
-            try:
-                server.serve_forever()
-            except KeyboardInterrupt:
-                pass
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ from quotemem.bench.acquire import download_dataset
 from quotemem.bench.datasets import BenchmarkSource, load_dataset, read_source_json, select_conversations
 from quotemem.bench.evaluation import Prediction, score_predictions
 
-from quotemem_team import receipts
+from quotemem_team import receipts, semantic
 from quotemem_team.__main__ import handler
 from quotemem_team.client import WorkspaceClient
 from quotemem_team.store import Store, digest
@@ -223,14 +223,39 @@ def team(args, corpus):
         receipts.keygen(private, public)
         os.environ["TEAM_RECEIPT_SIGNING_KEY"] = str(private)
         token = store.member(WORKSPACE, "reader", "admin")
-        client = WorkspaceClient(serve(stack, handler(store)), WORKSPACE, token)
+        embed = stack.enter_context(semantic.open_embedder()) if args.semantic else None
+        if args.semantic and embed is None:
+            raise ValueError("Set TEAM_SEMANTIC_EMBED_KEY for semantic replay")
+        client = WorkspaceClient(serve(stack, handler(store, embed=embed)), WORKSPACE, token)
         client.post("rooms", {"room_id": ROOM})
         messages = ingest(client, corpus.cases[0].sessions)
+        if embed is not None:
+            index = semantic.index_room(store, WORKSPACE, ROOM, embed)
+            print(f"Semantic index: {index['indexed']}/{index['eligible']} shared records", flush=True)
+            if index["indexed"] != index["eligible"]:
+                raise ValueError("Semantic index was incomplete")
         contexts = {}
+        ranking = {}
+        hybrid_count = 0
+        refs = {message["revision_id"]: ref for ref, message in messages.items()}
         for case in corpus.cases:
-            items = context(client, case.query)["items"]
+            result = context(client, case.query)
+            hybrid_count += result.get("retrieval_mode") == "hybrid"
+            items = result["items"]
             contexts[case.case_id] = [f"{item['source']}\n{item['assertion']}" for item in items]
+            ranking[case.case_id] = [refs[item["revision_id"]] for item in items]
         write_json(args.output / "team-contexts.json", contexts)
+        gold = {case.case_id: set(case.evidence_message_ids) for case in corpus.cases if case.evidence_message_ids}
+        retrieved = {case: set(ranking[case]) for case in gold}
+        write_json(args.output / "team-retrieval.json", {
+            "conversation": corpus.cases[0].cluster_id,
+            "semantic": args.semantic, "case_count": len(corpus.cases), "cases_with_evidence": len(gold),
+            "hybrid_queries": hybrid_count,
+            "any_evidence_at_10": sum(bool(expected & retrieved[case]) for case, expected in gold.items()),
+            "all_evidence_at_10": sum(expected <= retrieved[case] for case, expected in gold.items()),
+            "gold_messages_retrieved": sum(len(expected & retrieved[case]) for case, expected in gold.items()),
+            "gold_messages_total": sum(map(len, gold.values())), "ranked_source_message_ids": ranking,
+        })
         checks = withdrawal_checks(args, stack, client, corpus.cases, messages, public)
         write_json(args.output / "withdrawal-checks.json", checks)
         del os.environ["TEAM_RECEIPT_SIGNING_KEY"]
@@ -239,7 +264,8 @@ def team(args, corpus):
                 and (not check["question_hit_before"] or check["removed_from_refresh"])
                 and check["dsh_same_session_pass"] is not False)]
     print(f"Team replay: {len(messages)} messages, {len(contexts)} questions, {len(checks)} withdrawal cases", flush=True)
-    return int(bool(failures) or len(checks) != 5 or (args.dsh_bin and not any(c["dsh_same_session_pass"] for c in checks)))
+    return int(bool(failures) or len(checks) != 5 or (args.semantic and hybrid_count != len(corpus.cases))
+               or (args.dsh_bin is not None and not any(c["dsh_same_session_pass"] for c in checks)))
 
 
 def score(args, corpus, arm, contexts):
@@ -284,6 +310,7 @@ def main():
     cli.add_argument("--conversation-id")
     cli.add_argument("--arm", choices=("both", "quotemem", "team"), default="both")
     cli.add_argument("--dsh-bin")
+    cli.add_argument("--semantic", action="store_true")
     cli.add_argument("--answer-model")
     cli.add_argument("--answer-url", default="https://dashscope.aliyuncs.com/compatible-mode/v1")
     args = cli.parse_args()

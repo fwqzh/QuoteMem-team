@@ -64,6 +64,25 @@ private state. Use a new principal name for a different agent.
 Pass the intended `--role` when reissuing a nondefault role. Clients rebuild
 their context if the role associated with a handle changes.
 
+## Enable hybrid recall for a Room
+
+Set `TEAM_SEMANTIC_EMBED_KEY` in the service and indexer environments. By
+default the Team service uses QuoteMem's Model Studio embedding adapter with
+`qwen3.7-text-embedding`. `TEAM_SEMANTIC_EMBED_URL` can point to an approved
+HTTPS endpoint for the same model. Run the indexer once for a Room and repeat
+it as new versions are confirmed.
+
+```sh
+quotemem-team --data-dir "$TEAM_DATA_DIR" semantic-index review team
+```
+
+The indexer sends confirmed assertions in that Room's member audience to the
+configured embedding endpoint. It excludes private and maintainer-only
+assertions. Shared-only queries that name the indexed Room also go to that
+endpoint. Team keeps vectors in HeavenBase and applies current Room membership,
+evidence, and dependency checks before selecting a record. Keyword recall
+remains available when the embedding endpoint is unavailable.
+
 ## Back up and verify
 
 Use the SQLite online backup API or stop the workspace service and maintenance

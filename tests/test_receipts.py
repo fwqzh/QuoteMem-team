@@ -54,6 +54,9 @@ class WithdrawalReceiptTest(RoomIntakeFixture, unittest.TestCase):
         public = self.human.post(f"{path}/read", {})
         self.assertTrue(receipts.verify(public, self.public_key)["terminal"])
         self.assertTrue(self.human.post(f"{path}/verify", {"receipt": public})["is_current"])
+        shared = {item["revision_id"]: item for item in self.human.post("memories/mine", {})["items"]}
+        self.assertEqual(shared[parent["revision_id"]]["withdrawal_receipt"]["receipt_id"], result["receipt_id"])
+        self.assertNotIn("withdrawal_receipt", shared[control["revision_id"]])
         with self.assertRaises(HTTPError) as unauthorized:
             self.dsh.post(f"{path}/read", {})
         self.assertEqual(unauthorized.exception.code, 404)
@@ -94,12 +97,37 @@ class WithdrawalReceiptTest(RoomIntakeFixture, unittest.TestCase):
         self.assertFalse(status["verified"])
         self.assertTrue(status["integrity_verified"])
         self.assertTrue(self.human.post(f"{route}/verify", {"receipt": before})["is_current"])
-        with patch("quotemem_team.quotemem.forget_job", return_value="upstream_confirmed"):
+        self.assertGreater(before["segments"][-1]["retry_at_ms"], before["segments"][-1]["created_at_ms"])
+        with patch("quotemem_team.quotemem.forget_job", return_value="upstream_confirmed") as worker:
+            self.assertEqual(run_withdrawals(self.store, "http://127.0.0.1:8001")["outstanding"], 1)
+            worker.assert_not_called()
+            with self.store.transaction(write=True) as db:
+                db.execute("UPDATE quote_withdrawal_schedule SET retry_at=0")
             self.assertEqual(run_withdrawals(self.store, "http://127.0.0.1:8001")["done"], 1)
         current = self.human.post(f"{route}/read", {})
         self.assertEqual(current["segments"][:-1], before["segments"])
         self.assertEqual(receipts.verify(current, self.public_key)["stage"], "upstream_confirmed")
         self.assertFalse(self.human.post(f"{route}/verify", {"receipt": before})["is_current"])
+
+    def test_revision_conflict_requires_explicit_revision_after_review(self):
+        queued = enqueue_withdrawal(self.store, self.bound_evidence("changed"))
+        ref = queued["receipt_id"]
+        with patch("quotemem_team.quotemem.forget_job", side_effect=Problem(409, "quotemem_revision_changed")) as worker:
+            self.assertEqual(run_withdrawals(self.store, "http://127.0.0.1:8001")["outstanding"], 1)
+            self.assertEqual(run_withdrawals(self.store, "http://127.0.0.1:8001")["outstanding"], 1)
+            self.assertEqual(worker.call_count, 1)
+        result = self.human.post(f"receipts/{ref}/read", {})
+        self.assertEqual(result["stage"], "upstream_needs_review")
+        self.assertEqual(result["segments"][-1]["reason_code"], "quotemem_revision_changed")
+        self.assertFalse(receipts.verify(result, self.public_key)["terminal"])
+        with self.store.transaction(write=True) as db:
+            with self.assertRaises(Problem) as missing:
+                receipts.retry_upstream(db, ref)
+            self.assertEqual(missing.exception.code, "expected_revision_required")
+            self.assertEqual(receipts.retry_upstream(db, ref, "updated")["stage"], "upstream_pending")
+        with patch("quotemem_team.quotemem.forget_job", return_value="upstream_confirmed") as worker:
+            self.assertEqual(run_withdrawals(self.store, "http://127.0.0.1:8001")["done"], 1)
+            self.assertEqual(worker.call_args.args[0]["revision_id"], "updated")
 
     def test_explicit_skip_leaves_upstream_unattempted(self):
         queued = enqueue_withdrawal(self.store, self.bound_evidence("skip"))

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { applyPatch, rewriteMessages } from '../quotemem_team/dsh_native/index.js';
 
 test('replace shared data and retain personal QuoteMem and unrelated runtime sections', () => {
@@ -29,4 +31,71 @@ test('refuse a partial or stale context patch instead of serving old items', () 
   assert.deepEqual(applyPatch(view, delta).items, []);
   assert.throws(() => applyPatch(view, { ...delta, base_generation: 2 }), /generation/);
   assert.throws(() => applyPatch(view, { ...delta, remove: [] }), /Incomplete/);
+});
+
+test('open a fresh shared panel and download its persisted withdrawal receipt', async () => {
+  const receiptId = 'aa'.repeat(16);
+  const artifact = { receipt_id: receiptId, stage: 'upstream_needs_review', segments: [] };
+  const callLog = [];
+  const downloads = [];
+  let bundle;
+  let component;
+  let strings;
+  let blob;
+  let clipboard;
+  let states;
+  let cursor;
+  const react = {
+    createElement(tag, props, ...children) { return { tag, props, children }; },
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in states)) states[index] = initial;
+      return [states[index], value => { states[index] = value; }];
+    },
+  };
+  runInNewContext(readFileSync(new URL('../quotemem_team/dsh_native/client.js', import.meta.url), 'utf8'), {
+    window: { __ModuleLoader__: { load: value => { bundle = value; } } },
+    navigator: { clipboard: { writeText: async value => { clipboard = value; } } },
+    Blob,
+    URL: { createObjectURL: value => { blob = value; return 'blob:test'; }, revokeObjectURL() {} },
+    document: { createElement: () => ({ click() { downloads.push(this.download); } }) },
+    setTimeout,
+  });
+  bundle.factory(() => react).apply({
+    effect: initialize => initialize(),
+    locale: { register: (_, locales) => { strings = locales.zh; }, bind: () => key => strings[key] },
+    slots: { inject: (_, register) => register(), register: (_, panel) => { component = panel; } },
+    remote: { commands: { async execute(_, command) {
+      callLog.push(command);
+      const value = command === '/team-shared' ? { items: [{
+        key: 'decision', revision_id: 'bb'.repeat(16), scope: 'room:team', state: 'withdrawn',
+        withdrawal_receipt: { ...artifact, reason_code: 'quotemem_revision_changed' },
+      }] } : artifact;
+      return { ok: true, value: { result: { kind: 'success', text: JSON.stringify(value) } } };
+    } } },
+  });
+
+  const render = () => {
+    cursor = 0;
+    return component({ useSession: selector => selector({ sessionId: 'session' }) });
+  };
+  function button(tree, label) {
+    if (tree?.tag === 'button' && tree.children.includes(label)) return tree.props.onClick;
+    const children = Array.isArray(tree) ? tree : tree?.children ?? [];
+    return children.map(child => button(child, label)).find(Boolean);
+  }
+  for (let mount = 0; mount < 2; mount++) {
+    states = [];
+    render().props.onToggle({ currentTarget: { open: true } });
+    await new Promise(resolve => setImmediate(resolve));
+    const panel = render();
+    assert.match(JSON.stringify(panel), /上游需要人工核对/);
+    assert.match(JSON.stringify(panel), /QuoteMem 的记忆版本已变化/);
+    await button(panel, '复制回执 ID')();
+    assert.equal(clipboard, receiptId);
+    await button(panel, '导出回执 JSON')();
+  }
+  assert.deepEqual(callLog, ['/team-shared', `/team-receipt ${receiptId}`, '/team-shared', `/team-receipt ${receiptId}`]);
+  assert.deepEqual(downloads, [`withdrawal-${receiptId}.json`, `withdrawal-${receiptId}.json`]);
+  assert.deepEqual(JSON.parse(await blob.text()), artifact);
 });

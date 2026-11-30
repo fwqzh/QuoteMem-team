@@ -118,14 +118,14 @@ model-behavior results.
 | T1 Selective sharing | Separate credentials and team, private, and named-role scopes. Evidence, memory, history and lesson feedback use the current audience. Derivation rejects broader publication. | Multiple roles per principal and per-object grants. |
 | T2 Concurrent correction | Threaded same-revision CAS test and evidence/memory replay. A writer process exits after SQLite commits and before sending the HTTP response; replay returns the existing revision without a second event. | Machine or disk loss outside SQLite's local durability model. |
 | T3 Supersession and restriction | History includes superseded authorized revisions. Restriction removes evidence, history and active context. | More fine-grained per-role evidence policies. |
-| T4 New contender | Fresh and lower-ranked contenders, hidden documents, exact byte budget, refresh differentials, bilingual ranking and a required key that becomes available after a team publish. | Alternative ranking policies. |
+| T4 New contender | Fresh and lower-ranked contenders, hidden documents, exact byte budget, refresh differentials, bilingual ranking and a required key that becomes available after a team publish. Optional hybrid recall finds a paraphrased Room record, falls back to keywords on provider failure, and still refreshes away a withdrawn record. | Large hybrid Rooms and broader evaluation. |
 | T5 Withdrawal cascade | Recursive local withdrawal plus real QuoteMem add, provenance, forget and reconciliation with local providers. A worker exits after upstream forget and before committing its local receipt. A second process waits for the lease to expire and recognizes the already forgotten source. | Concurrent lease rollover with a still-running worker. |
 | T6 Read boundaries | SQLite transaction snapshot, context expiration, journal-compaction fallback and full revalidation after a ranking upgrade. A role change requires a new context. | External projection epochs and configurable selection policies. |
 | T7 Runtime interoperability | A separate stdio MCP writer changes shared state between two real Pi model requests. Pi receives exactly one current block. Stale generation rejection and adapter failure behavior are covered. | Real validation of other optional host adapters. |
 | T8 Top-K replacement | Exact cutoff reuse for later insertions and full selection fallback after a selected item is removed. | Retained candidate-buffer refill and exhaustion proof in the service. |
 | T9 Guarded writes | Completed prerequisites and absence of unfinished visible tasks with specified labels are checked inside task commit. Tests cover a blocker committed before a contribution, a new task created afterward, and a hidden blocker. | Custom registered predicates and other aggregate types. |
 | T10 Restrict then replace | A snapshot opened before role loss sees only old content even after newer content commits. Fresh calls enforce the current role and refuse disabled credentials. Rotation preserves the principal's private state. | Policies with multiple role assignments or per-object grants. |
-| T11 Shared workspace | Independent clients exchange task and artifact versions. A local Caddy process accepts separately credentialed clients over verified TLS, including a separate MCP process. | Separate physical machines and external artifact resolution drill. |
+| T11 Shared workspace | Independent clients exchange task and artifact versions. With Caddy enabled, the Codex, Pi, and DSH acceptance test shares and withdraws evidence through a certificate-verified endpoint with distinct host profiles and credentials. | Separate physical machines and external artifact resolution drill. |
 | T12 Task reassignment | Generation and expiring assignment lease fence stale contributions before and after takeover. Missing or corrupted local input or output bytes prevent attestation. | Automated revocation after external object loss. |
 | T13 Independent contributions | Separate tasks commit concurrently without rejecting an unrelated update. In a paired replay, dependency-aware commit accepts both and a workspace-clock control accepts one. | Timing comparison under concurrent agent workloads. |
 | T14 Combined conflict | Both report/data commit orders prevent a stale report. A write-key-only control exposes the stale report in both orders. A batch that invalidates one of its own memories rolls back. Explicit retirement clears dependent heads and affected task memories. | Verified multi-artifact replacement as one composite operation. |
@@ -139,7 +139,7 @@ model-behavior results.
 
 ```sh
 python3 -m unittest discover -s tests -v
-node --test adapters/pi/test.mjs
+node --test adapters/pi/test.mjs tests/dsh_native.test.mjs
 python3 -m examples.two_agents
 python3 -m examples.compare_contributions
 python3 -m examples.replay_validation --seed 742

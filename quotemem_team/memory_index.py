@@ -92,6 +92,7 @@ def replace_head(db, memory_id, revision, *, current_only=None):
     db.execute("UPDATE memories SET current=? WHERE id=?", (revision, memory_id))
     if previous is not None:
         db.execute("DELETE FROM memory_postings WHERE revision_id=?", (previous,))
+        db.execute("DELETE FROM room_memory_vectors WHERE revision_id=?", (previous,))
     if revision is not None:
         _post(db, db.execute(HEAD + " WHERE m.id=?", (memory_id,)).fetchone())
     if ready:

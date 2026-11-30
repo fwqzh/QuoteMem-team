@@ -15,7 +15,8 @@ previously signed receipt remains an authentic snapshot.
 | --- | --- | --- |
 | `local_retracted` | Team hid the target. | Yes for local-only targets. |
 | `upstream_pending` | An operator queued a full-memory QuoteMem forget. | No |
-| `upstream_failed` | The QuoteMem operation failed and can be retried by the existing worker. | No |
+| `upstream_failed` | A transient error delayed the next eligible attempt. The receipt shows its time. | No |
+| `upstream_needs_review` | The worker paused after a changed revision, failed authentication, or rejected request. | No |
 | `upstream_confirmed` | QuoteMem returned a verified confirmation to Team. | Yes |
 | `upstream_unavailable` | The QuoteMem memory or the exact imported quote was unavailable. This also covers retries that see an absent memory after a lost confirmation. | Yes |
 | `upstream_skipped` | A Team operator explicitly closed the upstream operation without confirmation. | Yes |
@@ -27,7 +28,12 @@ queue can affect every Team copy of that QuoteMem memory. To close a pending
 upstream operation explicitly, run `receipt skip-upstream RECEIPT_ID` against the
 Team data directory. Skipping a queued operation closes every receipt linked to
 that job. A job with a current worker lease must finish or let the lease expire
-first. The public receipt records the skip.
+first. The public receipt records the skip. Run the worker periodically and it
+will honor its persisted retry times. Once an operator fixes a problem, use
+`receipt retry-upstream RECEIPT_ID`. If QuoteMem reported a different revision,
+this command requires `--expected-revision ID` for the exact revision the
+operator just reviewed. The worker checks that exact revision before preparing
+the forget operation.
 
 ## Export and verify
 
@@ -51,6 +57,8 @@ or send `{"receipt": <saved receipt>}` to `POST /receipts/{receipt_id}/verify`.
 The online verifier checks the configured signing key and reports `is_current`
 for the saved chain head. In the native DSH plugin, `/team-withdraw <revision-id>`
 shows the receipt ID and `/team-receipt <receipt-id>` reads its current stage.
+The Shared Memory panel loads the current receipt from the server each time
+it opens. It shows the status and offers to copy the ID or download its JSON.
 Local operators can export the same public JSON. A verifier can run the second
 command with only that file and a trusted public key.
 
@@ -100,3 +108,8 @@ an isolated profile and a local prompt observer. Pass `--answer-model` with
 requires its own benchmark provider environment variables documented upstream.
 The withdrawal results and model scores are written separately. Model scores
 from one conversation are diagnostic.
+
+Pass `--semantic` with `TEAM_SEMANTIC_EMBED_KEY` to build the optional room
+index and use hybrid recall. The runner writes `team-retrieval.json` with the
+number of questions that retrieved any or all annotated sources. Use the same
+dataset, conversation, answer model, and top-k for the lexical and hybrid runs.

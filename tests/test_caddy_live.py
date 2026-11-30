@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -21,6 +22,53 @@ from quotemem_team.store import Store, encode
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@contextmanager
+def caddy_endpoint(local, backend_port):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        proxy_port = listener.getsockname()[1]
+    url = f"https://127.0.0.1:{proxy_port}"
+    config = local / "Caddyfile"
+    config.write_text(
+        "{\n\tadmin off\n\tauto_https disable_redirects\n"
+        "\tskip_install_trust\n\tdefault_bind 127.0.0.1\n}\n"
+        + (ROOT / "deploy/Caddyfile").read_text()
+    )
+    env = {**os.environ, "XDG_CONFIG_HOME": str(local / "config"),
+           "XDG_DATA_HOME": str(local / "data"), "TEAM_SITE": url,
+           "TEAM_PORT": str(backend_port)}
+    ca_file = local / "data/caddy/pki/authorities/local/root.crt"
+    log = local / "caddy.log"
+    with log.open("w") as output:
+        proxy = subprocess.Popen(
+            [os.environ["CADDY_BIN"], "run", "--config", str(config), "--adapter", "caddyfile"],
+            stdout=output, stderr=output, env=env,
+        )
+        try:
+            deadline = time.monotonic() + 10
+            while proxy.poll() is None and time.monotonic() < deadline:
+                if ca_file.exists():
+                    try:
+                        tls = ssl.create_default_context(cafile=ca_file)
+                        with urlopen(url + "/health", context=tls, timeout=0.5) as response:
+                            if json.load(response) == {"status": "ok"}:
+                                break
+                    except (URLError, OSError):
+                        pass
+                time.sleep(0.05)
+            else:
+                raise RuntimeError(log.read_text())
+            yield url, ca_file
+        finally:
+            if proxy.poll() is None:
+                proxy.terminate()
+            try:
+                proxy.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proxy.kill()
+                proxy.wait()
 
 
 @unittest.skipUnless(os.environ.get("CADDY_BIN"), "set CADDY_BIN to test the HTTPS deployment")
@@ -35,58 +83,13 @@ class HTTPSDeploymentTest(unittest.TestCase):
                 worker = threading.Thread(target=backend.serve_forever, daemon=True)
                 worker.start()
                 try:
-                    self.run_through_proxy(local, backend.server_port, alice, bob)
+                    with caddy_endpoint(local, backend.server_port) as (url, ca_file):
+                        self.exercise_proxy(url, ca_file, local / "workspace-authority", alice, bob)
                 finally:
                     backend.shutdown()
                     worker.join()
 
-    def run_through_proxy(self, local, backend_port, alice, bob):
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 0))
-            proxy_port = listener.getsockname()[1]
-        url = f"https://127.0.0.1:{proxy_port}"
-        config = local / "Caddyfile"
-        config.write_text(
-            "{\n\tadmin off\n\tauto_https disable_redirects\n"
-            "\tskip_install_trust\n\tdefault_bind 127.0.0.1\n}\n"
-            + (ROOT / "deploy/Caddyfile").read_text()
-        )
-        env = {**os.environ, "XDG_CONFIG_HOME": str(local / "config"),
-               "XDG_DATA_HOME": str(local / "data"), "TEAM_SITE": url,
-               "TEAM_PORT": str(backend_port)}
-        ca_file = local / "data/caddy/pki/authorities/local/root.crt"
-        log = local / "caddy.log"
-        with log.open("w") as output:
-            proxy = subprocess.Popen(
-                [os.environ["CADDY_BIN"], "run", "--config", str(config), "--adapter", "caddyfile"],
-                stdout=output, stderr=output, env=env,
-            )
-            try:
-                self.exercise_proxy(proxy, log, url, ca_file, local / "workspace-authority", alice, bob)
-            finally:
-                if proxy.poll() is None:
-                    proxy.terminate()
-                try:
-                    proxy.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proxy.kill()
-                    proxy.wait()
-
-    def exercise_proxy(self, proxy, log, url, ca_file, db, alice, bob):
-        deadline = time.monotonic() + 10
-        while proxy.poll() is None and time.monotonic() < deadline:
-            if ca_file.exists():
-                try:
-                    tls = ssl.create_default_context(cafile=ca_file)
-                    with urlopen(url + "/health", context=tls, timeout=0.5) as response:
-                        self.assertEqual(json.load(response), {"status": "ok"})
-                        break
-                except (URLError, OSError):
-                    pass
-            time.sleep(0.05)
-        else:
-            self.fail(log.read_text())
-
+    def exercise_proxy(self, url, ca_file, db, alice, bob):
         def tool(client, name, **arguments):
             return client.call({"name": name, "arguments": arguments})["structuredContent"]
 

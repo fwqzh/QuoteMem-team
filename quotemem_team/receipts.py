@@ -43,10 +43,12 @@ CREATE INDEX withdrawal_receipts_by_job ON withdrawal_receipt_jobs(job_id);
 FORMAT = "quotemem-team.withdrawal.v1"
 REASONS = {"requested", "incorrect", "obsolete", "privacy", "duplicate", "upstream_requested"}
 FINAL = {"upstream_confirmed", "upstream_unavailable", "upstream_skipped"}
+WORKER_STEPS = FINAL | {"upstream_failed", "upstream_needs_review"}
 NEXT = {
     "local_retracted": {"upstream_pending", "upstream_skipped", "upstream_unavailable"},
-    "upstream_pending": FINAL | {"upstream_failed"},
-    "upstream_failed": FINAL | {"upstream_failed"},
+    "upstream_pending": WORKER_STEPS,
+    "upstream_failed": WORKER_STEPS,
+    "upstream_needs_review": {"upstream_pending", "upstream_skipped"},
 }
 LIMITS = {"backups": "unverified", "exports": "unverified", "previously_provided_copies": "unverified"}
 ATTESTATION = {
@@ -127,6 +129,8 @@ def start(db, actor, kind, target, scope, owner, before, *, operation=None, reas
     affected = inaccessible(db, workspace) - before
     affected.discard(target)
     delivered_ids = affected | ({target} if kind == "revision" else set())
+    db.execute("DELETE FROM room_memory_vectors WHERE revision_id IN (SELECT value FROM json_each(?))",
+               (encode(sorted(delivered_ids)),))
     deliveries = [dict(row) for row in db.execute(
         "SELECT revision_id,principal,context_id,generation FROM context_deliveries "
         "WHERE workspace=? AND revision_id IN (SELECT value FROM json_each(?)) "
@@ -159,8 +163,29 @@ def skip_upstream(db, receipt_id):
                        (job[0], time.time())).rowcount
     if not ended:
         raise Problem(409, "upstream_job_active_or_complete")
+    db.execute("DELETE FROM quote_withdrawal_schedule WHERE job_id=?", (job[0],))
     job_transition(db, job[0], "upstream_skipped", reason_code="operator_skipped")
     return {"receipt_id": receipt_id, "stage": "upstream_skipped"}
+
+
+def retry_upstream(db, receipt_id, expected_revision=None):
+    _row(db, receipt_id)
+    job = db.execute(
+        "SELECT j.id,j.revision_id FROM quote_withdrawals j JOIN withdrawal_receipt_jobs r ON r.job_id=j.id "
+        "WHERE r.receipt_id=? AND j.state='needs_review'", (receipt_id,),
+    ).fetchone()
+    if job is None:
+        raise Problem(409, "upstream_job_not_under_review")
+    changed = _last(db, receipt_id)["reason_code"] == "quotemem_revision_changed"
+    if changed and expected_revision is None:
+        raise Problem(422, "expected_revision_required")
+    if not changed and expected_revision is not None:
+        raise Problem(422, "unexpected_replacement_revision")
+    revision = text(expected_revision, 128) if expected_revision is not None else job["revision_id"]
+    db.execute("UPDATE quote_withdrawals SET state='pending',revision_id=? WHERE id=?", (revision, job["id"]))
+    db.execute("DELETE FROM quote_withdrawal_schedule WHERE job_id=?", (job["id"],))
+    job_transition(db, job["id"], "upstream_pending", revision_id=revision)
+    return {"receipt_id": receipt_id, "stage": "upstream_pending"}
 
 
 def _public_segment(segment, previous_digest):
@@ -175,6 +200,10 @@ def _public_segment(segment, previous_digest):
         public["recipient_count"] = len({entry["principal"] for entry in segment["delivered_to"]})
     if segment["stage"] == "upstream_skipped":
         public["reason_code"] = "operator_skipped"
+    if segment["stage"] == "upstream_needs_review" or "retry_at_ms" in segment:
+        public["reason_code"] = segment["reason_code"]
+    if "retry_at_ms" in segment:
+        public["retry_at_ms"] = segment["retry_at_ms"]
     return {**public, "digest": digest(public)}
 
 

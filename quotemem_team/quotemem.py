@@ -69,6 +69,10 @@ def upstream_post(url, path, payload):
             details.get("error") == "memory_not_found" or details.get("code") == "memory_not_found"
         ):
             raise QuoteUnavailable() from None
+        if error.code in (401, 403):
+            raise Problem(502, "quotemem_authorization_failed") from None
+        if error.code in (408, 425, 429) or 500 <= error.code < 600:
+            raise Problem(502, "quotemem_unavailable") from None
         raise Problem(502, "quotemem_rejected_request") from None
     except (URLError, OSError, ValueError):
         raise Problem(502, "quotemem_unavailable") from None
@@ -216,9 +220,10 @@ def run_withdrawals(store, endpoint):
     counts = {"done": 0, "pending": 0}
     with store.transaction() as db:
         pending = [row[0] for row in db.execute(
-            "SELECT id FROM quote_withdrawals WHERE endpoint=? AND state<>'done' "
-            "AND (lease_until IS NULL OR lease_until<=?)",
-            (endpoint, time.time()),
+            "SELECT j.id FROM quote_withdrawals j LEFT JOIN quote_withdrawal_schedule s ON s.job_id=j.id "
+            "WHERE j.endpoint=? AND j.state IN ('pending','running') "
+            "AND (j.lease_until IS NULL OR j.lease_until<=?) AND coalesce(s.retry_at,0)<=?",
+            (endpoint, time.time(), time.time()),
         )]
     for ref in pending:
         owner = uuid4().hex
@@ -226,20 +231,28 @@ def run_withdrawals(store, endpoint):
         with store.transaction(write=True) as db:
             claimed = db.execute(
                 "UPDATE quote_withdrawals SET state='running',owner=?,lease_until=? "
-                "WHERE id=? AND state<>'done' AND (lease_until IS NULL OR lease_until<=?)",
-                (owner, now + 90, ref, now),
+                "WHERE id=? AND state IN ('pending','running') AND (lease_until IS NULL OR lease_until<=?) "
+                "AND coalesce((SELECT retry_at FROM quote_withdrawal_schedule WHERE job_id=?),0)<=?",
+                (owner, now + 90, ref, now, ref, now),
             ).rowcount
             if not claimed:
                 continue
-            job = db.execute("SELECT * FROM quote_withdrawals WHERE id=?", (ref,)).fetchone()
+            job = db.execute("SELECT j.*,coalesce(s.attempts,0) AS attempts FROM quote_withdrawals j "
+                             "LEFT JOIN quote_withdrawal_schedule s ON s.job_id=j.id WHERE j.id=?", (ref,)).fetchone()
         state = "done"
         details = {}
         try:
             stage = forget_job(job)
         except Problem as error:
-            state = "pending"
-            stage = "upstream_failed"
             details["reason_code"] = error.code
+            if error.code == "quotemem_unavailable":
+                state = "pending"
+                stage = "upstream_failed"
+                delay = min(900, 15 * 2 ** min(job["attempts"], 6))
+                details["retry_at_ms"] = int((time.time() + delay) * 1000)
+            else:
+                state = "needs_review"
+                stage = "upstream_needs_review"
         with store.transaction(write=True) as db:
             applied = db.execute(
                 "UPDATE quote_withdrawals SET state=?,owner=NULL,lease_until=NULL WHERE id=? AND owner=?",
@@ -248,8 +261,14 @@ def run_withdrawals(store, endpoint):
             if applied:
                 from . import receipts
 
+                if state == "pending":
+                    db.execute("INSERT INTO quote_withdrawal_schedule VALUES (?,?,?) "
+                               "ON CONFLICT(job_id) DO UPDATE SET attempts=excluded.attempts,retry_at=excluded.retry_at",
+                               (ref, job["attempts"] + 1, details["retry_at_ms"] / 1000))
+                else:
+                    db.execute("DELETE FROM quote_withdrawal_schedule WHERE job_id=?", (ref,))
                 receipts.job_transition(db, ref, stage, **details)
-        counts[state] += applied
+        counts["done" if state == "done" else "pending"] += applied
     with store.transaction() as db:
         counts["outstanding"] = db.execute(
             "SELECT count(*) FROM quote_withdrawals WHERE endpoint=? AND state<>'done'", (endpoint,)
