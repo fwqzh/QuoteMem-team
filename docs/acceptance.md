@@ -153,6 +153,34 @@ state and local scripted providers. The benchmark measures the ranking fast
 path in a sparse-write workload. It is not a claim about general harness
 latency or large deployments.
 
+### Single-user LoCoMo-Refined results
+
+The local comparison used all 138 questions in `conv-26` from the pinned
+LoCoMo-Refined revision `887091190789e8d6760e70b9edd696539923dc4f`. All
+three arms used a retrieval cap of 10, `qwen-flash` for answers, and the
+same local answer token F1 scorer. Native QuoteMem 0.3.3 used its `lean-local`
+ingestion path and the `deepseek-v4.1-flash-1017` model alias. Its resumed
+replay completed all 28 writes and all 138 searches with HTTP 200.
+
+| Retrieval | Answers | Token F1 | Exact matches |
+|---|---:|---:|---:|
+| Team keyword | 138 / 138 | 0.1921 | 1 / 138 |
+| Team hybrid | 138 / 138 | 0.2654 | 3 / 138 |
+| Native QuoteMem | 138 / 138 | 0.3045 | 3 / 138 |
+
+On `conv-26` and the additional `conv-30` conversation, Team hybrid recall
+found at least one annotated source in 141 of 209 annotated questions.
+Team keyword recall found an annotated source in 99. All ten withdrawal
+cases removed the target, preserved unrelated items, and verified the
+receipt. A separate DeepSeek V4.1 Flash run checked two synthetic records in
+one DSH session. After withdrawal, the next model request omitted the target
+and retained the control record. The model returned `UNKNOWN` for the
+target and still answered the control question.
+
+See [the single-user trial](deletion-receipt.md#run-a-single-user-amlb-trial)
+to reproduce the diagnostic. The scores cover this local protocol and one
+scored conversation.
+
 ### Codex-to-DSH test on two machines
 
 Run the same DFX test with `TEAM_DFX_DSH_SSH_HOST` set to the intended DSH
