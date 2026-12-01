@@ -352,6 +352,11 @@ multi-hop 107/182 (58.8%), temporal 93/162 (57.4%), user-implicit
 59/130 (45.4%) and the annotated arm 62/130 (47.7%), so the
 message-thread mixture is still the best single arm there.
 
+A role/recency hint pilot on 20 Finance questions did not improve the
+reader: term ambiguity scored 3/10 with the hint versus 4/10 without it,
+and knowledge update stayed at 6/10. The hint is not part of the default
+protocol.
+
 These numbers use Qwen4-Max, not the paper's GPT-5, and are not directly
 comparable to published GroupMemBench scores. The paper's strongest
 baseline is 46.0%; a later system reports 68.2% under a different judge.
