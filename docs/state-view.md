@@ -45,6 +45,9 @@ For a revision `R`:
 - `valid_to_seq(R)` is the first event whose `previous_revision = R` and whose
   `next_revision` is not `R` (a supersession or a withdrawal). It is absent
   while `R` is the current head.
+- `dependencies(R)` are the visible parent revisions in
+  `version_dependencies`; they carry the evidence chain without crossing a
+  Room boundary.
 - The interval is half-open: `[valid_from_seq, valid_to_seq)`.
 
 `seq` is the workspace event sequence, not wall-clock time. It is sufficient
@@ -100,6 +103,7 @@ Response:
         "valid_from_seq": 412,
         "valid_to_seq": null,
         "current": true,
+        "dependencies": [],
         "evidence": {"id": "...", "source": "log:12", "evidence_mode": "quote", "quote": "..."}
       },
       "history": [
@@ -111,7 +115,9 @@ Response:
 ```
 
 The same `history` array is ordered newest first. `current` is `null` when the
-key has no confirmed head (for example, after a withdrawal).
+key has no confirmed head (for example, after a withdrawal). A key with no
+current head is omitted from the default all-current view; request it by
+`key` to read its history.
 
 ## Benchmark mapping
 

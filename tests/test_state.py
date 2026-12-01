@@ -39,51 +39,61 @@ class StateViewTest(unittest.TestCase):
         except HTTPError as error:
             response = error
         with response:
-            self.assertEqual(response.status, status)
-            return json.load(response)
+            data = json.load(response)
+            self.assertEqual(response.status, status, data)
+            return data
 
     def source(self, actor):
         return self.post(actor, "evidence", {"quote": "Observed migration", "source": "log:12",
                                              "scope": "room:state", "evidence_mode": "quote"})["evidence_id"]
 
-    def memory(self, actor, key, assertion, expected=None):
+    def memory(self, actor, key, assertion, expected=None, depends_on=None):
         body = {"key": key, "assertion": assertion, "scope": "room:state", "kind": "decision",
                 "evidence_id": self.source(actor), "allow_declared": True}
         if expected is not None:
             body["expected_revision_id"] = expected
+        if depends_on is not None:
+            body["depends_on"] = depends_on
         receipt = self.post(actor, "memories", body)
         if receipt.get("state") == "proposed":
             self.post(actor, f"memories/{receipt['revision_id']}/confirm", {})
         return receipt
 
+    @staticmethod
+    def launch_state(view):
+        return next(item for item in view["states"] if item["key"] == "launch")
+
     def test_state_view_reports_validity_intervals_and_speaker_beliefs(self):
         self.post(self.admin, "rooms", {"room_id": "state"})
         for principal in ("alice", "bob"):
             self.post(self.admin, "rooms/state/members", {"principal": principal, "role": "member"})
-        first = self.memory(self.alice, "launch", "launch on July 1")
+        background = self.memory(self.alice, "background", "background context")
+        first = self.memory(self.alice, "launch", "launch on July 1",
+                            depends_on=[background["revision_id"]])
         second = self.memory(self.admin, "launch", "launch on July 8", first["revision_id"])
 
         view = self.post(self.alice, "states", {"room_id": "state"})
-        self.assertEqual(len(view["states"]), 1)
-        state = view["states"][0]
+        self.assertEqual(len(view["states"]), 2)
+        state = self.launch_state(view)
         self.assertEqual(state["current"]["revision_id"], second["revision_id"])
         first_history = next(item for item in state["history"] if item["revision_id"] == first["revision_id"])
         self.assertIsNotNone(first_history["valid_to_seq"])
         self.assertEqual(first_history["valid_to_seq"], state["current"]["valid_from_seq"])
+        self.assertEqual(first_history["dependencies"], [background["revision_id"]])
 
         at_second = self.post(self.alice, "states",
                               {"room_id": "state", "at_seq": first_history["valid_to_seq"]})
-        self.assertEqual(at_second["states"][0]["current"]["revision_id"], second["revision_id"])
+        self.assertEqual(self.launch_state(at_second)["current"]["revision_id"], second["revision_id"])
         at_first = self.post(self.alice, "states",
                              {"room_id": "state", "at_seq": first_history["valid_to_seq"] - 1})
-        self.assertEqual(at_first["states"][0]["current"]["revision_id"], first["revision_id"])
+        self.assertEqual(self.launch_state(at_first)["current"]["revision_id"], first["revision_id"])
 
         belief = self.post(self.alice, "states", {"room_id": "state", "principal": "alice"})
-        self.assertEqual(belief["states"][0]["current"]["revision_id"], first["revision_id"])
+        self.assertEqual(self.launch_state(belief)["current"]["revision_id"], first["revision_id"])
 
         self.post(self.admin, f"memories/{second['revision_id']}/withdraw", {})
-        withdrawn = self.post(self.alice, "states", {"room_id": "state"})
-        self.assertIsNone(withdrawn["states"][0]["current"])
+        withdrawn = self.post(self.alice, "states", {"room_id": "state", "key": "launch"})
+        self.assertIsNone(self.launch_state(withdrawn)["current"])
 
         self.post(self.bob, "states", {"room_id": "other"}, status=404)
         self.post(self.alice, "states", {"room_id": "state", "at_seq": -1}, status=422)

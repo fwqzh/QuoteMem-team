@@ -394,6 +394,14 @@ class Store:
                 "FROM versions v JOIN memories m ON m.id=v.memory_id JOIN evidence e ON e.id=v.evidence_id "
                 "WHERE v.id IN (SELECT value FROM json_each(:revisions)) AND m.workspace=:workspace "
                 "AND " + visible_sql("m") + " AND " + sharing.revision_acl("v"), arguments)}
+        dependencies = {}
+        if revisions:
+            for row in db.execute(
+                "SELECT d.child,d.parent FROM version_dependencies d "
+                "JOIN versions pv ON pv.id=d.parent JOIN memories pm ON pm.id=pv.memory_id "
+                "WHERE d.child IN (SELECT value FROM json_each(:revisions)) AND pm.workspace=:workspace "
+                "AND " + visible_sql("pm") + " AND " + sharing.revision_acl("pv"), arguments):
+                dependencies.setdefault(row["child"], []).append(row["parent"])
         from_seq, to_seq = {}, {}
         for event in events:
             if event["next_revision"]:
@@ -412,7 +420,8 @@ class Store:
                 "revision_id": ref, "assertion": row["assertion"], "kind": row["kind"],
                 "state": row["state"], "author": row["author"],
                 "valid_from_seq": from_seq.get(ref), "valid_to_seq": to_seq.get(ref),
-                "current": heads.get(row["key"]) == ref, "evidence": evidence,
+                "current": heads.get(row["key"]) == ref, "dependencies": dependencies.get(ref, []),
+                "evidence": evidence,
             })
         result = []
         for state_key, history in sorted(grouped.items()):
