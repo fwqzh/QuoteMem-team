@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from examples.benchmark_queries import decode_plan, merge_ranked
-from examples.groupmem import REVISION, Question, focus_thread_turns, mix_messages_and_threads
+from examples.groupmem import REVISION, Question, annotate_dates, focus_thread_turns, mix_messages_and_threads
 from examples.groupmem_judge import prepare_replay
 from examples.longmemeval import pack, resume_answers
 
@@ -36,6 +36,13 @@ class BenchmarkProtocolTest(unittest.TestCase):
         passage = "\n".join(headers + turns)
         self.assertEqual(list(focus_thread_turns("rollout deadline", [passage])), ["\n".join(headers + turns[1:4])])
         self.assertEqual(list(focus_thread_turns("unrelated", [passage])), [passage])
+
+    def test_date_annotation_resolves_weekdays_against_the_message(self):
+        passage = "release\n2025-07-31T10:00:00 User_1 (PM): confirm by Thursday, not tomorrow"
+        annotated = annotate_dates(passage)
+        self.assertIn("2025-07-31T10:00:00 [Thu]", annotated)
+        self.assertIn("Thursday (2025-07-31)", annotated)
+        self.assertIn("tomorrow (2025-08-01)", annotated)
 
     def test_truncated_turn_is_not_counted_as_visible_evidence(self):
         sessions = [SimpleNamespace(session_id="source", source_date="2026/12/01", messages=[

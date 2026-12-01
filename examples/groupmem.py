@@ -10,6 +10,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from math import log
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -260,6 +261,35 @@ def focus_thread_turns(question, threads):
         yield "\n".join(lines[:2] + lines[2 + start:5 + start])
 
 
+WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def annotate_dates(passage):
+    """Add the weekday and resolved relative dates to timestamped message lines."""
+    lines = []
+    for line in passage.splitlines():
+        match = re.match(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})\s+(.*)$", line)
+        if match is None:
+            lines.append(line)
+            continue
+        day = datetime.strptime(match.group(1), "%Y-%m-%d")
+        body = re.sub(r"\btoday\b", f"today ({day:%Y-%m-%d})", match.group(3), flags=re.IGNORECASE)
+        body = re.sub(r"\btomorrow\b", f"tomorrow ({(day + timedelta(days=1)):%Y-%m-%d})", body,
+                      flags=re.IGNORECASE)
+
+        def resolve(match):
+            key = match.group(0)[:3].title()
+            if key not in WEEKDAYS:
+                return match.group(0)
+            delta = (WEEKDAYS.index(key) - day.weekday()) % 7
+            return f"{match.group(0)} ({(day + timedelta(days=delta)):%Y-%m-%d})"
+
+        body = re.sub(r"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day|sday|nesday|rsday|urday)?\b", resolve, body,
+                      flags=re.IGNORECASE)
+        lines.append(f"{match.group(1)}T{match.group(2)} [{WEEKDAYS[day.weekday()]}] {body}")
+    return "\n".join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-dir", type=Path, required=True, help="Root of the pinned public repository")
@@ -279,6 +309,8 @@ def main():
                         help="Also test mixing thread-level hybrid recall and message-level BM25")
     parser.add_argument("--focus-turns", action="store_true",
                         help="Also test shorter reply windows in the message and thread mixture")
+    parser.add_argument("--annotate-dates", action="store_true",
+                        help="Export an arm with weekdays and resolved relative dates")
     parser.add_argument("--plan-model", help="Test query decomposition with this answer-endpoint model")
     parser.add_argument("--plan-file", type=Path, help="Save or reuse exact query plans")
     parser.add_argument("--bm25-only", action="store_true", help="Use GroupMemBench's message-level lexical baseline")
@@ -293,6 +325,8 @@ def main():
         parser.error("--message-thread requires hybrid recall and the message-level BM25 baseline")
     if args.focus_turns and (not args.message_thread or not args.threaded):
         parser.error("--focus-turns requires --message-thread and --threaded")
+    if args.annotate_dates and (not args.message_thread or not args.export_contexts):
+        parser.error("--annotate-dates requires --message-thread and --export-contexts")
     if args.plan_model and not args.rerank:
         parser.error("--plan-model requires --rerank")
     if args.plan_file and not args.plan_model:
@@ -369,6 +403,11 @@ def main():
                     case: mix_messages_and_threads(passages[:10], messages[case])
                     for case, passages in candidates.items()
                 })
+                if args.annotate_dates:
+                    record("annotated", {
+                        case_id: [annotate_dates(passage) for passage in passages]
+                        for case_id, passages in result["message_thread_hybrid"].items()
+                    })
                 if args.focus_turns:
                     record("focused_mixed", {
                         case.case_id: mix_messages_and_threads(
