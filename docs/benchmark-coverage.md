@@ -10,7 +10,7 @@ and scales differ.
 | Team Memory Score | 10 permission/correctness scenarios | **59.0**, 10/10 scenarios | run |
 | [LongMemEval-S](https://arxiv.org/abs/2410.10813) | 500 questions, single-user, long sessions | 92.77% all-session@10; 436/470; token F1 0.2607 | run (retrieval + reader) |
 | [LoCoMo](https://arxiv.org/abs/2402.17753) conv-26 | 138 questions, single-user | 0.3100 token F1; 4 exact | run |
-| [EverMemBench](https://arxiv.org/abs/2602.01313) | 2,400 QA, multi-party, 1M+ tokens | all 5 topics: evidence recall@10 **24.95% vs BM25 19.82%** (same chunks); any@10 81.46% vs 71.29%. QA topics 01–03: **71.6%** (1,021/1,426) | retrieval + 3-topic QA; see [evermem.md](evermem.md) |
+| [EverMemBench](https://arxiv.org/abs/2602.01313) | 2,400 QA, multi-party, 1M+ tokens | all 5 topics: evidence recall@10 **24.95% vs BM25 19.82%** (same chunks); any@10 81.46% vs 71.29%. QA all 2,400: **71.4%** (1,713/2,400) | retrieval + full QA (custom protocol); see [evermem.md](evermem.md) |
 | [CoMemBench](https://arxiv.org/abs/2609.32192) | 800 workflows, typed handoffs and isolation | — | aligns with TMS, but execution-heavy (Toolathlon/SWE-bench/Lean) |
 
 ## How to read this
@@ -26,8 +26,9 @@ and scales differ.
 - **EverMemBench** is the closest public multi-party benchmark after
   GroupMemBench. Across all 2,400 questions and at the same chunk
   granularity, Team hybrid beats BM25 by 5.1 recall points and 10.2
-  any-evidence points. This is a retrieval diagnostic, not the paper's QA
-  accuracy metric.
+  any-evidence points. The full QA run reaches 71.4%, 1.2 points below the
+  paper's full-context Gemini number and 26.8 points above its best
+  memory-augmented system, under a custom Qwen4-Max reader/judge protocol.
 - **CoMemBench** measures task-conditioned memory boundaries. Its isolation
   challenge and verified handoff metrics overlap with TMS, but running it
   requires executing real tool, repository, and Lean workflows.
