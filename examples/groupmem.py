@@ -115,10 +115,10 @@ def ordered_groups(messages, *, threaded):
     yield sorted(others, key=lambda entry: (entry["timestamp"], entry["msg_node"]))
 
 
-def chunks(channel, messages):
+def chunks(channel, messages, size=8):
     entries = [(message, " ".join(message["content"].split())) for message in messages if message["content"].strip()]
-    for start in range(0, len(entries), 8):
-        entries_slice = entries[start:start + 8]
+    for start in range(0, len(entries), size):
+        entries_slice = entries[start:start + size]
         lines = [f"{entry['timestamp']} {entry['author']} ({entry['role']}): {content}"
                  for entry, content in entries_slice]
         source = f"{channel} / {entries_slice[0][0]['msg_node']} / {entries_slice[-1][0]['msg_node']}"
@@ -131,13 +131,13 @@ def chunks(channel, messages):
                 yield f"{channel} / {entry['msg_node']}", (channel + "\n" + line)[:4000]
 
 
-def ingest(store, owner, transcripts, *, threaded):
+def ingest(store, owner, transcripts, *, threaded, size=8):
     count = 0
     with store.transaction(write=True) as db:
         author = store.authenticate(db, WORKSPACE, owner)
         for channel, messages in transcripts.items():
             for group in ordered_groups(messages, threaded=threaded):
-                for source, assertion in chunks(channel, group):
+                for source, assertion in chunks(channel, group, size):
                     evidence = store.evidence(db, author, {
                         "quote": assertion, "source": source, "scope": SCOPE, "evidence_mode": "quote",
                     })
@@ -208,7 +208,7 @@ def bm25_contexts(args, cases, transcripts):
     if args.bm25_unit == "chunk":
         for channel, group in transcripts.items():
             for messages in ordered_groups(group, threaded=args.threaded):
-                documents.extend((text, f"{source}\n{text}") for source, text in chunks(channel, messages))
+                documents.extend((text, f"{source}\n{text}") for source, text in chunks(channel, messages, args.chunk_size))
     else:
         for channel, group in sorted(transcripts.items()):
             for entry in sorted(group, key=lambda item: (item["timestamp"], item["msg_node"])):
@@ -311,6 +311,7 @@ def main():
                         help="Also test shorter reply windows in the message and thread mixture")
     parser.add_argument("--annotate-dates", action="store_true",
                         help="Export an arm with weekdays and resolved relative dates")
+    parser.add_argument("--chunk-size", type=int, default=8, help="Messages per chunk, 2-16 (default 8)")
     parser.add_argument("--plan-model", help="Test query decomposition with this answer-endpoint model")
     parser.add_argument("--plan-file", type=Path, help="Save or reuse exact query plans")
     parser.add_argument("--bm25-only", action="store_true", help="Use GroupMemBench's message-level lexical baseline")
@@ -319,6 +320,8 @@ def main():
     args = parser.parse_args()
     if args.per_type < 0:
         parser.error("--per-type must be nonnegative")
+    if not 2 <= args.chunk_size <= 16:
+        parser.error("--chunk-size must be between 2 and 16")
     if args.rerank and not args.semantic:
         parser.error("--rerank requires --semantic")
     if args.message_thread and (not args.semantic or args.bm25_only or args.bm25_unit != "message"):
@@ -379,10 +382,10 @@ def main():
             records = db.execute("SELECT count(*) FROM memories WHERE workspace=? AND scope=?",
                                  (WORKSPACE, SCOPE)).fetchone()[0]
         if records == 0:
-            records = ingest(store, owner, transcripts, threaded=args.threaded)
+            records = ingest(store, owner, transcripts, threaded=args.threaded, size=args.chunk_size)
         print(f"GroupMemBench {args.domain}: {len(transcripts)} channels, {records} chunks, "
               f"{len(cases)} questions from {len(tokens)} reader accounts", flush=True)
-        result.update(threaded=args.threaded, chunks=records)
+        result.update(threaded=args.threaded, chunk_size=args.chunk_size, chunks=records)
         keyword_contexts = retrieve_contexts(store, cases, tokens, None, limit=10)
         record("keywords", keyword_contexts)
         if args.semantic:

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from examples.benchmark_queries import decode_plan, merge_ranked
-from examples.groupmem import REVISION, Question, annotate_dates, focus_thread_turns, mix_messages_and_threads
+from examples.groupmem import REVISION, Question, annotate_dates, chunks, focus_thread_turns, mix_messages_and_threads
 from examples.groupmem_judge import prepare_replay
 from examples.longmemeval import pack, resume_answers
 
@@ -36,6 +36,13 @@ class BenchmarkProtocolTest(unittest.TestCase):
         passage = "\n".join(headers + turns)
         self.assertEqual(list(focus_thread_turns("rollout deadline", [passage])), ["\n".join(headers + turns[1:4])])
         self.assertEqual(list(focus_thread_turns("unrelated", [passage])), [passage])
+
+    def test_chunk_size_controls_the_message_window(self):
+        messages = [{"msg_node": f"n{i}", "timestamp": f"2025-01-01T00:0{i}:00", "author": "u",
+                     "role": "r", "content": f"m{i}"} for i in range(5)]
+        result = list(chunks("chan", messages, 2))
+        self.assertEqual(len(result), 3)
+        self.assertEqual([item[1].count("u (r):") for item in result], [2, 2, 1])
 
     def test_date_annotation_resolves_weekdays_against_the_message(self):
         passage = "release\n2025-07-31T10:00:00 User_1 (PM): confirm by Thursday, not tomorrow"
