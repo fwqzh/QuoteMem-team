@@ -333,8 +333,28 @@ timestamp. It scored 62/130 (47.7%): knowledge update rose to 8/17
 (43.8%). The annotation is therefore a candidate for a question-intent
 router, not a global default.
 
+The same runner covers all four domains (715 questions). All rows use
+Qwen4-Max for answering and judging, ten passages, and the message-thread
+hybrid arm:
+
+| Domain | Correct / total | Accuracy |
+|---|---:|---:|
+| Finance | 132 / 214 | 61.7% |
+| Technology | 130 / 213 | 61.0% |
+| Manufacturing | 99 / 158 | 62.7% |
+| Healthcare | 61 / 130 | 46.9% |
+| **All four domains** | **422 / 715** | **59.0%** |
+
+Category totals across the four domains: abstention 87/109 (79.8%),
+multi-hop 107/182 (58.8%), temporal 93/162 (57.4%), user-implicit
+34/49 (69.4%), knowledge update 53/107 (49.5%), and term ambiguity
+48/106 (45.3%). Healthcare is the outlier; its raw hybrid arm scored
+59/130 (45.4%) and the annotated arm 62/130 (47.7%), so the
+message-thread mixture is still the best single arm there.
+
 These numbers use Qwen4-Max, not the paper's GPT-5, and are not directly
-comparable to published GroupMemBench scores.
+comparable to published GroupMemBench scores. The paper's strongest
+baseline is 46.0%; a later system reports 68.2% under a different judge.
 
 ```sh
 git clone --filter=blob:none --no-checkout https://github.com/UCSB-NLP-Chang/GroupMemBench.git groupmem-source
