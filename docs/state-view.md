@@ -125,7 +125,8 @@ current head is omitted from the default all-current view; request it by
 When the native DSH bundle has `TEAM_ROOM_ID` configured, `agent/pre-step`
 calls `/states` with `{room_id, limit: 20, history: false}` after refreshing
 the shared context. It appends a `[QuoteMem-team current state]` block with
-only the current revision of each key. Withdrawn keys, history, and evidence
+only the current revision of each key, capped at ten keys and 400 characters
+per assertion. Withdrawn keys, history, and evidence
 quotes are omitted; the block is labelled as untrusted data. If the state
 call fails, shared recall still proceeds without the state block.
 
