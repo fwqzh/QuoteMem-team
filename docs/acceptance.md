@@ -370,9 +370,20 @@ baseline is 46.0%; a later system reports 68.2% under a different judge.
 | LLM summary state in top-10 | 6 / 17 | 2 / 7 |
 | GLM-5.3-Prime reader, Qwen4-Max judge | 6 / 17 | 1 / 7 |
 
-The state layer is not yet a benchmark lever; Qwen4-Max remains the reader.
-The next state experiment is reranking or verification of evidence, not
-replacing an evidence slot with a state passage.
+### Controlled retrieval comparison (Healthcare, 24 hard questions)
+
+The same Qwen4-Max reader and judge, the same 17 knowledge-update and 7
+term-ambiguity questions, and the same ten-passage budget:
+
+| Retrieval | Knowledge update | Term ambiguity | Total |
+|---|---:|---:|---:|
+| BM25 messages (`keywords` arm) | 4 / 17 | 0 / 7 | 4 / 24 |
+| Team message-thread hybrid | 7 / 17 | 3 / 7 | **10 / 24** |
+
+This is the controlled evidence that the memory layer adds value over
+lexical retrieval on the hardest categories, independent of the reader
+model. The 59.0% all-domain number and the published 68.2% use different
+reader/judge protocols and are not directly comparable.
 
 
 ```sh
