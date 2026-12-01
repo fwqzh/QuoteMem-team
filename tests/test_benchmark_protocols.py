@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from examples.benchmark_queries import decode_plan, merge_ranked
-from examples.groupmem import REVISION, Question, mix_messages_and_threads
+from examples.groupmem import REVISION, Question, focus_thread_turns, mix_messages_and_threads
 from examples.groupmem_judge import prepare_replay
 from examples.longmemeval import pack, resume_answers
 
@@ -29,6 +29,13 @@ class BenchmarkProtocolTest(unittest.TestCase):
         threads = ["thread: same evidence", *[f"thread {i}" for i in range(1, 10)]]
         messages = ["[user]\nsame evidence", *[f"[user]\nother evidence {i}" for i in range(5)]]
         self.assertEqual(mix_messages_and_threads(threads, messages), threads[:6] + messages[1:5])
+
+    def test_focused_thread_preserves_source_and_contiguous_turns(self):
+        headers = ["release / start / end", "release"]
+        turns = ["A: weekly sync", "B: rollout moved", "A: confirmed", "B: deadline is Monday", "A: thanks"]
+        passage = "\n".join(headers + turns)
+        self.assertEqual(list(focus_thread_turns("rollout deadline", [passage])), ["\n".join(headers + turns[1:4])])
+        self.assertEqual(list(focus_thread_turns("unrelated", [passage])), [passage])
 
     def test_truncated_turn_is_not_counted_as_visible_evidence(self):
         sessions = [SimpleNamespace(session_id="source", source_date="2026/12/01", messages=[

@@ -6,9 +6,11 @@ import html
 import json
 import os
 import re
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from dataclasses import dataclass, replace
+from math import log
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter, sleep
@@ -21,6 +23,7 @@ from quotemem.providers.adapters import JsonTransport
 from examples.aml_single import answer_questions, write_json
 from examples.benchmark_queries import merge_ranked, plan_queries
 from quotemem_team import rooms, semantic
+from quotemem_team.search import terms
 from quotemem_team.store import Store, digest
 
 
@@ -238,6 +241,25 @@ def mix_messages_and_threads(threads, messages):
     return selected[:10]
 
 
+def focus_thread_turns(question, threads):
+    query = terms(question) - semantic.STOP_WORDS
+    thread_lines = [passage.splitlines() for passage in threads]
+    hits = [[terms(turn) & query for turn in lines[2:]] for lines in thread_lines]
+    frequencies = Counter(term for matches in hits for turn in matches for term in turn)
+    total = sum(map(len, hits))
+    weights = {term: log((total + 1) / (count + 1)) for term, count in frequencies.items()}
+    for passage, lines, matches in zip(threads, thread_lines, hits, strict=True):
+        if len(matches) <= 3 or not any(matches):
+            yield passage
+            continue
+
+        def window_score(start):
+            return sum(weights[term] for term in sorted(set.union(*matches[start:start + 3])))
+
+        start = max(range(len(matches) - 2), key=window_score)
+        yield "\n".join(lines[:2] + lines[2 + start:5 + start])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-dir", type=Path, required=True, help="Root of the pinned public repository")
@@ -255,6 +277,8 @@ def main():
     parser.add_argument("--rerank", action="store_true", help="Also evaluate the hosted Model Studio reranker")
     parser.add_argument("--message-thread", action="store_true",
                         help="Also test mixing thread-level hybrid recall and message-level BM25")
+    parser.add_argument("--focus-turns", action="store_true",
+                        help="Also test shorter reply windows in the message and thread mixture")
     parser.add_argument("--plan-model", help="Test query decomposition with this answer-endpoint model")
     parser.add_argument("--plan-file", type=Path, help="Save or reuse exact query plans")
     parser.add_argument("--bm25-only", action="store_true", help="Use GroupMemBench's message-level lexical baseline")
@@ -267,6 +291,8 @@ def main():
         parser.error("--rerank requires --semantic")
     if args.message_thread and (not args.semantic or args.bm25_only or args.bm25_unit != "message"):
         parser.error("--message-thread requires hybrid recall and the message-level BM25 baseline")
+    if args.focus_turns and (not args.message_thread or not args.threaded):
+        parser.error("--focus-turns requires --message-thread and --threaded")
     if args.plan_model and not args.rerank:
         parser.error("--plan-model requires --rerank")
     if args.plan_file and not args.plan_model:
@@ -343,6 +369,13 @@ def main():
                     case: mix_messages_and_threads(passages[:10], messages[case])
                     for case, passages in candidates.items()
                 })
+                if args.focus_turns:
+                    record("focused_mixed", {
+                        case.case_id: mix_messages_and_threads(
+                            list(focus_thread_turns(case.query.partition(": ")[2], candidates[case.case_id][:10])),
+                            messages[case.case_id],
+                        ) for case in cases
+                    })
             if args.rerank:
                 key = os.environ.get("GROUPMEM_RERANK_API_KEY", "").strip()
                 if not key:
@@ -372,7 +405,7 @@ def main():
                         record("facets_reranked", dict(zip((case.case_id for case in cases), ranks, strict=True)))
     write_json(args.output, result)
     return int(not args.export_contexts and any(result[arm]["answers"] != len(cases)
-                                               for arm in ("keywords", "hybrid", "message_thread_hybrid", "reranked",
+                                               for arm in ("keywords", "hybrid", "message_thread_hybrid", "focused_mixed", "reranked",
                                                            "facets_reranked")
                                                if arm in result))
 

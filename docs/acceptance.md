@@ -205,7 +205,8 @@ only if its complete text reaches the reader under the context budget.
 | Session BM25 | 423 / 470 | 265 / 470 |
 | Session and passage rank fusion | 426 / 470 | 265 / 470 |
 | Rank fusion with focused turns | 426 / 470 | 382 / 470 |
-| Query decomposition with session and passage fusion | 435 / 470 | 271 / 470 |
+| Frozen query decomposition with session and passage fusion | 436 / 470 | 269 / 470 |
+| Frozen query decomposition with fusion and focused turns | 436 / 470 | 383 / 470 |
 
 Install `rank-bm25==0.2.2` for this example. The run above used ten
 sessions and a content budget of 40,000 characters per question.
@@ -232,7 +233,7 @@ The full focused-turn reader run produced 499 responses for 500 questions.
 One prompt received the provider's content inspection rejection, including
 on retry. The local token F1 of 0.2607 includes that missing answer as zero.
 
-The best session-all@10 result above is 92.55%. A
+The best session-all@10 result above is 92.77%. A
 [published LongMemEval-S retrieval point of reference](https://memhouse.org/benchmarks/)
 reports 97.2% on the 470-question strict all-session metric.
 
@@ -349,14 +350,35 @@ answering and judging. Each arm used up to ten passages.
 | --- | ---: | ---: | ---: |
 | Technology | 100 / 213 | 90 / 213 | 103 / 213 |
 | Healthcare | 57 / 130 | 42 / 130 | 53 / 130 |
+| Manufacturing | 71 / 158 | 57 / 158 | 67 / 158 |
+| Finance | 104 / 214 | 109 / 214 | 116 / 214 |
+| All four domains | 332 / 715 (46.43%) | 298 / 715 (41.68%) | 339 / 715 (47.41%) |
 
 Pass `--threaded --semantic --message-thread` to reproduce the last
 arm. It keeps the six highest-ranked threads and fills the remaining
-passage slots with distinct BM25 messages. On Healthcare, this arm
-answered 9 of 17 knowledge-update questions correctly, compared with 3
-for message BM25. On abstention, it answered 10 of 19 correctly,
-compared with 17 for BM25. These results cover two domains and use
-Qwen Flash in both model roles.
+passage slots with distinct BM25 messages. Across all four domains,
+the mixture answered 48 of 107 knowledge-update questions correctly,
+compared with 38 for message BM25. On abstention, it answered 69 of
+109 correctly, compared with 82 for BM25. In the paired comparison,
+108 questions were correct only with the mixture and 101 only with
+BM25 (exact two-sided McNemar p = 0.68). The paper's accuracy is based
+on a separate GPT-5 configuration.
+
+Add `--focus-turns` to score a second mixture that keeps a contiguous
+three-turn window around the strongest question terms, with the original
+channel and source reference. On Healthcare it averaged 5,522 passage
+characters per question, compared with 10,193 for the full mixture. It
+answered 54 of 130 questions correctly using the same reader and judge.
+On Manufacturing, the focused mixture averaged 5,517 characters
+compared with 10,453 for the full mixture. It answered 66 of 158 correctly.
+
+An offline replay selected the message BM25 answer for explicit date or
+deadline questions and the mixed answer for the remaining questions. The
+rule used question text and reused the fixed predictions. It scored
+345 of 715 overall, with 237 of 502 on the three domains outside the
+Technology development set. A separate experiment attached at most four
+direct replies or parent messages to the ranked BM25 passages. It scored
+57 of 130 on Healthcare and 64 of 158 on Manufacturing.
 
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
