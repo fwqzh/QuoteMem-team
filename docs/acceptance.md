@@ -361,6 +361,20 @@ These numbers use Qwen4-Max, not the paper's GPT-5, and are not directly
 comparable to published GroupMemBench scores. The paper's strongest
 baseline is 46.0%; a later system reports 68.2% under a different judge.
 
+### State and reader ablations (Healthcare subset)
+
+| Variant | Knowledge update | Term ambiguity |
+|---|---:|---:|
+| Qwen4-Max baseline | 7 / 17 | 3 / 7 |
+| Keyword state prepended | 6 / 17 | 2 / 7 |
+| LLM summary state in top-10 | 6 / 17 | 2 / 7 |
+| GLM-5.3-Prime reader, Qwen4-Max judge | 6 / 17 | 1 / 7 |
+
+The state layer is not yet a benchmark lever; Qwen4-Max remains the reader.
+The next state experiment is reranking or verification of evidence, not
+replacing an evidence slot with a state passage.
+
+
 ```sh
 git clone --filter=blob:none --no-checkout https://github.com/UCSB-NLP-Chang/GroupMemBench.git groupmem-source
 git -C groupmem-source sparse-checkout set data/final/Healthcare questions/Healthcare

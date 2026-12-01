@@ -142,6 +142,29 @@ the same as "current state first": the latest message is often coordination
 chatter, and the state-carrying message can be earlier. A useful state-first
 policy needs an explicit state key, not a timestamp sort.
 
+## Keyword state pilot (negative result)
+
+A first state builder published the latest decision-cue message per
+`(channel, topic)` as a `kind=decision` memory (30 states for Healthcare).
+Prepending the best-matching state to the ten evidence passages scored
+6/17 on knowledge update and 2/7 on term ambiguity, below the 7/17 and 3/7
+baselines. The cue messages were often coordination chatter, and the
+prepended state displaced a better evidence passage. Keyword extraction is
+therefore not enough; the next iteration derives a short state summary with
+an explicit model call and treats it as a reranking signal rather than a
+replacement for evidence.
+
+## Summary state pilot (negative result)
+
+A second builder asked `qwen4-max` for a two-to-three sentence state per
+`(channel, topic)` (30 states, 50 recent messages of context each). The
+summaries were more specific than the keyword states, but the 24-question
+Healthcare subset still scored 6/17 on knowledge update and 2/7 on term
+ambiguity, indistinguishable from the keyword pilot and below the 7/17
+and 3/7 baselines. Replacing an evidence slot with a state passage is not
+the lever. The next attempt should use state as a **reranking or
+verification signal** over evidence, not as another passage.
+
 ## Limitations and next steps
 
 - **Logical time only.** The view does not yet store `observed_at` or a
