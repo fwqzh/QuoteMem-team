@@ -107,6 +107,24 @@ and judge are Qwen4-Max and the official Add/Search/Answer/Evaluate pipeline
 was not used. Multi-hop (5.2%) and temporal (41.0%) remain the clear
 failures.
 
+## Official pipeline check
+
+An adapter under [integrations/evermem](../integrations/evermem/) runs the
+public Add/Search/Answer/Evaluate pipeline with the official prompts and
+judge. Answer and judge are Qwen4-Max; `add` is a no-op because the Room is
+prebuilt.
+
+| Sample | Correct / total | Accuracy | MC | OE |
+|---|---:|---:|---:|---:|
+| First 20 questions (all SH) | 19 / 20 | 95.0% | — | 19/20 |
+| 2 per category | 11 / 18 | 61.1% | 9/12 | 2/6 |
+| 5 per category | 31 / 45 | 68.9% | 24/30 | 7/15 |
+
+The 45-question stratified sample is the most representative official-protocol
+point: **68.9%**, 2.5 points below the custom 2,400-question run (71.4%).
+That gap is within sampling noise and supports the custom number, but a full
+2,400-question official run was not performed.
+
 ## What this says
 
 - Team Room hybrid recall transfers to a second, independently authored
@@ -129,9 +147,9 @@ failures.
   EverMemBench score.
 - The runner does not use user profiles or role-conditioned query expansion;
   EverMemBench's `U`/`Style` categories would benefit from both.
-- Next: align prompts and judge with the official Add/Search/Answer/Evaluate
-  pipeline, then compare with the published 44.6% memory-augmented band and
-  the 72.6% full-context ceiling under a matched protocol.
+- Next: run the official pipeline on all 2,400 questions, then compare with
+  the published 44.6% memory-augmented band and the 72.6% full-context
+  ceiling under a matched protocol.
 
 ## Reproduce
 
