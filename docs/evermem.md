@@ -59,7 +59,7 @@ The gain is consistent across topics; topic 05 is the strongest for both.
 Team wins overall and on most categories; SH/TP/Style recall is slightly
 lower, while SH/TP any-evidence is already saturated.
 
-## QA (topics 01–02, 959 questions)
+## QA (topics 01–03, 1,426 questions)
 
 Team retrieval supplied ten passages; `qwen4-max` answered; multiple-choice
 questions were graded by exact option letter and open questions by a
@@ -69,24 +69,25 @@ questions were graded by exact option letter and open questions by a
 |---|---:|---:|---:|
 | 01 | 488 | 347 | 71.1% |
 | 02 | 471 | 334 | 70.9% |
-| **Combined** | **959** | **681** | **71.0%** |
+| 03 | 467 | 340 | 72.8% |
+| **Combined** | **1,426** | **1,021** | **71.6%** |
 
 Combined per category:
 
 | Category | Correct / total | Accuracy |
 |---|---:|---:|
-| C | 156 / 170 | 91.8% |
-| MH | 6 / 100 | 6.0% |
-| P | 164 / 170 | 96.5% |
-| SH | 82 / 87 | 94.3% |
-| Skill | 46 / 68 | 67.6% |
-| Style | 31 / 64 | 48.4% |
-| TP | 42 / 120 | 35.0% |
-| Title | 62 / 76 | 81.6% |
-| U | 92 / 104 | 88.5% |
-| **All** | **681 / 959** | **71.0%** |
+| C | 227 / 249 | 91.2% |
+| MH | 10 / 150 | 6.7% |
+| P | 245 / 255 | 96.1% |
+| SH | 120 / 129 | 93.0% |
+| Skill | 67 / 99 | 67.7% |
+| Style | 51 / 94 | 54.3% |
+| TP | 70 / 180 | 38.9% |
+| Title | 93 / 114 | 81.6% |
+| U | 138 / 156 | 88.5% |
+| **All** | **1,021 / 1,426** | **71.6%** |
 
-The two topics agree within 0.2 points, so the result is not a single-topic
+The three topics agree within 1.9 points, so the result is not a single-topic
 artifact. An official-prompt check on 18 topic-01 questions scored 11/18
 (61.1%) versus 12/18 with the custom prompt; the sample is too small to claim
 a prompt effect.
@@ -96,11 +97,11 @@ direction matches the paper's finding that multi-hop is the hardest family,
 but the sample is too small to adopt.
 
 The paper's best memory-augmented overall accuracy is about 44.6%, and
-vanilla Gemini-3-Flash with the full dialogue reaches 72.6%. The 71.0% here
+vanilla Gemini-3-Flash with the full dialogue reaches 72.6%. The 71.6% here
 is therefore in the full-context band, not a like-for-like SOTA result: the
 reader and judge are Qwen4-Max, the official Add/Search/Answer/Evaluate
-pipeline was not used, and only 959 of 2,400 questions are covered.
-Multi-hop (6.0%) and temporal (35.0%) remain the clear failures.
+pipeline was not used, and 1,426 of 2,400 questions are covered. Multi-hop
+(6.7%) and temporal (38.9%) remain the clear failures.
 
 ## What this says
 
@@ -119,12 +120,12 @@ Multi-hop (6.0%) and temporal (35.0%) remain the clear failures.
 ## Limitations and next
 
 - Retrieval recall is a diagnostic, not the benchmark's headline QA metric.
-- The QA run covers topics 01–02 (959 questions), not the official
-  2,400-question protocol; its 71.0% must not be presented as an
+- The QA run covers topics 01–03 (1,426 questions), not the official
+  2,400-question protocol; its 71.6% must not be presented as an
   EverMemBench-wide score.
 - The runner does not use user profiles or role-conditioned query expansion;
   EverMemBench's `U`/`Style` categories would benefit from both.
-- Next: run QA for topics 03–05, then align prompts and judge with the
+- Next: run QA for topics 04–05, then align prompts and judge with the
   official pipeline before comparing with the published 44.6%
   memory-augmented band.
 
