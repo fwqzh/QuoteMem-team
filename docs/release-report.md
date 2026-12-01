@@ -33,6 +33,10 @@ Can claim:
 - On GroupMemBench, 59.0% is 13 points above the paper's strongest baseline,
   with a different reader/judge protocol.
 - TMS 59.0 with 10/10 correctness; all four hard properties are covered.
+- Official-protocol error analysis shows retrieval is not the main remaining
+  bottleneck: OE has gold evidence for 147/153 questions and only 60 correct;
+  TP has gold for 60/60 and 20 correct; MH has gold for 44/50 and 3 correct.
+  Reader-side extraction and reasoning are the next lever.
 
 Cannot claim:
 

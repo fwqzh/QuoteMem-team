@@ -2,6 +2,7 @@
 
 import unittest
 
+from examples.evermem_error_analysis import analyze
 from examples.evermem_qa import category, final, parse_choice, select
 from examples.evermem_retrieval import aggregate, build_chunks, gold_ids, parse_indices, recall_metrics
 
@@ -35,6 +36,23 @@ class EverMemTest(unittest.TestCase):
         chosen = select(questions, 2)
         self.assertEqual(len(chosen), 4)
         self.assertEqual([category(item) for item in chosen], ["C", "C", "MH", "MH"])
+
+    def test_error_analysis_separates_gold_presence(self):
+        dialogue = [{"date": "2025-01-01", "dialogues": {"Group 1": [
+            {"message_index": 1, "speaker": "a", "time": "t1", "dialogue": "one"},
+            {"message_index": 2, "speaker": "b", "time": "t2", "dialogue": "two"},
+        ]}}]
+        questions = [{"id": "F_SH_Top01_001", "Q": "q", "A": "one",
+                      "R": [{"date": "2025-01-01", "group": "Group 1", "message_index": "1"}],
+                      "options": None}]
+        evaluation = {"detailed_results": [{"question_id": "F_SH_Top01_001", "is_correct": True}]}
+        searches = [{"question_id": "F_SH_Top01_001",
+                     "retrieved_memories": ["evermem:2025-01-01:Group 1:1-2\ntext"]}]
+        report = analyze(dialogue, questions, evaluation, searches)
+        self.assertEqual(report["OE"]["questions"], 1)
+        self.assertEqual(report["OE"]["correct"], 1)
+        self.assertEqual(report["OE"]["gold_present"], 1)
+        self.assertEqual(report["OE"]["correct_with_gold"], 1)
 
     def test_gold_and_recall_metrics(self):
         question = {"R": [{"date": "2025-01-01", "group": "Group 1", "message_index": "1-2"}]}

@@ -132,6 +132,33 @@ Topics 03–05 were not run through the official pipeline: on 2026-12-02 the
 Bailian account returned `Arrearage` and all further model calls were
 paused.
 
+## Error analysis (official topic 01)
+
+`examples/evermem_error_analysis.py` maps the gold `R` evidence to the
+retrieved chunks and splits correctness by type and category:
+
+| Group | Questions | Correct | Gold evidence present | Correct with gold | Correct without gold |
+|---|---:|---:|---:|---:|---:|
+| ALL | 488 | 332 | 399 | 275 | 57 |
+| MC | 335 | 272 | 252 | 215 | 57 |
+| OE | 153 | 60 | 147 | 60 | 0 |
+| MH | 50 | 3 | 44 | 3 | 0 |
+| TP | 60 | 20 | 60 | 20 | 0 |
+| C | 86 | 76 | 56 | 54 | 22 |
+| Title | 39 | 31 | 16 | 15 | 16 |
+
+The bottleneck is **reader reasoning, not retrieval**: OE has gold evidence
+for 147/153 questions but only 60 correct; TP has gold for all 60 and only
+20 correct; MH has gold for 44/50 and only 3 correct. C and Title show the
+opposite pattern (low gold presence, high accuracy), consistent with the
+model falling back on general knowledge or guessing on multiple choice.
+
+The next accuracy work should therefore target evidence extraction and
+answer synthesis for OE, temporal normalization, and multi-hop decomposition
+— not more retrieval. A two-pass OE extraction pilot on the first 20 OE
+questions was 19/20 with and without the pass, so it did not separate; a
+larger, category-balanced OE experiment is needed.
+
 ## What this says
 
 - Team Room hybrid recall transfers to a second, independently authored
