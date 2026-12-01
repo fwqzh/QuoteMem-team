@@ -94,7 +94,9 @@ artifact. An official-prompt check on 18 topic-01 questions scored 11/18
 (61.1%) versus 12/18 with the custom prompt; the sample is too small to claim
 a prompt effect. A 10-question multi-hop decomposition pilot improved from
 0/10 to 1/10; the direction matches the paper's finding, but the sample is
-too small to adopt.
+too small to adopt. A 20-question temporal hint (convert relative dates
+against message timestamps) scored 13/20 with and without the hint, so it
+was not adopted.
 
 The paper's best memory-augmented overall accuracy is about 44.6%, and
 vanilla Gemini-3-Flash with the full dialogue reaches 72.6%. The 71.4% here
