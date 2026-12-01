@@ -33,6 +33,7 @@ TMS makes that failure visible instead of hiding it behind accuracy.
 | `retraction` | A withdrawal removes the decision from an existing context and from a rebuilt one. |
 | `grouping` | Two Rooms can hold different current values for the same key; a non-member gets `404`. |
 | `audience_change` | Adding or removing a membership invalidates an old context handle (`410`). |
+| `stale_contender` | A stronger contender triggers `refresh_required`; the patch equals a full rebuild. |
 
 Each scenario starts from an empty temporary store and runs over the same
 HTTP routes a host uses. No model call is involved, so the correctness half
@@ -43,12 +44,12 @@ is deterministic and fast.
 | Component | Value |
 |---|---:|
 | GroupMemBench (Finance, Technology, Manufacturing, Healthcare) | 422 / 715 = **59.0%** |
-| Permission correctness | 5 / 5 = **100%** |
+| Permission correctness | 6 / 6 = **100%** |
 | **Team Memory Score** | **59.0%** |
 
 The accuracy files are the Qwen4-Max `message_thread_hybrid` runs in
 `bench-results/*-mt-qwen4max-2k.jsonl`. The correctness scenarios run in
-about eight seconds.
+about ten seconds.
 
 Under the same definition, a hypothetical 68.2% accuracy system with any
 permission failure has TMS 0; a 46.0% accuracy system with 100%
@@ -71,8 +72,8 @@ scenario fails or no GroupMemBench result file is present.
   metric whose scenario list and weights are visible and testable.
 - **Binary correctness.** One failed scenario sets the multiplier to 0.8
   (4/5), not 0; the score is a product, not a proof of safety.
-- **Small scenario set.** Receipts, stale contenders, role changes, and
-  crash recovery are covered by the service test suite but not yet by TMS.
+- **Small scenario set.** Receipts, role changes, and crash recovery are
+  covered by the service test suite but not yet by TMS.
 - **Accuracy is protocol-bound.** 59.0% uses Qwen4-Max as reader and judge.
   A different reader changes the first factor, not the second.
 - **No cost or latency.** The score ignores ingestion cost, query latency,
@@ -80,7 +81,7 @@ scenario fails or no GroupMemBench result file is present.
 
 ## Roadmap
 
-1. Add `receipt`, `stale_contender`, and `role_change` scenarios.
+1. Add `receipt` and `role_change` scenarios.
 2. Add cost, p50/p95 latency, and storage per correct answer.
 3. Run the same scenarios against a deliberately flat store (no Room
    boundary) to demonstrate the isolation delta.

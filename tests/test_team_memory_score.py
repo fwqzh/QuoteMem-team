@@ -12,7 +12,8 @@ class TeamMemoryScoreTest(unittest.TestCase):
     def test_permission_scenarios_all_pass(self):
         results = run_scenarios()
         self.assertEqual([item["name"] for item in results],
-                         ["isolation", "alignment", "retraction", "grouping", "audience_change"])
+                         ["isolation", "alignment", "retraction", "grouping", "audience_change",
+                          "stale_contender"])
         self.assertTrue(all(item["passed"] for item in results),
                         [item for item in results if not item["passed"]])
 

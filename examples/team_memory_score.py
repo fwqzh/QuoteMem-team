@@ -15,6 +15,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from quotemem_team.__main__ import handler
+from quotemem_team.client import apply_context_patch
 from quotemem_team.store import Store, encode
 
 
@@ -144,8 +145,24 @@ def audience_change(h):
     h.post(h.bob, "contexts", {"query": "release", "room_id": "backend", "shared_only": True}, status=404)
 
 
+def stale_contender(h):
+    old = h.memory(h.alice, h.source(h.alice), "migration", "migration old")
+    view = h.context(h.bob, "migration", max_items=1)
+    check([item["revision_id"] for item in view["items"]] == [old["revision_id"]],
+          "the initial context did not select the only contender")
+    h.memory(h.alice, h.source(h.alice), "migration", "migration migration migration new",
+             expected_revision_id=old["revision_id"])
+    status = h.post(h.bob, f"contexts/{view['context_id']}/validate", {"generation": view["generation"]})
+    check(status["status"] == "refresh_required", "a stronger contender did not require a refresh")
+    delta = h.post(h.bob, f"contexts/{view['context_id']}/refresh", {"generation": view["generation"]})
+    patched = apply_context_patch(view, delta)
+    full = h.context(h.bob, "migration", max_items=1)
+    check(patched["items"] == full["items"], "the patched context diverged from a full rebuild")
+
+
 SCENARIOS = (("isolation", isolation), ("alignment", alignment), ("retraction", retraction),
-             ("grouping", grouping), ("audience_change", audience_change))
+             ("grouping", grouping), ("audience_change", audience_change),
+             ("stale_contender", stale_contender))
 
 
 def run_scenarios():
