@@ -270,11 +270,7 @@ def team(args, corpus):
                or (args.dsh_bin is not None and not any(c["dsh_same_session_pass"] for c in checks)))
 
 
-def score(args, corpus, arm, contexts):
-    if not args.answer_model:
-        return 0
-    if not contexts:
-        return 1
+def answer_questions(args, cases, contexts, *, max_tokens=80):
     key = os.environ.get("AML_ANSWER_API_KEY")
     if not key:
         raise ValueError("Set AML_ANSWER_API_KEY for the optional answer-model pass")
@@ -284,7 +280,7 @@ def score(args, corpus, arm, contexts):
             if case.case_id not in contexts:
                 return None
             text = "\n\n".join(contexts[case.case_id])
-            request = {"model": args.answer_model, "temperature": 0, "max_tokens": 80, "messages": [
+            request = {"model": args.answer_model, "temperature": 0, "max_tokens": max_tokens, "messages": [
                 {"role": "system", "content": "Answer as briefly as possible using only the supplied memory. "
                                                "If the evidence is insufficient, answer I do not know."},
                 {"role": "user", "content": f"Memory:\n{text}\n\nQuestion: {case.query}"},
@@ -296,7 +292,15 @@ def score(args, corpus, arm, contexts):
             except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
                 return None
         with ThreadPoolExecutor(max_workers=4) as pool:
-            predictions = [value for value in pool.map(answer, corpus.cases) if value is not None]
+            return [value for value in pool.map(answer, cases) if value is not None]
+
+
+def score(args, corpus, arm, contexts):
+    if not args.answer_model:
+        return 0
+    if not contexts:
+        return 1
+    predictions = answer_questions(args, corpus.cases, contexts)
     report = asdict(score_predictions(corpus, predictions))
     report.update(answer_model=args.answer_model, contexts_digest=digest(contexts))
     write_json(args.output / f"{arm}-scores.json", report)

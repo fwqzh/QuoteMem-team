@@ -173,8 +173,8 @@ On the 137 annotated `conv-26` questions, the previous hybrid ranker found
 at least one source for 88 questions and all sources for 76. The new ranker
 found at least one for 114 and all for 101. It was selected using the separate
 `conv-41` conversation. On the additional `conv-30` conversation, full
-evidence recall improved from 48/72 to 53/72, and the new arm scored 0.3176
-token F1. The native comparison covers `conv-26`; this is a local test of
+evidence recall improved from 48/72 to 53/72 and answer F1 rose from 0.291
+to 0.318. The native comparison covers `conv-26`. This is a local test of
 one conversation with the same answer model and scoring protocol.
 
 All ten withdrawal cases removed the target, preserved unrelated items, and
@@ -206,6 +206,39 @@ The benchmark checks Room boundaries and that a refreshed context removes
 withdrawn evidence while retaining eligible results. Exact vector selection
 still examines the selected Room's indexed vectors when their contents have
 changed.
+
+### Multi-party memory benchmark
+
+The [GroupMemBench](https://github.com/UCSB-NLP-Chang/GroupMemBench) runner
+loads the full Healthcare transcript at a pinned revision. It groups
+consecutive messages by channel and preserves speaker, role, and timestamp.
+Readers use distinct Team accounts in one shared Room. The default pilot
+uses up to the first four questions in each of six categories. Both arms
+use the same local token F1 scorer, answer model, and ten-chunk cap. The
+runner allows the brief answer `I do not know` on abstention questions.
+The upstream benchmark uses a different judge.
+
+The local pilot used all 30,000 messages in 10 channels, stored as 3,753
+chunks. Six readers asked 22 questions. With `qwen-flash`, keyword recall
+scored 0.2358 F1 and 2 exact matches. Hybrid recall scored 0.2789 F1 and
+0 exact matches. Both arms answered all 22 questions.
+
+```sh
+git clone --filter=blob:none --no-checkout https://github.com/UCSB-NLP-Chang/GroupMemBench.git groupmem-source
+git -C groupmem-source sparse-checkout set data/final/Healthcare questions/Healthcare
+git -C groupmem-source checkout 461f00c3e8a1a4a3a2ed5814b729014502c4702f
+python3 -m examples.groupmem --dataset-dir groupmem-source --output groupmem-results.json --semantic
+```
+
+Set `AML_ANSWER_API_KEY` and `TEAM_SEMANTIC_EMBED_KEY` before running.
+Use `--per-type 0` to evaluate all Healthcare questions. The authority is
+temporary and the result file includes category and score for each question.
+
+[LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
+cross-session recall, conflicting updates, and abstention.
+[MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
+questions about revised facts. Room boundaries, withdrawal propagation,
+and receipt verification are exercised by the independent Team tests.
 
 ### Codex-to-DSH test on two machines
 
