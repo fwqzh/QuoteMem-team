@@ -1,38 +1,48 @@
-# EverMemBench retrieval (topic 01)
+# EverMemBench retrieval (all five topics)
 
 EverMemBench is a KDD 2026 multi-party collaborative-memory benchmark:
 2,400 QA pairs over multi-group dialogues with role-conditioned personas and
-temporally evolving decisions. This page records the first retrieval run on
-**topic 01** only. It is a retrieval-recall result, not a QA-accuracy result.
+temporally evolving decisions. This page records a retrieval-recall run over
+all five topics. It is not the benchmark's QA-accuracy metric.
 
 ## Protocol
 
-- Data: `EverMemBench-Dynamic`, topic `01`: 254 dates, 10,222 messages across
-  three groups, 488 QA pairs.
+- Data: `EverMemBench-Dynamic`, topics `01`–`05`, 2,400 QA pairs.
 - Gold evidence: each QA pair's `R` entries reference `date`, `group`, and a
   `message_index` list or range. We expand them to exact message IDs.
-- Index: 2,829 chunks (four consecutive messages per date/group), ingested as
-  one Team Room; ten passages retrieved per question.
-- Baselines: BM25 over the same chunks (same ten-passage budget), BM25 over
-  individual messages (ten and forty messages), and Team hybrid recall.
+- Index: four consecutive messages per date/group became one chunk; each topic
+  is one Team Room; ten passages are retrieved per question.
+- Baselines: BM25 over the same chunks (same ten-passage budget) and BM25 over
+  individual messages (ten messages).
 - Metric: message-level evidence recall@10, any-evidence@10, and
   all-evidence@10. No answer model or judge is involved.
 
-## Results
+## Results (2,400 questions)
 
 | Retrieval | Recall@10 | Any@10 | All@10 |
 |---|---:|---:|---:|
-| BM25 messages, top 10 | 8.3% | 68.4% | 0.0% |
-| BM25 messages, top 40 | 15.3% | 81.6% | 0.0% |
-| BM25 chunks, top 10 | 19.7% | 72.3% | 0.6% |
-| **Team hybrid chunks, top 10** | **22.8%** | **81.8%** | **0.6%** |
+| BM25 messages, top 10 | 8.75% | 67.58% | 0.00% |
+| BM25 chunks, top 10 | 19.82% | 71.29% | 0.37% |
+| **Team hybrid chunks, top 10** | **24.95%** | **81.46%** | **0.33%** |
 
 At the same chunk granularity and the same ten-passage budget, Team hybrid
-improves evidence recall by **+3.2 points** and any-evidence by **+9.4
-points** over BM25. The larger apparent gain against BM25 messages is partly
-a granularity effect; the chunk comparison is the fair one.
+improves evidence recall by **+5.1 points** (+25.8% relative) and
+any-evidence by **+10.2 points** over BM25. All-evidence@10 is rare for both
+systems because many gold references span multiple dates and groups.
 
-Per category (Team vs BM25 chunks):
+Per topic (Team vs BM25 chunks):
+
+| Topic | Questions | Team recall / any | BM25 recall / any |
+|---|---:|---:|---:|
+| 01 | 488 | 22.8% / 81.8% | 19.7% / 72.3% |
+| 02 | 471 | 24.5% / 82.0% | 18.6% / 69.2% |
+| 03 | 467 | 24.6% / 81.6% | 19.4% / 71.7% |
+| 04 | 481 | 25.3% / 80.7% | 20.0% / 71.1% |
+| 05 | 493 | 27.5% / 81.3% | 21.4% / 72.0% |
+
+The gain is consistent across topics; topic 05 is the strongest for both.
+
+## Category pattern (topic 01)
 
 | Category | n | Team recall / any | BM25 recall / any |
 |---|---:|---:|---:|
@@ -51,10 +61,10 @@ lower, while SH/TP any-evidence is already saturated.
 
 ## What this says
 
-- The Team Room's hybrid recall transfers to a second, independently authored
+- Team Room hybrid recall transfers to a second, independently authored
   multi-party benchmark, not just GroupMemBench.
-- The gain is real but modest at the same granularity; retrieval is still far
-  from solved (22.8% evidence recall, 0.6% all-evidence).
+- The gain is real but retrieval is still far from solved: 24.95% evidence
+  recall and 0.33% all-evidence at ten passages.
 - `Title` and `C` are the weakest categories; multi-date, cross-group gold
   evidence is the main failure mode.
 - This is **not** a SOTA claim against EverMemBench's published QA numbers.
@@ -62,24 +72,25 @@ lower, while SH/TP any-evidence is already saturated.
 
 ## Limitations and next
 
-- One topic (488/2,400 questions). Topics 02–05 are downloaded separately and
-  should be run before quoting an EverMemBench-wide number.
-- Retrieval recall is a diagnostic, not the benchmark's headline metric.
+- Retrieval recall is a diagnostic, not the benchmark's headline QA metric.
 - The runner does not use user profiles or role-conditioned query expansion;
   EverMemBench's `U`/`Style` categories would benefit from both.
-- Next: run topics 02–05, then add the official Add/Search/Answer/Evaluate
-  path with a matched answer/judge model for QA accuracy.
+- Next: run the official Add/Search/Answer/Evaluate path with a matched
+  answer/judge model for QA accuracy, and add profile-conditioned queries.
 
 ## Reproduce
 
 ```sh
-python3 -m examples.evermem_retrieval \
-  --dialogue evermem-data/dialogue.json \
-  --qa evermem-data/qa_01.json \
-  --state-dir bench-state/evermem-01 \
-  --output bench-results/evermem-01-full.json
+for t in 01 02 03 04 05; do
+  python3 -m examples.evermem_retrieval \
+    --dialogue evermem-data/dialogue_$t.json \
+    --qa evermem-data/qa_$t.json \
+    --state-dir bench-state/evermem-$t \
+    --output bench-results/evermem-$t.json
+done
 ```
 
-The script ingests the dialogue on first run, indexes it with the configured
-embedding model, and reuses the store afterwards. `evermem-data/` is not
-committed.
+Topic 01 uses `dialogue.json` and `qa_01.json`; the other topics use the
+`_0N` suffixes. The script ingests each dialogue on first run, indexes it with
+the configured embedding model, and reuses the store afterwards.
+`evermem-data/` is not committed.

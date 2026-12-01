@@ -124,6 +124,8 @@ def main():
     tokenize = lambda value: re.findall(r"[a-z0-9_]+", value.lower())
     index = BM25Okapi([tokenize(text) for _, text in messages])
     id_by_position = [identifier for identifier, _ in messages]
+    chunk_index = BM25Okapi([tokenize(assertion) for _, assertion, _ in chunks])
+    chunk_ids = [ids for _, _, ids in chunks]
 
     store = Store(args.state_dir / "authority")
     owner = store.member("evermem", "benchmark-owner", "admin")
@@ -139,6 +141,7 @@ def main():
         print("index", semantic.index_room(store, "evermem", ROOM, embed, workers=2), flush=True)
         team_rows = defaultdict(list)
         bm25_rows = defaultdict(list)
+        chunk_rows = defaultdict(list)
         for question in questions:
             gold = gold_ids(question)
             if not gold:
@@ -147,6 +150,12 @@ def main():
             positions = sorted(range(len(scores)), key=scores.__getitem__, reverse=True)[:10]
             bm25_rows[category(question)].append(
                 recall_metrics({id_by_position[position] for position in positions}, gold))
+            chunk_scores = chunk_index.get_scores(tokenize(question["Q"]))
+            chunk_positions = sorted(range(len(chunk_scores)), key=chunk_scores.__getitem__, reverse=True)[:10]
+            chunk_ids_found = set()
+            for position in chunk_positions:
+                chunk_ids_found.update(chunk_ids[position])
+            chunk_rows[category(question)].append(recall_metrics(chunk_ids_found, gold))
             body = {"room_id": ROOM, "query": question["Q"], "shared_only": True,
                     "max_items": 10, "budget_bytes": 65536}
             authorization = f"Bearer {owner}"
@@ -160,9 +169,11 @@ def main():
             team_rows[category(question)].append(recall_metrics(retrieved, gold))
     store.close()
     report = {"questions": len(questions), "chunks": len(chunks), "messages": len(messages),
-              "bm25": {name: aggregate(rows) for name, rows in sorted(bm25_rows.items())},
+              "bm25_messages": {name: aggregate(rows) for name, rows in sorted(bm25_rows.items())},
+              "bm25_chunks": {name: aggregate(rows) for name, rows in sorted(chunk_rows.items())},
               "team": {name: aggregate(rows) for name, rows in sorted(team_rows.items())}}
-    report["bm25"]["all"] = aggregate([row for rows in bm25_rows.values() for row in rows])
+    report["bm25_messages"]["all"] = aggregate([row for rows in bm25_rows.values() for row in rows])
+    report["bm25_chunks"]["all"] = aggregate([row for rows in chunk_rows.values() for row in rows])
     report["team"]["all"] = aggregate([row for rows in team_rows.values() for row in rows])
     if args.output:
         args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
