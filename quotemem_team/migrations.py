@@ -12,7 +12,7 @@ from .semantic import MIGRATION as SEMANTIC_MIGRATION
 from .sharing import MIGRATION as SHARING_MIGRATION
 
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS quote_withdrawal_schedule(
 DROP INDEX IF EXISTS room_memory_vectors_by_room;
 CREATE INDEX IF NOT EXISTS room_memory_vectors_by_space ON room_memory_vectors(workspace,room_id,space);
 """,
+    18: "CREATE INDEX IF NOT EXISTS memory_event_heads_key ON memory_event_heads(key,seq);",
 }
 
 
