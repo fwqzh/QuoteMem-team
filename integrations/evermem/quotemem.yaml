@@ -1,0 +1,6 @@
+name: quotemem
+# Absolute path to the QuoteMem-team benchmark state for one topic.
+state_dir: /path/to/QuoteMem-team/bench-state/evermem-01
+workspace: evermem
+room: evermem
+top_k: 10
