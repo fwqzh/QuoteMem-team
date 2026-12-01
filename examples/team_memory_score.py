@@ -10,6 +10,7 @@ import copy
 import json
 import os
 import select
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -311,6 +312,33 @@ def percentile(values, percent):
     return ordered[min(len(ordered) - 1, round((percent / 100) * (len(ordered) - 1)))]
 
 
+def storage_report(state_root):
+    """Measure on-disk state size and record count for each benchmark workspace."""
+    root = Path(state_root)
+    if not root.exists():
+        return {}
+    result = {}
+    for directory in sorted(root.iterdir()):
+        database = directory / "authority" / "memory.db"
+        if not database.exists():
+            continue
+        try:
+            with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as db:
+                pages = db.execute("PRAGMA page_count").fetchone()[0]
+                page_size = db.execute("PRAGMA page_size").fetchone()[0]
+                memories = db.execute("SELECT count(*) FROM memories").fetchone()[0]
+                versions = db.execute("SELECT count(*) FROM versions").fetchone()[0]
+        except sqlite3.DatabaseError:
+            continue
+        wal = database.with_name(database.name + "-wal")
+        wal_bytes = wal.stat().st_size if wal.exists() else 0
+        total = pages * page_size + wal_bytes
+        result[directory.name] = {"db_bytes": pages * page_size, "wal_bytes": wal_bytes,
+                                  "total_bytes": total, "memories": memories, "versions": versions,
+                                  "bytes_per_memory": round(total / memories, 1) if memories else None}
+    return result
+
+
 def latency_report(samples=40):
     """Measure local HTTP context build and unchanged validate latency."""
     h = Harness()
@@ -354,6 +382,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, default=Path("bench-results"))
     parser.add_argument("--json", type=Path)
+    parser.add_argument("--state-root", type=Path, default=Path("bench-state"))
     args = parser.parse_args()
     scenarios = run_scenarios()
     passed = sum(item["passed"] for item in scenarios)
@@ -361,11 +390,13 @@ def main():
     groupmem = read_accuracy(args.results)
     score = team_memory_score(groupmem["accuracy"], correctness)
     latency = latency_report()
+    storage = storage_report(args.state_root)
     report = {"definition": "GroupMemBench accuracy * permission correctness",
               "groupmem": groupmem,
               "correctness": {"passed": passed, "total": len(scenarios), "rate": correctness,
                               "scenarios": scenarios},
               "latency": latency,
+              "storage": storage,
               "team_memory_score": score}
     print("| Scenario | Result | Detail |")
     print("|---|---|---|")
@@ -379,6 +410,9 @@ def main():
     print(f"Correctness: {passed}/{len(scenarios)} = {correctness:.0%}")
     print(f"Latency: build p50 {latency['build_p50_ms']} ms / p95 {latency['build_p95_ms']} ms; "
           f"validate p50 {latency['validate_p50_ms']} ms / p95 {latency['validate_p95_ms']} ms")
+    for name, item in storage.items():
+        print(f"Storage {name}: {item['total_bytes'] / 1e6:.1f} MB, {item['memories']} memories, "
+              f"{item['bytes_per_memory']} bytes/memory")
     print(f"Team Memory Score: {score:.1%}" if score is not None else "Team Memory Score: unavailable")
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)

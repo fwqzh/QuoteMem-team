@@ -52,10 +52,11 @@ is deterministic and fast.
 | **Team Memory Score** | **59.0%** |
 | Context build p50 / p95 (200 memories, 40 samples) | **3.2 / 3.5 ms** |
 | Unchanged validate p50 / p95 | **1.1 / 1.2 ms** |
+| Storage, four benchmark domains | **~0.94 GB, ~29 KB/memory** |
 
 The accuracy files are the Qwen4-Max `message_thread_hybrid` runs in
 `bench-results/*-mt-qwen4max-2k.jsonl`. The correctness scenarios run in
-about twenty seconds; latency adds a short local measurement.
+about twenty seconds; latency and storage add short local measurements.
 
 Under the same definition, a hypothetical 68.2% accuracy system with any
 permission failure has TMS 0; a 46.0% accuracy system with 100%
@@ -72,6 +73,19 @@ python3 -m examples.team_memory_score \
 The command prints a scenario table and the score. It exits non-zero if a
 scenario fails or no GroupMemBench result file is present.
 
+## Storage
+
+| Workspace | Memories | On-disk | Bytes / memory |
+|---|---:|---:|---:|
+| Finance | 12,255 | 341.3 MB | 27.9 KB |
+| Technology | 11,459 | 318.8 MB | 27.8 KB |
+| Healthcare | 4,386 | 140.8 MB | 32.1 KB |
+| Manufacturing | 4,319 | 138.6 MB | 32.1 KB |
+| Healthcare, 4-message ablation | 8,050 | 174.7 MB | 21.7 KB |
+
+The four benchmark domains total about 0.94 GB for 32,419 memories. The
+number includes SQLite pages, WAL, versions, evidence, events, and vectors.
+
 ## Limitations
 
 - **Self-defined.** TMS is not an external leaderboard. It is a project
@@ -82,14 +96,14 @@ scenario fails or no GroupMemBench result file is present.
   covered by the service test suite but not yet by TMS.
 - **Accuracy is protocol-bound.** 59.0% uses Qwen4-Max as reader and judge.
   A different reader changes the first factor, not the second.
-- **No cost or storage.** The score ignores ingestion cost and storage. Local
-  context latency is reported separately and is not part of the product
-  score.
+- **No ingestion cost.** The score reports local latency and storage, but not
+  the API cost of building the memory. A cost number would need a recorded
+  token ledger per benchmark run.
 
 ## Roadmap
 
 1. Add a multi-process transport check against a second physical machine.
-2. Add ingestion cost and storage per correct answer.
+2. Add ingestion cost per correct answer.
 3. Run the same scenarios against a deliberately flat store (no Room
    boundary) to demonstrate the isolation delta.
 4. Keep GroupMemBench and TMS separate in the report; never present the

@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from examples.team_memory_score import latency_report, read_accuracy, run_scenarios, team_memory_score
+from examples.team_memory_score import latency_report, read_accuracy, run_scenarios, storage_report, team_memory_score
+from quotemem_team.store import Store
 
 
 class TeamMemoryScoreTest(unittest.TestCase):
@@ -39,6 +40,24 @@ class TeamMemoryScoreTest(unittest.TestCase):
         self.assertGreater(report["build_p50_ms"], 0)
         self.assertGreaterEqual(report["build_p95_ms"], report["build_p50_ms"])
         self.assertGreater(report["validate_p50_ms"], 0)
+
+    def test_storage_report_counts_rows_and_bytes(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            store = Store(root / "demo" / "authority")
+            token = store.member("project", "alice", "member")
+            with store.transaction(write=True) as db:
+                actor = store.authenticate(db, "project", f"Bearer {token}")
+                evidence = store.evidence(db, actor, {"quote": "stored", "source": "log:1",
+                                                      "scope": "team", "evidence_mode": "quote"})
+                store.publish(db, actor, {"key": "one", "assertion": "stored memory",
+                                          "evidence_id": evidence["evidence_id"], "scope": "team"})
+            store.close()
+            report = storage_report(root)
+        self.assertIn("demo", report)
+        self.assertGreaterEqual(report["demo"]["memories"], 1)
+        self.assertGreater(report["demo"]["total_bytes"], 0)
+        self.assertGreater(report["demo"]["bytes_per_memory"], 0)
 
     def test_score_is_accuracy_times_correctness(self):
         self.assertAlmostEqual(team_memory_score(0.59, 1.0), 0.59)
