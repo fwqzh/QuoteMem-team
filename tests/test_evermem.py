@@ -1,0 +1,41 @@
+"""EverMemBench retrieval helpers: evidence expansion, chunking, and recall."""
+
+import unittest
+
+from examples.evermem_retrieval import aggregate, build_chunks, gold_ids, parse_indices, recall_metrics
+
+
+class EverMemTest(unittest.TestCase):
+    def test_reference_indices_expand_ranges_and_lists(self):
+        self.assertEqual(parse_indices("1, 4-6, 8, 10-11"), {1, 4, 5, 6, 8, 10, 11})
+
+    def test_chunks_keep_date_group_and_message_ids(self):
+        dialogue = [{"date": "2025-01-01", "dialogues": {"Group 1": [
+            {"message_index": 1, "speaker": "a", "time": "t1", "dialogue": "one"},
+            {"message_index": 2, "speaker": "b", "time": "t2", "dialogue": "two"},
+            {"message_index": 3, "speaker": "a", "time": "t3", "dialogue": "three"},
+        ]}}]
+        chunks = build_chunks(dialogue, 2)
+        self.assertEqual(len(chunks), 2)
+        source, assertion, ids = chunks[0]
+        self.assertEqual(source, "evermem:2025-01-01:Group 1:1-2")
+        self.assertEqual(ids, ["2025-01-01|Group 1|1", "2025-01-01|Group 1|2"])
+        self.assertIn("one", assertion)
+
+    def test_gold_and_recall_metrics(self):
+        question = {"R": [{"date": "2025-01-01", "group": "Group 1", "message_index": "1-2"}]}
+        gold = gold_ids(question)
+        self.assertEqual(gold, {"2025-01-01|Group 1|1", "2025-01-01|Group 1|2"})
+        self.assertEqual(recall_metrics(gold, gold), {"recall": 1.0, "any": True, "all": True})
+        self.assertEqual(recall_metrics({"2025-01-01|Group 1|1"}, gold),
+                         {"recall": 0.5, "any": True, "all": False})
+        report = aggregate([{"recall": 1.0, "any": True, "all": True},
+                            {"recall": 0.5, "any": True, "all": False}])
+        self.assertEqual(report["questions"], 2)
+        self.assertAlmostEqual(report["recall@10"], 0.75)
+        self.assertAlmostEqual(report["any@10"], 1.0)
+        self.assertAlmostEqual(report["all@10"], 0.5)
+
+
+if __name__ == "__main__":
+    unittest.main()

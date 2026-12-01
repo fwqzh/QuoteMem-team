@@ -10,7 +10,7 @@ and scales differ.
 | Team Memory Score | 10 permission/correctness scenarios | **59.0**, 10/10 scenarios | run |
 | [LongMemEval-S](https://arxiv.org/abs/2410.10813) | 500 questions, single-user, long sessions | 92.77% all-session@10; 436/470; token F1 0.2607 | run (retrieval + reader) |
 | [LoCoMo](https://arxiv.org/abs/2402.17753) conv-26 | 138 questions, single-user | 0.3100 token F1; 4 exact | run |
-| [EverMemBench](https://arxiv.org/abs/2602.01313) | 2,400 QA, multi-party, 1M+ tokens | — | candidate; code public, dataset fetch blocked in this environment |
+| [EverMemBench](https://arxiv.org/abs/2602.01313) | 2,400 QA, multi-party, 1M+ tokens | topic 01: evidence recall@10 **22.8% vs BM25 19.7%** (same chunks); any@10 81.8% vs 72.3% | retrieval run; see [evermem.md](evermem.md) |
 | [CoMemBench](https://arxiv.org/abs/2609.32192) | 800 workflows, typed handoffs and isolation | — | aligns with TMS, but execution-heavy (Toolathlon/SWE-bench/Lean) |
 
 ## How to read this
@@ -24,10 +24,10 @@ and scales differ.
 - **LongMemEval and LoCoMo** are single-user recall benchmarks. They are
   useful diagnostics, not the team-memory target.
 - **EverMemBench** is the closest public multi-party benchmark after
-  GroupMemBench: 2,400 QA pairs over one-million-token, multi-group
-  conversations with role-conditioned personas and evolving decisions. The
-  next integration step is an adapter for its Add/Search/Answer/Evaluate
-  pipeline once the dataset is reachable.
+  GroupMemBench. Topic 01 retrieval is running; at the same chunk
+  granularity Team hybrid beats BM25 by 3.2 recall points and 9.4
+  any-evidence points. This is a retrieval diagnostic, not the paper's QA
+  accuracy metric.
 - **CoMemBench** measures task-conditioned memory boundaries. Its isolation
   challenge and verified handoff metrics overlap with TMS, but running it
   requires executing real tool, repository, and Lean workflows.

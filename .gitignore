@@ -12,3 +12,7 @@ team-authority/
 bench-results/
 bench-state/
 groupmem-source/
+
+# EverMemBench data and source checkout
+evermem-data/
+evermem-source/
