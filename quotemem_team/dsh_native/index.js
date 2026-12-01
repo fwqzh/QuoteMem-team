@@ -109,9 +109,10 @@ function latestText(messages) {
 }
 
 function stateBlock(state) {
-  const current = (state?.states ?? []).filter(item => item.current).slice(0, 20).map(item => ({
+  const current = (state?.states ?? []).filter(item => item.current).slice(0, 10).map(item => ({
     key: item.key,
-    assertion: item.current.assertion,
+    assertion: Array.from(item.current.assertion).slice(0, 400).join('')
+      .replace(/<\/system-reminder\s*>/gi, '<\\/system-reminder>'),
     kind: item.current.kind,
     author: item.current.author,
     valid_from_seq: item.current.valid_from_seq,
