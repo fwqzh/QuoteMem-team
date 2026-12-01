@@ -59,33 +59,37 @@ The gain is consistent across topics; topic 05 is the strongest for both.
 Team wins overall and on most categories; SH/TP/Style recall is slightly
 lower, while SH/TP any-evidence is already saturated.
 
-## QA pilot (topic 01, 135 questions)
+## QA (topic 01, all 488 questions)
 
-A stratified pilot asked five to fifteen questions per category from topic 01.
 Team retrieval supplied ten passages; `qwen4-max` answered; multiple-choice
 questions were graded by exact option letter and open questions by a
 `qwen4-max` judge.
 
 | Category | Correct / total | Accuracy |
 |---|---:|---:|
-| C | 13 / 15 | 86.7% |
-| MH | 1 / 15 | 6.7% |
-| P | 15 / 15 | 100% |
-| SH | 15 / 15 | 100% |
-| Skill | 13 / 15 | 86.7% |
-| Style | 4 / 15 | 26.7% |
-| TP | 8 / 15 | 53.3% |
-| Title | 13 / 15 | 86.7% |
-| U | 14 / 15 | 93.3% |
-| **All** | **96 / 135** | **71.1%** |
+| C | 79 / 86 | 91.9% |
+| MH | 3 / 50 | 6.0% |
+| P | 82 / 84 | 97.6% |
+| SH | 38 / 43 | 88.4% |
+| Skill | 24 / 35 | 68.6% |
+| Style | 19 / 37 | 51.4% |
+| TP | 20 / 60 | 33.3% |
+| Title | 33 / 39 | 84.6% |
+| U | 49 / 54 | 90.7% |
+| **All** | **347 / 488** | **71.1%** |
+
+A 135-question stratified pilot earlier in the same protocol scored 96/135
+(71.1%), so the full-topic number is not a small-sample artifact. An
+official-prompt check on 18 questions scored 11/18 (61.1%) versus 12/18 with
+the custom prompt; the sample is too small to claim a prompt effect.
 
 The paper's best memory-augmented overall accuracy is about 44.6%, and
-vanilla Gemini-3-Flash with the full dialogue reaches 72.6%. The 71.1% pilot
+vanilla Gemini-3-Flash with the full dialogue reaches 72.6%. The 71.1% here
 is therefore in the full-context band, not a like-for-like SOTA result: the
-reader and judge are Qwen4-Max, the sample is 135 of 488 topic-01 questions,
-and the official Add/Search/Answer/Evaluate protocol was not used. Multi-hop
-(6.7%) and style (26.7%) remain the clear failures, matching the paper's
-finding that multi-hop collapses in multi-party settings.
+reader and judge are Qwen4-Max, the official Add/Search/Answer/Evaluate
+pipeline was not used, and only topic 01 is covered. Multi-hop (6.0%) and
+temporal (33.3%) remain the clear failures, matching the paper's finding
+that multi-hop collapses in multi-party settings.
 
 ## What this says
 
@@ -104,13 +108,13 @@ finding that multi-hop collapses in multi-party settings.
 ## Limitations and next
 
 - Retrieval recall is a diagnostic, not the benchmark's headline QA metric.
-- The QA pilot is 135 questions on topic 01, not the official 2,400-question
+- The QA run covers topic 01 (488 questions), not the official 2,400-question
   protocol; its 71.1% must not be presented as an EverMemBench-wide score.
 - The runner does not use user profiles or role-conditioned query expansion;
   EverMemBench's `U`/`Style` categories would benefit from both.
-- Next: extend the QA run to all 488 topic-01 questions and topics 02–05,
-  then align prompts and judge with the official pipeline before comparing
-  with the published 44.6% memory-augmented band.
+- Next: run QA for topics 02–05 (2,400 questions total), then align
+  prompts and judge with the official pipeline before comparing with the
+  published 44.6% memory-augmented band.
 
 ## Reproduce
 

@@ -28,10 +28,47 @@ JUDGE_SYSTEM = (
     "Decide whether the agent answer is semantically equivalent to the gold answer. "
     "Reply with Final: Correct or Final: Incorrect."
 )
+MC_OFFICIAL = """You are a rigorous question-answering assistant. You will be given retrieved memories from
+a multi-person group chat and one multiple-choice question with four options.
+Choose the single best answer (A/B/C/D) based ONLY on the provided memories.
+Pay attention to who said what, timestamps, and the most recent statement when
+memories conflict. Output ONLY a single uppercase letter.
+
+[MEMORIES]
+{context}
+
+[QUESTION]
+{question}
+
+[OPTIONS]
+{options}
+"""
+OE_OFFICIAL = """You are an intelligent memory assistant. Answer the question using ONLY the
+retrieved memories from the multi-person group chat. Pay attention to timestamps,
+convert relative time references to concrete dates, and keep the answer concise.
+Output ONLY the answer text.
+
+[MEMORIES]
+{context}
+
+[QUESTION]
+{question}
+"""
+JUDGE_OFFICIAL = """Label the generated answer as CORRECT or WRONG.
+Question: {question}
+Gold answer: {gold}
+Generated answer: {answer}
+Return JSON only: {{"label": "CORRECT"}} or {{"label": "WRONG"}}.
+"""
 
 
 def category(question):
     return question["id"].split("_")[1]
+
+
+def parse_choice(reply):
+    found = re.search(r"\b([A-D])\b", reply.upper())
+    return found.group(1) if found else None
 
 
 def final(text):
@@ -72,6 +109,7 @@ def main():
     parser.add_argument("--per-category", type=int, default=0, help="Limit per category; 0 means all")
     parser.add_argument("--model", default="qwen4-max")
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=4)
+    parser.add_argument("--prompt-style", choices=("official", "custom"), default="official")
     args = parser.parse_args()
     questions = select(json.loads(args.qa.read_text()), args.per_category)
     store = Store(args.state_dir / "authority")
@@ -81,10 +119,10 @@ def main():
                     base_url=os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1"))
 
     def call(system, user, max_tokens=1024):
+        messages = [{"role": "system", "content": system}] if system else []
+        messages.append({"role": "user", "content": user})
         response = client.chat.completions.create(
-            model=args.model, messages=[{"role": "system", "content": system},
-                                         {"role": "user", "content": user}],
-            max_tokens=max_tokens, temperature=0.2)
+            model=args.model, messages=messages, max_tokens=max_tokens, temperature=0.2)
         return response.choices[0].message.content or ""
 
     contexts = {}
@@ -97,18 +135,31 @@ def main():
 
     def answer(question):
         memory = "\n\n".join(contexts[question["id"]])
-        prompt = f"Question:\n{question['Q']}\n\n"
         options = question.get("options")
-        if options:
-            prompt += "Options:\n" + "\n".join(f"{key}. {value}" for key, value in options.items()) + "\n\n"
-        prompt += f"Retrieved memory:\n{memory}\n\nAnswer the question."
-        reply = final(call(ANSWER_SYSTEM, prompt))
-        if options:
-            correct = reply.strip().rstrip(".").upper()[:1] == str(question["A"]).strip().upper()[:1]
+        option_text = "\n".join(f"{key}. {value}" for key, value in (options or {}).items())
+        if args.prompt_style == "official":
+            if options:
+                prompt = MC_OFFICIAL.format(context=memory, question=question["Q"], options=option_text)
+                reply = call("", prompt)
+                correct = parse_choice(reply) == str(question["A"]).strip().upper()[:1]
+            else:
+                prompt = OE_OFFICIAL.format(context=memory, question=question["Q"])
+                reply = call("", prompt)
+                judged = call("", JUDGE_OFFICIAL.format(question=question["Q"], gold=question["A"],
+                                                       answer=reply), 256)
+                correct = "CORRECT" in judged.upper() and "WRONG" not in judged.upper()
         else:
-            judged = final(call(JUDGE_SYSTEM, f"Question:\n{question['Q']}\n\nGold Answer:\n"
-                                              f"{question['A']}\n\nAgent Answer:\n{reply}", 256))
-            correct = "correct" in judged.lower() and "incorrect" not in judged.lower()
+            prompt = f"Question:\n{question['Q']}\n\n"
+            if options:
+                prompt += "Options:\n" + option_text + "\n\n"
+            prompt += f"Retrieved memory:\n{memory}\n\nAnswer the question."
+            reply = final(call(ANSWER_SYSTEM, prompt))
+            if options:
+                correct = reply.strip().rstrip(".").upper()[:1] == str(question["A"]).strip().upper()[:1]
+            else:
+                judged = final(call(JUDGE_SYSTEM, f"Question:\n{question['Q']}\n\nGold Answer:\n"
+                                                  f"{question['A']}\n\nAgent Answer:\n{reply}", 256))
+                correct = "correct" in judged.lower() and "incorrect" not in judged.lower()
         return category(question), correct, reply
 
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
@@ -117,7 +168,7 @@ def main():
     for name, correct, _ in rows:
         by_category[name][1] += 1
         by_category[name][0] += correct
-    report = {"model": args.model, "questions": len(rows),
+    report = {"model": args.model, "prompt_style": args.prompt_style, "questions": len(rows),
               "correct": sum(correct for _, correct, _ in rows),
               "accuracy": sum(correct for _, correct, _ in rows) / len(rows) if rows else None,
               "by_category": {name: {"correct": value[0], "total": value[1]}

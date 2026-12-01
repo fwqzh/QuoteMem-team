@@ -2,7 +2,7 @@
 
 import unittest
 
-from examples.evermem_qa import category, final, select
+from examples.evermem_qa import category, final, parse_choice, select
 from examples.evermem_retrieval import aggregate, build_chunks, gold_ids, parse_indices, recall_metrics
 
 
@@ -27,6 +27,9 @@ class EverMemTest(unittest.TestCase):
         self.assertEqual(category({"id": "MA_C_Top01_001"}), "C")
         self.assertEqual(final("reason\nFinal: D"), "D")
         self.assertEqual(final("**Final:** 42"), "42")
+        self.assertEqual(parse_choice("D"), "D")
+        self.assertEqual(parse_choice("The answer is (B)."), "B")
+        self.assertIsNone(parse_choice("Final: unknown"))
         questions = [{"id": f"MA_{name}_Top01_{index}"} for name in ("C", "C", "C", "MH", "MH")
                      for index in range(1)]
         chosen = select(questions, 2)
