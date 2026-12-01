@@ -1,0 +1,41 @@
+"""Team Memory Score: scenario coverage and accuracy aggregation."""
+
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from examples.team_memory_score import read_accuracy, run_scenarios, team_memory_score
+
+
+class TeamMemoryScoreTest(unittest.TestCase):
+    def test_permission_scenarios_all_pass(self):
+        results = run_scenarios()
+        self.assertEqual([item["name"] for item in results],
+                         ["isolation", "alignment", "retraction", "grouping", "audience_change"])
+        self.assertTrue(all(item["passed"] for item in results),
+                        [item for item in results if not item["passed"]])
+
+    def test_accuracy_aggregates_domain_result_files(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "healthcare-mt-qwen4max-2k.jsonl").write_text(
+                "\n".join(json.dumps({"judge_answer": answer})
+                          for answer in ("Correct", "Incorrect", "Correct")) + "\n")
+            (root / "finance-mt-qwen4max-2k.jsonl").write_text(
+                json.dumps({"judge_answer": "Incorrect"}) + "\n")
+            report = read_accuracy(root)
+        self.assertEqual(report["correct"], 2)
+        self.assertEqual(report["total"], 4)
+        self.assertAlmostEqual(report["accuracy"], 0.5)
+        self.assertEqual(report["domains"]["healthcare"], {"correct": 2, "total": 3})
+
+    def test_score_is_accuracy_times_correctness(self):
+        self.assertAlmostEqual(team_memory_score(0.59, 1.0), 0.59)
+        self.assertEqual(team_memory_score(0.682, 0.0), 0.0)
+        self.assertIsNone(team_memory_score(None, 1.0))
+        self.assertIsNone(team_memory_score(0.59, None))
+
+
+if __name__ == "__main__":
+    unittest.main()

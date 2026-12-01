@@ -8,6 +8,8 @@ service uses QuoteMem's bundled HeavenBase runtime as its authoritative store.
 
 Start with the [two-person DSH trial](docs/dsh-room-intake.md#two-person-trial)
 for the full publish, recall, and withdrawal flow.
+For the combined accuracy and permission score, see the
+[Team Memory Score](docs/team-memory-score.md).
 
 ## Run the demo
 
