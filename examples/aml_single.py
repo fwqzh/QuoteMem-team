@@ -270,7 +270,7 @@ def team(args, corpus):
                or (args.dsh_bin is not None and not any(c["dsh_same_session_pass"] for c in checks)))
 
 
-def answer_questions(args, cases, contexts, *, max_tokens=80):
+def answer_questions(args, cases, contexts, *, max_tokens=80, retries=0):
     key = os.environ.get("AML_ANSWER_API_KEY")
     if not key:
         raise ValueError("Set AML_ANSWER_API_KEY for the optional answer-model pass")
@@ -285,12 +285,21 @@ def answer_questions(args, cases, contexts, *, max_tokens=80):
                                                "If the evidence is insufficient, answer I do not know."},
                 {"role": "user", "content": f"Memory:\n{text}\n\nQuestion: {case.query}"},
             ]}
-            try:
-                response = client.post("chat/completions", json=request)
-                response.raise_for_status()
-                return Prediction(case_id=case.case_id, answer=response.json()["choices"][0]["message"]["content"])
-            except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
-                return None
+            for attempt in range(retries + 1):
+                try:
+                    response = client.post("chat/completions", json=request)
+                    response.raise_for_status()
+                    return Prediction(case_id=case.case_id, answer=response.json()["choices"][0]["message"]["content"])
+                except httpx.HTTPStatusError as error:
+                    if error.response.status_code not in (408, 409, 429) and error.response.status_code < 500:
+                        return None
+                except httpx.TransportError:
+                    pass
+                except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
+                    return None
+                if attempt < retries:
+                    time.sleep(2 ** attempt)
+            return None
         with ThreadPoolExecutor(max_workers=4) as pool:
             return [value for value in pool.map(answer, cases) if value is not None]
 

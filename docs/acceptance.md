@@ -192,6 +192,50 @@ returned `UNKNOWN` for the target and still answered the control question.
 
 See [the single-user trial](deletion-receipt.md#run-a-single-user-amlb-trial).
 
+### LongMemEval-S evidence and answer export
+
+The runner validates the cleaned LongMemEval-S input using the pinned
+QuoteMem benchmark manifest. It covers all 500 questions by default,
+including 30 abstention questions. Retrieval metrics use the 470
+questions with source evidence. The visible-turn metric counts a turn
+only if its complete text reaches the reader under the context budget.
+
+| Retrieval and context packing | All evidence sessions in top 10 | All annotated turns visible |
+|---|---:|---:|
+| Session BM25 | 423 / 470 | 265 / 470 |
+| Session and passage rank fusion | 426 / 470 | 265 / 470 |
+| Rank fusion with focused turns | 426 / 470 | 382 / 470 |
+| Query decomposition with session and passage fusion | 435 / 470 | 271 / 470 |
+
+Install `rank-bm25==0.2.2` for this example. The run above used ten
+sessions and a content budget of 40,000 characters per question.
+
+```sh
+python3 -m examples.longmemeval --sources /path/to/quotemem/benchmarks/sources.json \
+  --dataset /path/to/longmemeval_s_cleaned.json --output longmem-results --focus-turns
+```
+
+Add `--answer-model` and set `AML_ANSWER_API_KEY` to produce hypothesis
+JSONL files in the [official evaluation format](https://github.com/xiaowu0162/LongMemEval#-testing-your-system).
+The answer-overlap diagnostic and the evidence metrics measure different
+stages. Use the benchmark's evaluator and a matched model configuration
+for end-to-end accuracy comparisons.
+
+On a 35-question stratified pilot, using Qwen Flash to answer and to apply
+the upstream judging rubric, session BM25 answered 16 correctly, session
+and passage fusion answered 19 correctly, and focused turns answered 21
+correctly. The complete-cohort retrieval run is separate from this pilot.
+`--answer-arm` selects a single arm for scoring. For deterministic
+retrieval arms, `--resume-hypotheses` reuses answers from the same source,
+retrieval budget, and reader model.
+The full focused-turn reader run produced 499 responses for 500 questions.
+One prompt received the provider's content inspection rejection, including
+on retry. The local token F1 of 0.2607 includes that missing answer as zero.
+
+The best session-all@10 result above is 92.55%. A
+[published LongMemEval-S retrieval point of reference](https://memhouse.org/benchmarks/)
+reports 97.2% on the 470-question strict all-session metric.
+
 ### Hybrid recall and refresh on one machine
 
 The benchmark uses ready-to-search 1,024-dimensional vectors and a fixed
@@ -256,8 +300,9 @@ python3 -m examples.groupmem --dataset-dir groupmem-source --output groupmem-res
 
 Set `AML_ANSWER_API_KEY` and `TEAM_SEMANTIC_EMBED_KEY` before running.
 Use `--per-type 0` to evaluate all questions for a domain. Pass
-`--domain Technology` after including `data/final/Technology` and
-`questions/Technology` in the checkout. Pass `--threaded` to group linked
+`--domain` for Finance, Healthcare, Manufacturing, or Technology after
+including that domain's data and questions in the checkout. The four
+verified question sets contain 715 questions. Pass `--threaded` to group linked
 replies at ingestion. Pass `--rerank` with `GROUPMEM_RERANK_API_KEY` to
 also measure a hosted reranker over up to 30 authorized candidates. The
 result file includes each question and score. Use `--state-dir` to
@@ -266,6 +311,24 @@ keep an isolated index and resume after provider rate limits.
 To run the published BM25 retrieval method with the same local scoring,
 install `rank-bm25==0.2.2` and pass `--bm25-only`. Add
 `--bm25-unit chunk` to give the BM25 control the same chunks as Team.
+
+To score with the paper's QA loop, add `--export-contexts` to the retrieval
+run. Include `baselines` and `prompts` in the pinned upstream checkout
+and install its reader dependencies. The separate scorer checks the
+upstream files and exact question coverage before running.
+
+```sh
+python3 -m examples.groupmem_judge --dataset-dir groupmem-source --upstream groupmem-source \
+  --contexts groupmem-contexts.json --arm hybrid --output groupmem-judged.jsonl
+```
+
+The scorer defaults to GPT-5 for both answering and judging. Use
+`--workers` for independent question batches. With alternate models,
+report their names alongside the result. Query decomposition is available
+in both runners via `--plan-model`. Use `--plan-file` to freeze and reuse
+the generated queries. On the 24-question Technology
+pilot, hybrid recall scored 0.3288 local F1, hosted reranking scored 0.2964,
+and query decomposition plus reranking scored 0.3137.
 
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.

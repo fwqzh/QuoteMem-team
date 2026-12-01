@@ -1,0 +1,104 @@
+"""Grade Team's GroupMemBench passage export with the upstream QA loop."""
+
+import argparse
+import json
+import shutil
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from examples.groupmem import REVISION, questions, verified
+
+
+UPSTREAM = {
+    "llm_utils.py": "2f064a426eec0bf0be39e934b717d930d83d646a",
+    "baselines/rag_common/eval_lib.py": "92de15c0369645dcd702027e749252193e83b891",
+    "baselines/__init__.py": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+    "baselines/rag_common/__init__.py": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+    "prompts/hipporag_agent_system.txt": "4d625bdf742513933360417f4a52d97dd38241fc",
+    "prompts/hipporag_judge_system.txt": "d74e580477b6753d0af86b545b28de4f4fabe293",
+}
+
+
+def prepare_replay(dataset, bundle, arm):
+    if bundle["revision"] != REVISION or bundle["metric"] != "groupmembench_ranked_passages_v1":
+        raise ValueError("Expected a passage export from the pinned GroupMemBench revision")
+    cases = list(questions(dataset, bundle["domain"], bundle["per_type"]))
+    contexts = bundle[arm]
+    if bundle["question_count"] != len(cases) or set(contexts) != {case.case_id for case in cases}:
+        raise ValueError("Passage export coverage does not match the pinned questions")
+    messages = []
+    records = []
+    lookup = {}
+    for case in cases:
+        passages = contexts[case.case_id]
+        if not isinstance(passages, list) or len(passages) > 10 or any(not isinstance(text, str) for text in passages):
+            raise ValueError("Expected no more than ten text passages per question")
+        question = case.query.partition(": ")[2]
+        query = f"{case.asker} {question}" if case.asker else question
+        records.append({"id": case.case_id, "question": question, "answer": case.answer,
+                        "asking_user_id": case.asker})
+        if query in lookup:
+            if [messages[i]["text"] for i in lookup[query]] != passages:
+                raise ValueError("An identical query was exported with inconsistent passages")
+            continue
+        lookup[query] = list(range(len(messages), len(messages) + len(passages)))
+        messages.extend({"text": text} for text in passages)
+    return records, messages, lookup
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dataset-dir", type=Path, required=True)
+    parser.add_argument("--upstream", type=Path, required=True, help="Pinned GroupMemBench checkout with baseline sources")
+    parser.add_argument("--contexts", type=Path, required=True)
+    parser.add_argument("--arm", required=True)
+    parser.add_argument("--output", type=Path, required=True, help="Output JSONL in upstream format")
+    parser.add_argument("--provider", choices=("openai", "azure_openai"), default="openai")
+    parser.add_argument("--agent-model", default="gpt-5")
+    parser.add_argument("--judge-model", default="gpt-5")
+    parser.add_argument("--workers", type=int, choices=range(1, 9), default=1)
+    args = parser.parse_args()
+    if args.output.exists():
+        parser.error("--output must be a new file")
+
+    sources = {name: verified(args.upstream / name, blob) for name, blob in UPSTREAM.items()}
+    bundle = json.loads(args.contexts.read_text(encoding="utf-8"))
+    records, messages, lookup = prepare_replay(args.dataset_dir, bundle, args.arm)
+    sys.path.insert(0, str(args.upstream.resolve()))
+    from baselines.rag_common.eval_lib import run_qa
+    from llm_utils import create_chat_client
+
+    with create_chat_client(provider=args.provider) as client:
+        def grade(batch, path):
+            return run_qa(
+                questions=batch, messages=messages, retrieve=lambda query, k: lookup[query][:k],
+                top_k=10, client=client, agent_model=args.agent_model, judge_model=args.judge_model,
+                agent_system=sources["prompts/hipporag_agent_system.txt"].decode().strip(),
+                judge_system=sources["prompts/hipporag_judge_system.txt"].decode().strip(),
+                output_jsonl=str(path), format_passage=lambda passage: passage["text"],
+            )
+
+        if args.workers == 1:
+            correct, total = grade(records, args.output)
+        else:
+            width = (len(records) + args.workers - 1) // args.workers
+            batches = [records[i:i + width] for i in range(0, len(records), width)]
+            with TemporaryDirectory(prefix="team-groupmem-judge-") as folder, ThreadPoolExecutor(args.workers) as pool:
+                files = [Path(folder) / f"{i}.jsonl" for i in range(len(batches))]
+                correct, total = [sum(counts) for counts in zip(*pool.map(grade, batches, files), strict=True)]
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                with args.output.open("xb") as output:
+                    for file in files:
+                        with file.open("rb") as source:
+                            shutil.copyfileobj(source, output)
+    print(json.dumps({"benchmark": "GroupMemBench", "source_revision": REVISION, "domain": bundle["domain"],
+                      "arm": args.arm, "agent_model": args.agent_model, "judge_model": args.judge_model,
+                      "metric": "upstream_binary_accuracy", "correct": correct, "total": total,
+                      "accuracy": correct / total}, ensure_ascii=False))
+    return int(total != len(records))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

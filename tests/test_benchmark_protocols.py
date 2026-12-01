@@ -1,0 +1,64 @@
+"""Guard budgeted evidence selection and official replay coverage."""
+
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from examples.benchmark_queries import decode_plan, merge_ranked
+from examples.groupmem import REVISION, Question
+from examples.groupmem_judge import prepare_replay
+from examples.longmemeval import pack, resume_answers
+
+
+class BenchmarkProtocolTest(unittest.TestCase):
+    def test_model_search_plan_has_a_hard_limit_and_distinct_fallback(self):
+        self.assertEqual(decode_plan('{"queries":[" original ","First","first","Second","Third","Fourth"]}', "original"),
+                         ["First", "Second", "Third"])
+        self.assertEqual(decode_plan('{"queries":[]}', "original"), [])
+        self.assertIsNone(decode_plan('{"queries":"invalid"}', "original"))
+
+    def test_expanded_candidates_keep_the_original_prefix_and_deduplicate(self):
+        self.assertEqual(merge_ranked([1, 2, 3, 4, 5], [[2, 7, 8], [7, 9]], limit=5, reserve=2),
+                         [1, 2, 7, 9, 8])
+        self.assertEqual(merge_ranked([1, 2, 3, 4], [[]], limit=3, reserve=1), [1, 2, 3])
+
+    def test_truncated_turn_is_not_counted_as_visible_evidence(self):
+        sessions = [SimpleNamespace(session_id="source", source_date="2026/12/01", messages=[
+            SimpleNamespace(role="user", content="short", message_id="first"),
+            SimpleNamespace(role="assistant", content="a long response" * 10, message_id="second"),
+        ])]
+        result = pack(sessions, [0], 55)
+        self.assertEqual(result["session_ids"], ["source"])
+        self.assertEqual(result["visible_message_ids"], ["first"])
+        self.assertEqual(len(result["contexts"][0]), 55)
+
+    def test_upstream_reload_binds_ranked_passages_to_complete_case_ids(self):
+        case = Question("id", "multi_hop", "U1", "Asked by U1: What: exactly?", "gold")
+        export = {"revision": REVISION, "metric": "groupmembench_ranked_passages_v1", "domain": "Healthcare",
+                  "per_type": 1, "question_count": 1, "hybrid": {"id": ["evidence"]}}
+        with patch("examples.groupmem_judge.questions", return_value=[case]):
+            records, messages, lookup = prepare_replay(None, export, "hybrid")
+            self.assertEqual(records[0]["question"], "What: exactly?")
+            self.assertEqual(messages, [{"text": "evidence"}])
+            self.assertEqual(lookup, {"U1 What: exactly?": [0]})
+            with self.assertRaisesRegex(ValueError, "coverage"):
+                prepare_replay(None, {**export, "hybrid": {}}, "hybrid")
+            with self.assertRaisesRegex(ValueError, "ten"):
+                prepare_replay(None, {**export, "hybrid": {"id": ["evidence"] * 11}}, "hybrid")
+
+    def test_resume_requires_same_reader_and_retrieval_settings(self):
+        report = {"source_revision": "revision", "source_sha256": "source", "variant": "s_cleaned",
+                  "case_count": 2, "top_k": 10, "context_chars": 40000,
+                  "arms": {"turn_focus": {"answered": 1, "answer_model": "reader"}}}
+        cases = [SimpleNamespace(case_id="a"), SimpleNamespace(case_id="b")]
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "turn_focus-hypotheses.jsonl"
+            (path.parent / "report.json").write_text(json.dumps(report), encoding="utf-8")
+            path.write_text('{"question_id":"a","hypothesis":"first answer"}\n', encoding="utf-8")
+            self.assertEqual(resume_answers(path, report, cases, "turn_focus", "reader")["a"].answer,
+                             "first answer")
+            with self.assertRaisesRegex(ValueError, "different"):
+                resume_answers(path, {**report, "top_k": 5}, cases, "turn_focus", "reader")
