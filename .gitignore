@@ -7,3 +7,8 @@ __pycache__/
 build/
 dist/
 team-authority/
+
+# Benchmark scratch (reproducible from pinned upstream revisions)
+bench-results/
+bench-state/
+groupmem-source/

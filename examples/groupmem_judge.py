@@ -58,6 +58,8 @@ def main():
     parser.add_argument("--provider", choices=("openai", "azure_openai"), default="openai")
     parser.add_argument("--agent-model", default="gpt-5")
     parser.add_argument("--judge-model", default="gpt-5")
+    parser.add_argument("--answer-max-tokens", type=int, default=2048,
+                        help="Completion budget for the answering agent; reasoning models need room for both")
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=1)
     args = parser.parse_args()
     if args.output.exists():
@@ -67,8 +69,22 @@ def main():
     bundle = json.loads(args.contexts.read_text(encoding="utf-8"))
     records, messages, lookup = prepare_replay(args.dataset_dir, bundle, args.arm)
     sys.path.insert(0, str(args.upstream.resolve()))
+    from baselines.rag_common import eval_lib
     from baselines.rag_common.eval_lib import run_qa
-    from llm_utils import create_chat_client
+    from llm_utils import chat_completion_text, create_chat_client
+
+    def call_chat(client, model, system_prompt, user_prompt, max_tokens):
+        limit = args.answer_max_tokens if model == args.agent_model else max_tokens
+        return chat_completion_text(
+            client, model=model,
+            messages=[{"role": "system", "content": system_prompt},
+                      {"role": "user", "content": user_prompt}],
+            max_tokens=limit, temperature=0.2,
+        )
+
+    # The upstream loop hard-codes 512 tokens for the answer. Reasoning models can
+    # spend that budget before emitting their Final line, so give the agent room.
+    eval_lib.call_chat = call_chat
 
     with create_chat_client(provider=args.provider) as client:
         def grade(batch, path):
