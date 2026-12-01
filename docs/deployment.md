@@ -66,11 +66,11 @@ their context if the role associated with a handle changes.
 
 ## Enable hybrid recall for a Room
 
-Set `TEAM_SEMANTIC_EMBED_KEY` in the service and indexer environments. By
-default the Team service uses QuoteMem's Model Studio embedding adapter with
-`qwen3.7-text-embedding`. `TEAM_SEMANTIC_EMBED_URL` can point to an approved
-HTTPS endpoint for the same model. Run the indexer once for a Room and repeat
-it as new versions are confirmed.
+Set `TEAM_SEMANTIC_EMBED_KEY` in the service and indexer environments. The
+default Model Studio endpoint uses the `document` and `query` modes of
+`qwen3.7-text-embedding`. A custom `TEAM_SEMANTIC_EMBED_URL` uses QuoteMem's
+OpenAI-compatible Model Studio adapter. Run the indexer for each Room
+after upgrading and as new versions are confirmed.
 
 ```sh
 quotemem-team --data-dir "$TEAM_DATA_DIR" semantic-index review team
@@ -82,6 +82,13 @@ assertions. Shared-only queries that name the indexed Room also go to that
 endpoint. Team keeps vectors in HeavenBase and applies current Room membership,
 evidence, and dependency checks before selecting a record. Keyword recall
 remains available when the embedding endpoint is unavailable.
+
+The default endpoint can still query an existing compatible index before
+reindexing. Run indexing during a quiet period on upgrades. The service
+uses the new vectors as batches are committed, and memory without a vector
+in that embedding space can still match keywords. Previously issued contexts
+compare only against vectors in their original space. Build a fresh context
+to use the new profile immediately.
 
 ## Back up and verify
 

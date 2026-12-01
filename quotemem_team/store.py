@@ -55,6 +55,7 @@ def context_memory(row):
     item = dict(row)
     item.pop("scope")
     item.pop("semantic_vector", None)
+    item.pop("keyword_hit", None)
     for field in ("quote", "source"):
         if item[field] is None:
             del item[field]
@@ -570,11 +571,25 @@ class Store:
     def select(db, actor, query, budget, task_id=None, max_items=None, required_keys=(), shared_only=False,
                *, room=None, stats=None, semantic_query=None):
         query_terms = terms(query)
+        if semantic_query is not None and semantic_query.space == semantic.ASYMMETRIC:
+            query_terms -= semantic.STOP_WORDS
         arguments = {**scoped(actor), **memory_index.search_args(db, actor, room, query_terms, required_keys, shared_only)}
         coverage = memory_index.coverage(db, actor["workspace"])
-        candidates = memory_index.MATCHES if coverage["ready"] and semantic_query is None else memory_index.AUTHORITY_HEADS
+        indexed_hybrid = semantic_query is not None and room is not None and coverage["ready"]
+        candidates = memory_index.AUTHORITY_HEADS
+        if indexed_hybrid:
+            candidates = memory_index.HYBRID_MATCHES
+            arguments["semantic_room"] = room
+        elif semantic_query is None and coverage["ready"]:
+            candidates = memory_index.MATCHES
         vector_column = ",rv.vector AS semantic_vector " if semantic_query is not None else " "
-        vector_join = "LEFT JOIN room_memory_vectors rv ON rv.revision_id=v.id " if semantic_query is not None else ""
+        vector_join = ""
+        if semantic_query is not None:
+            arguments["semantic_space"] = semantic_query.space
+            vector_join = "LEFT JOIN room_memory_vectors rv ON rv.revision_id=v.id AND rv.space=:semantic_space "
+        if indexed_hybrid:
+            vector_column += ",kh.id IS NOT NULL AS keyword_hit "
+            vector_join += "LEFT JOIN keyword_hits kh ON kh.id=v.id "
         if stats is not None:
             stats.update(coverage)
             stats["candidates"] = db.execute(
@@ -623,10 +638,11 @@ class Store:
             if row["scope"] == "team" and row["key"] in required:
                 required[row["key"]] = {"kind": "required_memory", **context_memory(row)}
                 continue
-            position = rank(query_terms, row["key"], row["memory_id"], row["assertion"],
-                            decision_fallback=shared_only and room is None and row["memory_kind"] == "decision")
-            if position is not None:
-                ranked.append((position, row))
+            if not indexed_hybrid or row["keyword_hit"]:
+                position = rank(query_terms, row["key"], row["memory_id"], row["assertion"],
+                                decision_fallback=shared_only and room is None and row["memory_kind"] == "decision")
+                if position is not None:
+                    ranked.append((position, row))
             if semantic_query is not None and row["semantic_vector"] is not None:
                 semantic_rows.append(row)
         items = []
@@ -689,7 +705,8 @@ class Store:
         if room is not None:
             db.execute("INSERT INTO context_room_filters VALUES (?,?)", (ref, room))
         if semantic_query is not None:
-            db.execute("INSERT INTO context_query_vectors VALUES (?,?)", (ref, semantic_query))
+            db.execute("INSERT INTO context_query_vectors(context_id,vector,space) VALUES (?,?,?)",
+                       (ref, semantic_query.vector, semantic_query.space))
         if task_id is not None:
             db.execute("INSERT INTO context_tasks VALUES (?,?)", (ref, task_id))
         if keys:
@@ -712,8 +729,11 @@ class Store:
     @classmethod
     def check(cls, db, actor, ref, body, *, refresh):
         context = db.execute(
-            "SELECT c.*,r.role AS context_role,r.rooms AS context_rooms FROM contexts c "
+            "SELECT c.*,r.role AS context_role,r.rooms AS context_rooms,q.vector AS query_vector,q.space AS query_space,"
+            "k.checked_through FROM contexts c "
             "LEFT JOIN context_audience r ON r.id=c.id "
+            "LEFT JOIN context_query_vectors q ON q.context_id=c.id "
+            "LEFT JOIN context_checks k ON k.context_id=c.id "
             "WHERE c.id=? AND c.workspace=? AND c.owner=?",
             (ref, actor["workspace"], actor["principal"]),
         ).fetchone()
@@ -728,6 +748,13 @@ class Store:
         generation = body.get("generation")
         if type(generation) is not int or generation != context["generation"]:
             raise Problem(409, "generation_conflict")
+        vector = context["query_vector"]
+        sequence = journal.watermark(db, actor["workspace"]) if vector is not None else None
+        if vector is not None and context["checked_through"] == sequence:
+            if not refresh:
+                return {"context_id": ref, "generation": generation, "status": "valid"}
+            return {"context_id": ref, "base_generation": generation, "generation": generation,
+                    "remove": [], "upsert": [], "order": json.loads(context["revision_ids"])}
         room_row = db.execute("SELECT room_id FROM context_room_filters WHERE context_id=?", (ref,)).fetchone()
         room = room_row[0] if room_row else None
         task = db.execute("SELECT task_id FROM context_tasks WHERE id=?", (ref,)).fetchone()
@@ -745,7 +772,6 @@ class Store:
         previous_order = json.loads(context["revision_ids"])
         previous = set(previous_order)
         shared_only = bool(context["shared_only"])
-        vector = db.execute("SELECT vector FROM context_query_vectors WHERE context_id=?", (ref,)).fetchone()
         if vector is None and not journal.needs_selection(
             db, actor, ref, task_id, context["query"], previous, cutoff, required_keys, shared_only,
             decision_fallback=shared_only and room is None,
@@ -758,7 +784,7 @@ class Store:
         arguments = db, actor, context["query"], context["budget"], task_id, limit, required_keys, shared_only
         options = {"room": room} if room is not None else {}
         if vector is not None:
-            options["semantic_query"] = vector[0]
+            options["semantic_query"] = semantic.Query(vector, context["query_space"])
         items = cls.select(*arguments, **options)
         fingerprint = digest(items)
         changed = fingerprint != context["fingerprint"]
@@ -774,7 +800,7 @@ class Store:
         if ranking is not None and vector is None:
             db.execute("UPDATE context_rank_limits SET cutoff=? WHERE context_id=?",
                        (encode(selected_cutoff(context["query"], items, limit, shared_only)), ref))
-        journal.record_check(db, ref, journal.watermark(db, actor["workspace"]))
+        journal.record_check(db, ref, sequence if sequence is not None else journal.watermark(db, actor["workspace"]))
         upsert = [item for item in items if item["revision_id"] not in previous]
         delivery.record(db, actor, ref, generation + int(changed), upsert)
         return {"context_id": ref, "base_generation": generation,

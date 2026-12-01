@@ -3,9 +3,11 @@
 import math
 import os
 from contextlib import contextmanager
+from dataclasses import dataclass
 from struct import Struct
 
 import httpx
+import numpy as np
 from quotemem.core.inference import RetryPolicyV1, default_retry_policy
 from quotemem.providers.adapters import JsonTransport, ModelStudioEmbedding, ProviderError
 from quotemem.providers.config import ProviderConfig
@@ -26,8 +28,41 @@ CREATE TABLE IF NOT EXISTS context_query_vectors(
 );
 """
 VECTOR = Struct("<1024f")
+COMPATIBLE = "compatible"
+ASYMMETRIC = "model-studio-asymmetric-v1"
+MODEL_STUDIO = "https://dashscope.aliyuncs.com"
+EMBEDDING_MODEL = "qwen3.7-text-embedding"
+STOP_WORDS = frozenset(
+    "a about an and are as at be been by can could did do does for from had has have how i if in is it its "
+    "my of on or she he that the their them then there these they this those to up was were what when where "
+    "which who why will with would you your".split()
+)
 QUERY_RETRY = RetryPolicyV1(max_attempts=1, initial_backoff_ms=0, max_backoff_ms=0,
                             multiplier=1.0, jitter_mode="none", retryable_error_classes=[])
+
+
+@dataclass(frozen=True)
+class Query:
+    vector: bytes
+    space: str = COMPATIBLE
+
+
+def native_vectors(transport, texts, *, query, timeout_ms, retry):
+    payload = {
+        "model": EMBEDDING_MODEL,
+        "input": {"texts": texts},
+        "parameters": {"dimension": 1024, "text_type": "query" if query else "document"},
+    }
+    response = transport.post("/api/v1/services/embeddings/text-embedding/text-embedding",
+                              payload, timeout_ms, retry)
+    try:
+        entries = response["output"]["embeddings"]
+        indices = [entry["text_index"] for entry in entries]
+        if any(type(index) is not int for index in indices) or sorted(indices) != list(range(len(texts))):
+            raise ValueError
+        return [entry["embedding"] for entry in sorted(entries, key=lambda entry: entry["text_index"])]
+    except (KeyError, TypeError, ValueError):
+        raise ProviderError("unavailable") from None
 
 
 @contextmanager
@@ -43,21 +78,37 @@ def open_embedder():
         raise ValueError("Invalid TEAM_SEMANTIC_EMBED_URL") from None
     with httpx.Client(follow_redirects=False) as client:
         provider = ModelStudioEmbedding(JsonTransport(client, url, key))
+        native = (JsonTransport(client, MODEL_STUDIO, key)
+                  if url.rstrip("/") == MODEL_STUDIO + "/compatible-mode/v1" else None)
 
-        def embed(texts, *, query=False):
-            response = provider.embed(EmbeddingRequest(
-                # Leave room for authority checks before the DSH context request expires.
-                dimensions=1024, texts=texts, timeout_ms=1500 if query else 30000,
-                retry_policy=QUERY_RETRY if query else default_retry_policy(),
-            ))
-            if response.resolved_model != "qwen3.7-text-embedding" or len(response.vectors) != len(texts):
-                raise ProviderError("unavailable")
+        def embed(texts, *, query=False, space=None):
+            # Leave room for authority checks before the DSH context request expires.
+            timeout = 1500 if query else 30000
+            retry = QUERY_RETRY if query else default_retry_policy()
+            if native is not None and space != COMPATIBLE:
+                values = native_vectors(native, texts, query=query, timeout_ms=timeout, retry=retry)
+            else:
+                response = provider.embed(EmbeddingRequest(
+                    dimensions=1024, texts=texts, timeout_ms=timeout, retry_policy=retry,
+                ))
+                if response.resolved_model != EMBEDDING_MODEL or len(response.vectors) != len(texts):
+                    raise ProviderError("unavailable")
+                values = response.vectors
             vectors = []
-            for vector in response.vectors:
-                length = math.hypot(*vector)
-                vectors.append(VECTOR.pack(*(value / length for value in vector)))
+            try:
+                for vector in values:
+                    if (len(vector) != 1024
+                            or any(type(value) not in (int, float) for value in vector)):
+                        raise ValueError
+                    length = math.hypot(*vector)
+                    if not math.isfinite(length) or length == 0:
+                        raise ValueError
+                    vectors.append(VECTOR.pack(*(value / length for value in vector)))
+            except (OverflowError, TypeError, ValueError):
+                raise ProviderError("unavailable") from None
             return vectors
 
+        embed.space = ASYMMETRIC if native is not None else COMPATIBLE
         yield embed
 
 
@@ -66,15 +117,20 @@ def query_vector(store, workspace, authorization, body, embed):
 
     room = rooms.room_id(body["room_id"])
     query = text(body.get("query"), 2000)
+    preferred = getattr(embed, "space", COMPATIBLE)
     with store.transaction() as db:
         actor = store.authenticate(db, workspace, authorization)
         rooms.require_member(db, actor, room)
-        ready = db.execute("SELECT 1 FROM room_memory_vectors WHERE workspace=? AND room_id=? LIMIT 1",
-                           (workspace, room)).fetchone()
+        lookup = "SELECT space FROM room_memory_vectors WHERE workspace=? AND room_id=? AND space=? LIMIT 1"
+        ready = db.execute(lookup, (workspace, room, preferred)).fetchone()
+        if ready is None and preferred != COMPATIBLE:
+            ready = db.execute(lookup, (workspace, room, COMPATIBLE)).fetchone()
     if not ready:
         return None
+    space = ready[0]
     try:
-        return embed([query], query=True)[0]
+        options = {"space": space} if space != preferred else {}
+        return Query(embed([query], query=True, **options)[0], space)
     except (ProviderError, ValueError):
         return None
 
@@ -96,11 +152,13 @@ def index_room(store, workspace, room, embed):
     from .store import Problem
 
     room = rooms.room_id(room)
+    space = getattr(embed, "space", COMPATIBLE)
     with store.transaction() as db:
         if db.execute("SELECT 1 FROM rooms WHERE workspace=? AND id=?", (workspace, room)).fetchone() is None:
             raise Problem(404, "not_found")
         saved = {row[0] for row in db.execute(
-            "SELECT revision_id FROM room_memory_vectors WHERE workspace=? AND room_id=?", (workspace, room))}
+            "SELECT revision_id FROM room_memory_vectors WHERE workspace=? AND room_id=? AND space=?",
+            (workspace, room, space))}
         pending = [(ref, assertion) for ref, assertion in eligible(db, workspace, room) if ref not in saved]
 
     added = 0
@@ -111,30 +169,38 @@ def index_room(store, workspace, room, embed):
             current = {row[0] for row in eligible(db, workspace, room)}
             for (ref, _), vector in zip(batch, vectors, strict=True):
                 if ref in current:
-                    added += db.execute("INSERT OR IGNORE INTO room_memory_vectors VALUES (?,?,?,?)",
-                                        (ref, workspace, room, vector)).rowcount
+                    added += db.execute(
+                        "INSERT INTO room_memory_vectors(revision_id,workspace,room_id,vector,space) VALUES (?,?,?,?,?) "
+                        "ON CONFLICT(revision_id) DO UPDATE SET vector=excluded.vector,space=excluded.space "
+                        "WHERE room_memory_vectors.space<>excluded.space", (ref, workspace, room, vector, space),
+                    ).rowcount
     with store.transaction(write=True) as db:
         current = {row[0] for row in eligible(db, workspace, room)}
         obsolete = saved - current
         db.executemany("DELETE FROM room_memory_vectors WHERE revision_id=?", [(ref,) for ref in obsolete])
         indexed = sum(row[0] in current for row in db.execute(
-            "SELECT revision_id FROM room_memory_vectors WHERE workspace=? AND room_id=?", (workspace, room)))
+            "SELECT revision_id FROM room_memory_vectors WHERE workspace=? AND room_id=? AND space=?",
+            (workspace, room, space)))
     return {"eligible": len(current), "indexed": indexed, "added": added}
 
 
 def combined_order(lexical, rows, query):
-    normalized = VECTOR.unpack(query)
+    normalized = np.frombuffer(query.vector, dtype="<f4")
+    lexical_weight = 0.20 if query.space == ASYMMETRIC else 0.25
     candidates = {row["revision_id"]: (-rank[0], 0.0, row) for rank, row in lexical}
-    for row in rows:
-        ref = row["revision_id"]
-        relevance = candidates[ref][0] if ref in candidates else 0
-        similarity = math.fsum(left * right for left, right in zip(normalized, VECTOR.unpack(row["semantic_vector"])))
-        candidates[ref] = (relevance, similarity, row)
+    for start in range(0, len(rows), 512):
+        batch = rows[start:start + 512]
+        matrix = np.frombuffer(b"".join(row["semantic_vector"] for row in batch), dtype="<f4")
+        scores = np.einsum("ij,j->i", matrix.reshape(len(batch), normalized.size), normalized, dtype=np.float64)
+        for row, similarity in zip(batch, scores, strict=True):
+            ref = row["revision_id"]
+            relevance = candidates[ref][0] if ref in candidates else 0
+            candidates[ref] = (relevance, float(similarity), row)
 
     def position(value):
         relevance, similarity, row = value
         # A removal must not re-score unaffected records.
-        score = 0.75 * (similarity + 1) / 2 + 0.25 * relevance / (relevance + 3)
+        score = (1 - lexical_weight) * (similarity + 1) / 2 + lexical_weight * relevance / (relevance + 3)
         return -score, row["key"], row["revision_id"]
 
     return [row for _, _, row in sorted(candidates.values(), key=position)]

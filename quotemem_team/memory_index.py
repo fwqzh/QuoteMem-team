@@ -44,14 +44,23 @@ HEAD = """SELECT m.workspace,m.scope,m.owner,m.key,v.id AS revision_id,v.asserti
 
 # Visibility is applied at the partition seek. The caller additionally checks
 # current heads, revision lineage and evidence on each candidate.
-MATCHES = """
-candidates(id) AS MATERIALIZED (
+POSTING_HITS = """
     SELECT p.revision_id
     FROM json_each(:partitions) audience CROSS JOIN json_each(:lookups) token
     CROSS JOIN memory_postings p
     WHERE p.workspace=:workspace AND p.scope=json_extract(audience.value,'$[0]')
       AND p.owner=json_extract(audience.value,'$[1]') AND p.term=token.value
     GROUP BY p.revision_id
+"""
+
+MATCHES = "candidates(id) AS MATERIALIZED (" + POSTING_HITS + ")"
+
+HYBRID_MATCHES = "keyword_hits(id) AS MATERIALIZED (" + POSTING_HITS + """),
+candidates(id) AS MATERIALIZED (
+    SELECT id FROM keyword_hits
+    UNION
+    SELECT revision_id FROM room_memory_vectors
+    WHERE workspace=:workspace AND room_id=:semantic_room AND space=:semantic_space
 )
 """
 

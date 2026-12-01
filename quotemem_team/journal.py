@@ -85,6 +85,24 @@ WHEN old.scope<>new.scope BEGIN
 END;
 """
 
+SEMANTIC_EVENT_MIGRATION = """
+CREATE TRIGGER IF NOT EXISTS journal_semantic_insert AFTER INSERT ON room_memory_vectors BEGIN
+    INSERT INTO workspace_events(workspace,kind,scope,owner)
+    VALUES(new.workspace,'semantic_vector','room:'||new.room_id,'');
+END;
+CREATE TRIGGER IF NOT EXISTS journal_semantic_delete AFTER DELETE ON room_memory_vectors BEGIN
+    INSERT INTO workspace_events(workspace,kind,scope,owner)
+    VALUES(old.workspace,'semantic_vector','room:'||old.room_id,'');
+END;
+CREATE TRIGGER IF NOT EXISTS journal_semantic_update AFTER UPDATE ON room_memory_vectors BEGIN
+    INSERT INTO workspace_events(workspace,kind,scope,owner)
+    VALUES(new.workspace,'semantic_vector','room:'||new.room_id,'');
+    INSERT INTO workspace_events(workspace,kind,scope,owner)
+    SELECT old.workspace,'semantic_vector','room:'||old.room_id,'' WHERE old.workspace<>new.workspace;
+END;
+DELETE FROM context_checks WHERE context_id IN (SELECT context_id FROM context_query_vectors);
+"""
+
 
 def floor(db, workspace):
     row = db.execute("SELECT compacted_through FROM journal_floors WHERE workspace=?",
@@ -160,7 +178,7 @@ def needs_selection(db, actor, context, task_id, query, selected, cutoff, requir
         "(e.kind IN ('memory','evidence') AND (NOT :shared_only OR e.scope<>'private') AND " + visible_sql("e") + ") OR "
         "(e.kind IN ('task','artifact') AND e.task_id=:task_id) OR "
         "e.kind NOT IN ('memory','evidence','task','artifact','room_created','audience_changed',"
-        "'memory_proposed','memory_withdrawn')) "
+        "'memory_proposed','memory_withdrawn','semantic_vector')) "
         "ORDER BY e.seq LIMIT 129",
         {**scoped(actor), "since": check["checked_through"], "task_id": task_id, "shared_only": shared_only},
     ).fetchall()

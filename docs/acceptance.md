@@ -157,7 +157,7 @@ latency or large deployments.
 
 The local comparison used all 138 questions in `conv-26` from the pinned
 LoCoMo-Refined revision `887091190789e8d6760e70b9edd696539923dc4f`. All
-three arms used a retrieval cap of 10, `qwen-flash` for answers, and the
+arms used a retrieval cap of 10, `qwen-flash` for answers, and the
 same local answer token F1 scorer. Native QuoteMem 0.3.3 used its `lean-local`
 ingestion path and the `deepseek-v4.1-flash-1017` model alias. Its resumed
 replay completed all 28 writes and all 138 searches with HTTP 200.
@@ -165,21 +165,47 @@ replay completed all 28 writes and all 138 searches with HTTP 200.
 | Retrieval | Answers | Token F1 | Exact matches |
 |---|---:|---:|---:|
 | Team keyword | 138 / 138 | 0.1921 | 1 / 138 |
-| Team hybrid | 138 / 138 | 0.2654 | 3 / 138 |
+| Team hybrid, previous release | 138 / 138 | 0.2654 | 3 / 138 |
 | Native QuoteMem | 138 / 138 | 0.3045 | 3 / 138 |
+| Team hybrid, separate query and document embeddings | 138 / 138 | 0.3124 | 3 / 138 |
 
-On `conv-26` and the additional `conv-30` conversation, Team hybrid recall
-found at least one annotated source in 141 of 209 annotated questions.
-Team keyword recall found an annotated source in 99. All ten withdrawal
-cases removed the target, preserved unrelated items, and verified the
-receipt. A separate DeepSeek V4.1 Flash run checked two synthetic records in
-one DSH session. After withdrawal, the next model request omitted the target
-and retained the control record. The model returned `UNKNOWN` for the
-target and still answered the control question.
+On the 137 annotated `conv-26` questions, the previous hybrid ranker found
+at least one source for 88 questions and all sources for 76. The new ranker
+found at least one for 114 and all for 101. It was selected using the separate
+`conv-41` conversation. On the additional `conv-30` conversation, full
+evidence recall improved from 48/72 to 53/72, and the new arm scored 0.3176
+token F1. The native comparison covers `conv-26`; this is a local test of
+one conversation with the same answer model and scoring protocol.
 
-See [the single-user trial](deletion-receipt.md#run-a-single-user-amlb-trial)
-to reproduce the diagnostic. The scores cover this local protocol and one
-scored conversation.
+All ten withdrawal cases removed the target, preserved unrelated items, and
+verified the receipt. A separate DeepSeek V4.1 Flash run checked two
+synthetic records in one DSH session. After withdrawal, the next model
+request omitted the target and retained the control record. The model
+returned `UNKNOWN` for the target and still answered the control question.
+
+See [the single-user trial](deletion-receipt.md#run-a-single-user-amlb-trial).
+
+### Hybrid recall and refresh on one machine
+
+The benchmark uses ready-to-search 1,024-dimensional vectors and a fixed
+query on an arm64 Mac. Each size ran 20 repetitions in the local authority.
+Times exclude HTTP and embedding requests. The before measurements use the
+previous hybrid ranker and full selection on every context check.
+
+| Room memories | Selection P95 before / after | Validation P95 before / after | Unchanged refresh P95 before / after |
+|---:|---:|---:|---:|
+| 1,000 | 66.51 / 24.64 ms | 65.33 / 0.65 ms | 65.91 / 0.25 ms |
+| 10,000 | 736.73 / 273.11 ms | 721.48 / 0.69 ms | 715.75 / 0.33 ms |
+| 50,000 | 4,810.44 / 1,571.87 ms | 4,639.69 / 2.62 ms | 4,579.47 / 0.42 ms |
+
+```sh
+python3 -m examples.benchmark_room_index --hybrid --sizes 1000 10000 50000 --repetitions 20
+```
+
+The benchmark checks Room boundaries and that a refreshed context removes
+withdrawn evidence while retaining eligible results. Exact vector selection
+still examines the selected Room's indexed vectors when their contents have
+changed.
 
 ### Codex-to-DSH test on two machines
 

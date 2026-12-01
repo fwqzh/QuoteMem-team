@@ -4,14 +4,15 @@ import sqlite3
 
 from .delivery import MIGRATION as DELIVERY_MIGRATION
 from .intake_schema import MIGRATION as INTAKE_MIGRATION
-from .journal import EVIDENCE_EVENT_MIGRATION
+from .journal import EVIDENCE_EVENT_MIGRATION, SEMANTIC_EVENT_MIGRATION
 from .memory_index import COVERAGE_MIGRATION, MIGRATION as MEMORY_INDEX_MIGRATION, rebuild_projection
 from .positioning import MIGRATION as POSITION_MIGRATION
 from .rooms import MIGRATION as ROOM_MIGRATION
+from .semantic import MIGRATION as SEMANTIC_MIGRATION
 from .sharing import MIGRATION as SHARING_MIGRATION
 
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 17
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -45,6 +46,12 @@ CREATE TABLE IF NOT EXISTS quote_withdrawal_schedule(
     attempts INTEGER NOT NULL,
     retry_at REAL NOT NULL
 );
+""",
+    15: SEMANTIC_MIGRATION,
+    16: SEMANTIC_EVENT_MIGRATION,
+    17: """
+DROP INDEX IF EXISTS room_memory_vectors_by_room;
+CREATE INDEX IF NOT EXISTS room_memory_vectors_by_space ON room_memory_vectors(workspace,room_id,space);
 """,
 }
 
@@ -81,11 +88,12 @@ def migrate(db, initial_schema, *, system_tables=()):
             if tables and not {"members", "evidence", "contexts"} <= tables:
                 raise RuntimeError("Database is not a recognized workspace")
         for version in range(current + 1, SCHEMA_VERSION + 1):
-            if version == 15:
-                from .semantic import MIGRATION as SEMANTIC_MIGRATION
-
-                apply_statements(db, SEMANTIC_MIGRATION)
-            elif version == 13:
+            if version == 17:
+                for table in ("room_memory_vectors", "context_query_vectors"):
+                    columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+                    if "space" not in columns:
+                        db.execute(f"ALTER TABLE {table} ADD COLUMN space TEXT NOT NULL DEFAULT 'compatible'")
+            if version == 13:
                 from .receipts import MIGRATION as RECEIPT_MIGRATION
 
                 apply_statements(db, RECEIPT_MIGRATION)
