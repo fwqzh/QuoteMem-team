@@ -119,10 +119,12 @@ prebuilt.
 | First 20 questions (all SH) | 19 / 20 | 95.0% | — | 19/20 |
 | 2 per category | 11 / 18 | 61.1% | 9/12 | 2/6 |
 | 5 per category | 31 / 45 | 68.9% | 24/30 | 7/15 |
+| **Topic 01 full** | **332 / 488** | **68.0%** | **272/335 (81.2%)** | **60/153 (39.2%)** |
 
-The 45-question stratified sample is the most representative official-protocol
-point: **68.9%**, 2.5 points below the custom 2,400-question run (71.4%).
-That gap is within sampling noise and supports the custom number, but a full
+The full topic-01 official run is the key point: **68.0%**, 3.1 points below
+the custom topic-01 run (71.1%) and consistent with the 45-question official
+sample (68.9%). The official protocol is therefore stricter than the custom
+one, as expected. Only topic 01 was run through the official pipeline; a full
 2,400-question official run was not performed.
 
 ## What this says
@@ -147,9 +149,9 @@ That gap is within sampling noise and supports the custom number, but a full
   EverMemBench score.
 - The runner does not use user profiles or role-conditioned query expansion;
   EverMemBench's `U`/`Style` categories would benefit from both.
-- Next: run the official pipeline on all 2,400 questions, then compare with
-  the published 44.6% memory-augmented band and the 72.6% full-context
-  ceiling under a matched protocol.
+- Next: run the official pipeline on topics 02–05, then compare with the
+  published 44.6% memory-augmented band and the 72.6% full-context ceiling
+  under a matched protocol.
 
 ## Reproduce
 
