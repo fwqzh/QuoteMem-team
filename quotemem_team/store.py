@@ -342,6 +342,91 @@ class Store:
         return {"memory_id": memory_id, "key": parent["key"], "versions": versions}
 
     @staticmethod
+    def state_view(db, actor, body):
+        """Read the room's current state and logical revision intervals.
+
+        The view is derived from the existing version heads and memory events;
+        it is not an authority of its own. ``at_seq`` asks what was current at
+        a sequence, and ``principal`` asks for that principal's latest belief.
+        """
+        room = rooms.room_id(body.get("room_id"))
+        rooms.require_member(db, actor, room)
+        key = body.get("key")
+        if key is not None:
+            key = text(key, 120)
+        at = body.get("at_seq")
+        if at is not None and (type(at) is not int or at < 0):
+            raise Problem(422, "invalid_sequence")
+        principal = body.get("principal")
+        if principal is not None:
+            principal = text(principal, 120)
+        limit = body.get("limit", 100)
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise Problem(422, "invalid_limit")
+        scope = f"room:{room}"
+        arguments = {**scoped(actor), "scope": scope}
+        key_filter = ""
+        if key is not None:
+            arguments["key"] = key
+            key_filter = " AND m.key=:key"
+        heads = {row["key"]: row["current"] for row in db.execute(
+            "SELECT m.key,m.current FROM memories m WHERE m.workspace=:workspace AND m.scope=:scope "
+            "AND m.current IS NOT NULL AND " + visible_sql("m") + key_filter +
+            " ORDER BY m.key LIMIT :limit", {**arguments, "limit": limit})}
+        events = [dict(row) for row in db.execute(
+            "SELECT h.seq,h.key,h.previous_revision,h.next_revision FROM memory_event_heads h "
+            "JOIN versions v ON v.id=coalesce(h.next_revision,h.previous_revision) "
+            "JOIN memories m ON m.id=v.memory_id WHERE m.workspace=:workspace AND m.scope=:scope "
+            "AND " + visible_sql("m") + key_filter + " ORDER BY h.seq", arguments)]
+        revisions = {ref for event in events for ref in (event["previous_revision"], event["next_revision"]) if ref}
+        revisions.update(ref for ref in heads.values() if ref)
+        rows = {}
+        if revisions:
+            arguments["revisions"] = json.dumps(sorted(revisions))
+            rows = {row["id"]: dict(row) for row in db.execute(
+                "SELECT v.id,v.assertion,v.kind,v.state,v.author,m.key,e.id AS evidence_id,e.source,"
+                "e.evidence_mode,e.withdrawn,"
+                "CASE WHEN e.evidence_mode='quote' AND e.withdrawn=0 THEN e.quote END AS quote "
+                "FROM versions v JOIN memories m ON m.id=v.memory_id JOIN evidence e ON e.id=v.evidence_id "
+                "WHERE v.id IN (SELECT value FROM json_each(:revisions)) AND m.workspace=:workspace "
+                "AND " + visible_sql("m") + " AND " + sharing.revision_acl("v"), arguments)}
+        from_seq, to_seq = {}, {}
+        for event in events:
+            if event["next_revision"]:
+                from_seq[event["next_revision"]] = min(
+                    from_seq.get(event["next_revision"], event["seq"]), event["seq"])
+            if event["previous_revision"] and event["previous_revision"] != event["next_revision"]:
+                to_seq[event["previous_revision"]] = min(
+                    to_seq.get(event["previous_revision"], event["seq"]), event["seq"])
+        grouped = {}
+        for ref, row in rows.items():
+            evidence = {"id": row["evidence_id"], "source": row["source"],
+                        "evidence_mode": row["evidence_mode"]}
+            if row["quote"] is not None:
+                evidence["quote"] = row["quote"]
+            grouped.setdefault(row["key"], []).append({
+                "revision_id": ref, "assertion": row["assertion"], "kind": row["kind"],
+                "state": row["state"], "author": row["author"],
+                "valid_from_seq": from_seq.get(ref), "valid_to_seq": to_seq.get(ref),
+                "current": heads.get(row["key"]) == ref, "evidence": evidence,
+            })
+        result = []
+        for state_key, history in sorted(grouped.items()):
+            history.sort(key=lambda item: (item["valid_from_seq"] or 0, item["revision_id"]), reverse=True)
+            if principal is not None:
+                authored = [item for item in history if item["author"] == principal]
+                current = authored[0] if authored else None
+            elif at is not None:
+                valid = [item for item in history if (item["valid_from_seq"] or 0) <= at
+                         and (item["valid_to_seq"] is None or item["valid_to_seq"] > at)]
+                current = max(valid, key=lambda item: (item["valid_from_seq"] or 0, item["revision_id"])) \
+                    if valid else None
+            else:
+                current = next((item for item in history if item["current"]), None)
+            result.append({"key": state_key, "current": current, "history": history})
+        return {"room_id": room, "at_seq": at, "principal": principal, "states": result[:limit]}
+
+    @staticmethod
     def authorized_revision(db, actor, revision):
         row = db.execute(
             INACCESSIBLE_REVISIONS +

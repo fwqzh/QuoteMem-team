@@ -69,6 +69,7 @@ Send `Authorization: Bearer <member-token>` and JSON to
 | `/memories/mine` | Lists the caller's shared versions and their states. |
 | `/memories/{revision_id}/readers` | The version author can look up authorized context deliveries by principal, `context_id` and `generation`. |
 | `/contexts` | `query`, optional `max_items`, `budget_bytes`, `required_keys`, `ttl_seconds` and `shared_only`. Shared-only selection excludes private memories and can include confirmed decisions after lexical matches. Required keys resolve team-visible memory and preserve an explicit unavailable slot. Returns items and a context generation. The budget covers the canonical JSON items array. |
+| `/states` | `room_id` plus optional `key`, `at_seq`, `principal` and `limit`. Reads the Room current state, logical validity intervals, revision history, or a principal belief. A read-only projection over authorized versions; see [the state view](docs/state-view.md). |
 | `/contexts/{id}/validate` | `generation`. Reports whether recomputing the same authorized view changes its output. |
 | `/contexts/{id}/refresh` | `generation`. Returns `base_generation`, new `generation`, `remove`, `upsert` and `order`. Apply removals and upserts by revision ID, then use the returned order. If the base generation is stale, rebuild the context. |
 | `/evidence/{id}/read` | Empty JSON object. Returns a currently readable source binding. |

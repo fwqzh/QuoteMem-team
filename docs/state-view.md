@@ -1,0 +1,142 @@
+# State View
+
+The State View is a read-only projection over the versions a Room already
+authorizes. It separates three things that flat retrieval conflates:
+
+1. **Evidence vs state.** A message is evidence. A decision or plan is state.
+2. **Current vs historical.** Every state has a logical validity interval,
+   so "what is true now" and "what was true at event N" are different reads.
+3. **Team state vs speaker belief.** The Room head is the team position; each
+   author's latest visible revision is that speaker's belief.
+
+The projection does not introduce a second authority. `memories.current`
+remains the only head pointer, and withdrawal, confirmation, visibility, and
+evidence rules still come from the existing store.
+
+## External references
+
+- **EGMemory** keeps message-level evidence and an explicit active state, and
+  updates the state through propose-verify-commit. The State View adopts the
+  separation and the revision history, without adding an LLM to the read path.
+- **TOKI** argues for bitemporal contradiction resolution. The view starts
+  with logical time (`seq`) and leaves wall-clock valid time as an extension.
+- **MemOps** treats memory as lifecycle operations. Revision intervals make
+  supersession and withdrawal observable instead of implicit.
+- **GroupMemBench** asks speaker-grounded and audience-conditioned questions.
+  The `principal` read exposes per-speaker beliefs; the Room head stays the
+  team position.
+- **CoMemBench** evaluates task-conditioned boundaries. The view never crosses
+  a Room boundary: membership is checked before any state is returned.
+
+## Data model
+
+No new tables. The view derives intervals from existing rows:
+
+- `memories.current` - the current head per `(workspace, scope, key)`.
+- `versions` - assertion, kind (`observation`/`decision`), state
+  (`proposed`/`confirmed`/`withdrawn`), author, evidence.
+- `memory_event_heads` - for each head change, the previous and next revision
+  and its event `seq`.
+- `evidence` - source, mode, quote, withdrawal flag.
+
+For a revision `R`:
+
+- `valid_from_seq(R)` is the first event whose `next_revision = R`.
+- `valid_to_seq(R)` is the first event whose `previous_revision = R` and whose
+  `next_revision` is not `R` (a supersession or a withdrawal). It is absent
+  while `R` is the current head.
+- The interval is half-open: `[valid_from_seq, valid_to_seq)`.
+
+`seq` is the workspace event sequence, not wall-clock time. It is sufficient
+to answer "what did the team believe before the last decision?" deterministically
+and without clock skew.
+
+## Invariants
+
+1. **Authority does not move.** The view never writes; `memories.current` and
+   `versions.state` remain the only authority.
+2. **Visibility first.** `rooms.require_member` runs before any row is read,
+   and `visible_sql` is applied in every query. A non-member receives
+   `404 not_found`, identical to a missing room.
+3. **No state from invisible evidence.** Revisions follow the same
+   `sharing.revision_acl` as history; withdrawn evidence never contributes a
+   quote to the response.
+4. **Withdrawal closes the interval.** Withdrawing the current head clears
+   `memories.current` and closes the old interval; the key remains present with
+   `current: null` and its visible history.
+5. **Proposals are beliefs, not team state.** A proposed revision is visible
+   only to its author or an administrator, exactly as in history.
+6. **No cross-Room fallback.** The view reads the exact `room:<id>` scope; it
+   does not silently fall back to `team` or another Room.
+
+## API
+
+`POST /v1/workspaces/{workspace}/states`
+
+| Field | Meaning |
+|---|---|
+| `room_id` | Required. The Room whose state is read. |
+| `key` | Optional. Return one key with its history. |
+| `at_seq` | Optional non-negative event sequence. Return the state valid at that point. |
+| `principal` | Optional. Return that principal's latest visible belief. |
+| `limit` | Optional 1-500, default 100. Caps returned keys. |
+
+Response:
+
+```json
+{
+  "room_id": "backend",
+  "at_seq": null,
+  "principal": null,
+  "states": [
+    {
+      "key": "launch-date",
+      "current": {
+        "revision_id": "...",
+        "assertion": "Launch on 2025-08-10",
+        "kind": "decision",
+        "state": "confirmed",
+        "author": "alice",
+        "valid_from_seq": 412,
+        "valid_to_seq": null,
+        "current": true,
+        "evidence": {"id": "...", "source": "log:12", "evidence_mode": "quote", "quote": "..."}
+      },
+      "history": [
+        {"revision_id": "...", "valid_from_seq": 380, "valid_to_seq": 412, "...": "..."}
+      ]
+    }
+  ]
+}
+```
+
+The same `history` array is ordered newest first. `current` is `null` when the
+key has no confirmed head (for example, after a withdrawal).
+
+## Benchmark mapping
+
+| Question shape | Read |
+|---|---|
+| "What is the current plan/status?" | default view, `kind=decision`, current head |
+| "What changed / what was true on date X?" | `at_seq` plus `history` |
+| "What does Alice think?" | `principal=alice` |
+| "Why did we decide this?" | evidence on the current revision and its dependencies |
+| Multi-hop across topics | current state per key plus evidence chunks |
+
+The GroupMemBench adapter currently publishes one unique key per chunk, so the
+view exposes no supersession there. To exercise the state layer, the adapter
+must publish by topic or speaker key; that is the next integration step.
+
+## Limitations and next steps
+
+- **Logical time only.** The view does not yet store `observed_at` or a
+  wall-clock `valid_from`. Adding `valid_from`/`valid_to` to `versions` is the
+  natural migration once a caller needs date arithmetic.
+- **Legacy heads.** A head without a `memory_event_heads` row has
+  `valid_from_seq: null`; it is treated as valid from the beginning.
+- **Withdrawn revisions** are hidden by the existing `revision_acl`; the view
+  reports the interval close on the superseded revision but not the withdrawn
+  revision itself.
+- **Next:** add `state_first` to context assembly (current decisions before
+  relevance-selected evidence), then publish per-topic and per-speaker keys in
+  the benchmark adapter so `at_seq` and `principal` are exercised end to end.

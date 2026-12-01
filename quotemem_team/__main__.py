@@ -68,7 +68,7 @@ def handler(store, *, classifier=None, embed=None):
                 if embed is not None and route == ["contexts"] and "room_id" in body and body.get("shared_only") is True:
                     vector = semantic.query_vector(store, parts[2], authorization, body, embed)
                 with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history", "list",
-                                                                "identity", "mine", "readers"}
+                                                                "identity", "mine", "readers", "states"}
                                             and route[:1] != ["receipts"]) as db:
                     actor = store.authenticate(db, parts[2], authorization)
                     if vector is not None:
@@ -215,6 +215,8 @@ def dispatch(store, db, actor, route, body, *, operation_id=None):
             return workspace.contribution(db, actor, task_id, body, store)
         case ["contexts"]:
             return store.build(db, actor, body)
+        case ["states"]:
+            return store.state_view(db, actor, body)
         case ["contexts", ref, "validate" | "refresh" as action]:
             return store.check(db, actor, ref, body, refresh=action == "refresh")
         case _:

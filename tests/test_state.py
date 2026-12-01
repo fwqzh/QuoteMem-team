@@ -1,0 +1,93 @@
+"""State-view acceptance: logical validity intervals and speaker beliefs."""
+
+import json
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from quotemem_team.__main__ import handler
+from quotemem_team.store import Store, encode
+
+
+class StateViewTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = TemporaryDirectory(prefix="state-view-")
+        self.addCleanup(self.folder.cleanup)
+        self.store = Store(Path(self.folder.name))
+        self.addCleanup(self.store.close)
+        self.admin = self.store.member("project", "lead", "admin")
+        self.alice = self.store.member("project", "alice", "member")
+        self.bob = self.store.member("project", "bob", "member")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler(self.store))
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.base = f"http://127.0.0.1:{server.server_port}/v1/workspaces"
+
+    def post(self, actor, route, body, *, status=200):
+        request = Request(f"{self.base}/project/{route}", encode(body).encode(),
+                          {"Authorization": f"Bearer {actor}", "Content-Type": "application/json"},
+                          method="POST")
+        try:
+            response = urlopen(request, timeout=3)
+        except HTTPError as error:
+            response = error
+        with response:
+            self.assertEqual(response.status, status)
+            return json.load(response)
+
+    def source(self, actor):
+        return self.post(actor, "evidence", {"quote": "Observed migration", "source": "log:12",
+                                             "scope": "room:state", "evidence_mode": "quote"})["evidence_id"]
+
+    def memory(self, actor, key, assertion, expected=None):
+        body = {"key": key, "assertion": assertion, "scope": "room:state", "kind": "decision",
+                "evidence_id": self.source(actor), "allow_declared": True}
+        if expected is not None:
+            body["expected_revision_id"] = expected
+        receipt = self.post(actor, "memories", body)
+        if receipt.get("state") == "proposed":
+            self.post(actor, f"memories/{receipt['revision_id']}/confirm", {})
+        return receipt
+
+    def test_state_view_reports_validity_intervals_and_speaker_beliefs(self):
+        self.post(self.admin, "rooms", {"room_id": "state"})
+        for principal in ("alice", "bob"):
+            self.post(self.admin, "rooms/state/members", {"principal": principal, "role": "member"})
+        first = self.memory(self.alice, "launch", "launch on July 1")
+        second = self.memory(self.admin, "launch", "launch on July 8", first["revision_id"])
+
+        view = self.post(self.alice, "states", {"room_id": "state"})
+        self.assertEqual(len(view["states"]), 1)
+        state = view["states"][0]
+        self.assertEqual(state["current"]["revision_id"], second["revision_id"])
+        first_history = next(item for item in state["history"] if item["revision_id"] == first["revision_id"])
+        self.assertIsNotNone(first_history["valid_to_seq"])
+        self.assertEqual(first_history["valid_to_seq"], state["current"]["valid_from_seq"])
+
+        at_second = self.post(self.alice, "states",
+                              {"room_id": "state", "at_seq": first_history["valid_to_seq"]})
+        self.assertEqual(at_second["states"][0]["current"]["revision_id"], second["revision_id"])
+        at_first = self.post(self.alice, "states",
+                             {"room_id": "state", "at_seq": first_history["valid_to_seq"] - 1})
+        self.assertEqual(at_first["states"][0]["current"]["revision_id"], first["revision_id"])
+
+        belief = self.post(self.alice, "states", {"room_id": "state", "principal": "alice"})
+        self.assertEqual(belief["states"][0]["current"]["revision_id"], first["revision_id"])
+
+        self.post(self.admin, f"memories/{second['revision_id']}/withdraw", {})
+        withdrawn = self.post(self.alice, "states", {"room_id": "state"})
+        self.assertIsNone(withdrawn["states"][0]["current"])
+
+        self.post(self.bob, "states", {"room_id": "other"}, status=404)
+        self.post(self.alice, "states", {"room_id": "state", "at_seq": -1}, status=422)
+
+
+if __name__ == "__main__":
+    unittest.main()
