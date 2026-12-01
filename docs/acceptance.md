@@ -372,6 +372,7 @@ baseline is 46.0%; a later system reports 68.2% under a different judge.
 | Two-pass evidence extraction | 5 / 17 | 1 / 7 |
 | Qwen4-Max reader, 4096-token answer budget | 6 / 17 | 1 / 7 |
 | Agentic one-search navigation | 5 / 17 | 1 / 7 |
+| Four-message chunks instead of eight | 6 / 17 | 2 / 7 |
 | Same answers re-judged by Qwen3.8-Max | 3 / 17 | 2 / 7 |
 | LLM rerank of Team + BM25 union | 5 / 17 | 1 / 7 |
 | GLM-5.3-Prime reader, Qwen4-Max judge | 6 / 17 | 1 / 7 |
