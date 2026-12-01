@@ -1,0 +1,4 @@
+# Benchmark-only dependencies. Install alongside the pinned QuoteMem wheel.
+rank-bm25==0.2.2
+tqdm
+openai

@@ -304,6 +304,38 @@ The published GroupMemBench paper measures binary accuracy across four
 domains with GPT-5 as answer model and judge. The local comparison uses
 one domain and reports token overlap. See the [paper](https://arxiv.org/abs/2605.14498).
 
+#### Upstream binary accuracy
+
+The paper's QA loop is available through `examples.groupmem_judge`. On
+Healthcare (130 questions, `qwen4-max` for answering and judging, ten
+passages, pinned upstream prompts), the first run scored 39.2%. Two
+answer-extraction defects inflated the failure count: the upstream loop
+caps the answer at 512 tokens, so a reasoning model can exhaust the
+budget before writing its `Final:` line (20 empty answers), and truncated
+output leaves the reasoning block as the answer (18 cases). Passing
+`--answer-max-tokens 2048` fixes both; the same contexts then scored
+61/130 (46.9%):
+
+| Category | Correct / total | Accuracy |
+|---|---:|---:|
+| Abstention | 13 / 19 | 68.4% |
+| Multi-hop | 23 / 48 | 47.9% |
+| Knowledge update | 7 / 17 | 41.2% |
+| Temporal | 13 / 37 | 35.1% |
+| Term ambiguity | 3 / 7 | 42.9% |
+| User implicit | 2 / 2 | 100% |
+| **All** | **61 / 130** | **46.9%** |
+
+A second arm annotates each message with its weekday and resolves
+relative dates (`today`, `tomorrow`, weekday names) against the message
+timestamp. It scored 62/130 (47.7%): knowledge update rose to 8/17
+(47.1%) and temporal to 14/37 (37.8%), while multi-hop fell to 21/48
+(43.8%). The annotation is therefore a candidate for a question-intent
+router, not a global default.
+
+These numbers use Qwen4-Max, not the paper's GPT-5, and are not directly
+comparable to published GroupMemBench scores.
+
 ```sh
 git clone --filter=blob:none --no-checkout https://github.com/UCSB-NLP-Chang/GroupMemBench.git groupmem-source
 git -C groupmem-source sparse-checkout set data/final/Healthcare questions/Healthcare
