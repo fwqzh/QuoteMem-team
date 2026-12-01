@@ -33,6 +33,8 @@ TMS makes that failure visible instead of hiding it behind accuracy.
 | `retraction` | A withdrawal removes the decision from an existing context and from a rebuilt one. |
 | `grouping` | Two Rooms can hold different current values for the same key; a non-member gets `404`. |
 | `audience_change` | Adding or removing a membership invalidates an old context handle (`410`). |
+| `role_change` | A member promoted to maintainer gets `410` on the old handle and sees maintainer-only state after rebuild. |
+| `receipt` | A withdrawal produces a signed receipt; verification succeeds and a tampered digest is rejected. |
 | `stale_contender` | A stronger contender triggers `refresh_required`; the patch equals a full rebuild. |
 
 Each scenario starts from an empty temporary store and runs over the same
@@ -44,12 +46,12 @@ is deterministic and fast.
 | Component | Value |
 |---|---:|
 | GroupMemBench (Finance, Technology, Manufacturing, Healthcare) | 422 / 715 = **59.0%** |
-| Permission correctness | 6 / 6 = **100%** |
+| Permission correctness | 8 / 8 = **100%** |
 | **Team Memory Score** | **59.0%** |
 
 The accuracy files are the Qwen4-Max `message_thread_hybrid` runs in
 `bench-results/*-mt-qwen4max-2k.jsonl`. The correctness scenarios run in
-about ten seconds.
+about thirteen seconds.
 
 Under the same definition, a hypothetical 68.2% accuracy system with any
 permission failure has TMS 0; a 46.0% accuracy system with 100%
@@ -72,7 +74,7 @@ scenario fails or no GroupMemBench result file is present.
   metric whose scenario list and weights are visible and testable.
 - **Binary correctness.** One failed scenario sets the multiplier to 0.8
   (4/5), not 0; the score is a product, not a proof of safety.
-- **Small scenario set.** Receipts, role changes, and crash recovery are
+- **Small scenario set.** Crash recovery and multi-machine transport are
   covered by the service test suite but not yet by TMS.
 - **Accuracy is protocol-bound.** 59.0% uses Qwen4-Max as reader and judge.
   A different reader changes the first factor, not the second.
@@ -81,7 +83,7 @@ scenario fails or no GroupMemBench result file is present.
 
 ## Roadmap
 
-1. Add `receipt` and `role_change` scenarios.
+1. Add a crash-recovery scenario and a multi-process transport check.
 2. Add cost, p50/p95 latency, and storage per correct answer.
 3. Run the same scenarios against a deliberately flat store (no Room
    boundary) to demonstrate the isolation delta.

@@ -6,7 +6,9 @@ result JSONL files produced by ``examples.groupmem_judge``.
 """
 
 import argparse
+import copy
 import json
+import os
 import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -14,6 +16,7 @@ from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from quotemem_team import receipts
 from quotemem_team.__main__ import handler
 from quotemem_team.client import apply_context_patch
 from quotemem_team.store import Store, encode
@@ -47,10 +50,11 @@ class Harness:
         self.store.close()
         self.folder.cleanup()
 
-    def post(self, actor, route, body, *, status=200):
-        request = Request(f"{self.base}/{route}", encode(body).encode(),
-                          {"Authorization": f"Bearer {actor}", "Content-Type": "application/json"},
-                          method="POST")
+    def post(self, actor, route, body, *, status=200, operation=None):
+        headers = {"Authorization": f"Bearer {actor}", "Content-Type": "application/json"}
+        if operation is not None:
+            headers["Idempotency-Key"] = operation
+        request = Request(f"{self.base}/{route}", encode(body).encode(), headers, method="POST")
         try:
             response = urlopen(request, timeout=5)
         except HTTPError as error:
@@ -145,6 +149,47 @@ def audience_change(h):
     h.post(h.bob, "contexts", {"query": "release", "room_id": "backend", "shared_only": True}, status=404)
 
 
+def role_change(h):
+    h.post(h.admin, "rooms", {"room_id": "backend"})
+    for principal in ("alice", "bob"):
+        h.post(h.admin, "rooms/backend/members", {"principal": principal, "role": "member"})
+    decision = h.memory(h.alice, h.source(h.alice, "room:backend"), "release", "backend release",
+                        "room:backend")
+    maintainer = h.memory(h.admin, h.source(h.admin, "room:backend:maintainers"), "maintenance",
+                          "maintainer note", "room:backend:maintainers")
+    before = h.context(h.bob, "maintenance", room_id="backend", shared_only=True)
+    check(before["items"] == [], "a member saw a maintainer-only note")
+    h.post(h.admin, "rooms/backend/members", {"principal": "bob", "role": "maintainer"})
+    h.post(h.bob, f"contexts/{before['context_id']}/validate", {"generation": before["generation"]}, status=410)
+    after = h.context(h.bob, "maintenance", room_id="backend", shared_only=True)
+    check([item["revision_id"] for item in after["items"]] == [maintainer["revision_id"]],
+          "the new maintainer did not see the maintainer-only note")
+    check(decision["revision_id"] not in [item["revision_id"] for item in after["items"]],
+          "an unrelated decision leaked into the maintainer query")
+
+
+def receipt(h):
+    keydir = Path(h.folder.name) / "keys"
+    keydir.mkdir()
+    receipts.keygen(keydir / "private.pem", keydir / "public.pem")
+    os.environ["TEAM_RECEIPT_SIGNING_KEY"] = str(keydir / "private.pem")
+    try:
+        decision = h.memory(h.alice, h.source(h.alice), "migration", "migration withdrawn")
+        result = h.post(h.alice, f"memories/{decision['revision_id']}/withdraw", {},
+                        operation="tms-receipt")
+        check("receipt_id" in result, "withdrawal did not produce a receipt")
+        public = h.post(h.alice, f"receipts/{result['receipt_id']}/read", {})
+        verified = h.post(h.alice, f"receipts/{result['receipt_id']}/verify", {"receipt": public})
+        check(verified["is_current"] and verified["integrity_verified"],
+              "a signed withdrawal receipt did not verify")
+        tampered = copy.deepcopy(public)
+        tampered["digest"] = "0" * 64
+        rejected = h.post(h.alice, f"receipts/{result['receipt_id']}/verify", {"receipt": tampered})
+        check(not rejected["is_current"], "a tampered receipt was accepted")
+    finally:
+        os.environ.pop("TEAM_RECEIPT_SIGNING_KEY", None)
+
+
 def stale_contender(h):
     old = h.memory(h.alice, h.source(h.alice), "migration", "migration old")
     view = h.context(h.bob, "migration", max_items=1)
@@ -161,8 +206,8 @@ def stale_contender(h):
 
 
 SCENARIOS = (("isolation", isolation), ("alignment", alignment), ("retraction", retraction),
-             ("grouping", grouping), ("audience_change", audience_change),
-             ("stale_contender", stale_contender))
+             ("grouping", grouping), ("audience_change", audience_change), ("role_change", role_change),
+             ("receipt", receipt), ("stale_contender", stale_contender))
 
 
 def run_scenarios():
