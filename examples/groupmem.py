@@ -6,14 +6,16 @@ import html
 import json
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import perf_counter
+from time import perf_counter, sleep
 
 import httpx
 from quotemem.bench.evaluation import score_answer_alternatives
+from quotemem.core.inference import default_retry_policy
 from quotemem.providers.adapters import JsonTransport
 
 from examples.aml_single import answer_questions, write_json
@@ -131,28 +133,34 @@ def rerank(transport, query, passages):
         "model": "qwen3.7-text-rerank",
         "input": {"query": query, "documents": passages},
         "parameters": {"top_n": 10, "return_documents": False},
-    }, 10000, semantic.default_retry_policy())
+    }, 10000, default_retry_policy())
     order = [row["index"] for row in response["output"]["results"]]
     if len(order) != 10 or len(set(order)) != 10 or any(type(i) is not int or i not in range(len(passages)) for i in order):
         raise ValueError("Malformed GroupMemBench reranker response")
     return [passages[i] for i in order]
 
 
-def run_arm(args, store, cases, tokens, embed, reranker=None):
+def retrieve_contexts(store, cases, tokens, embed, *, limit):
     contexts = {}
     for case in cases:
         body = {"room_id": ROOM, "query": case.query, "shared_only": True,
-                "max_items": 30 if reranker else 10, "budget_bytes": 65536}
+                "max_items": limit, "budget_bytes": 65536}
         authorization = tokens[case.asker]
-        vector = semantic.query_vector(store, WORKSPACE, authorization, body, embed) if embed else None
-        if embed and vector is None:
-            raise RuntimeError(f"Semantic recall unavailable for {case.case_id}")
+        vector = None
+        if embed:
+            for delay in (0, 1, 2, 4):
+                if delay:
+                    sleep(delay)
+                vector = semantic.query_vector(store, WORKSPACE, authorization, body, embed)
+                if vector is not None:
+                    break
+            if vector is None:
+                raise RuntimeError(f"Semantic recall unavailable for {case.case_id}")
         with store.transaction(write=True) as db:
             reader = store.authenticate(db, WORKSPACE, authorization)
             view = store.build(db, reader, body, semantic_query=vector)
-        passages = [f"{item['source']}\n{item['assertion']}" for item in view["items"]]
-        contexts[case.case_id] = rerank(reranker, case.query, passages) if reranker else passages
-    return score_contexts(args, cases, contexts)
+        contexts[case.case_id] = [f"{item['source']}\n{item['assertion']}" for item in view["items"]]
+    return contexts
 
 
 def score_contexts(args, cases, contexts):
@@ -175,22 +183,27 @@ def run_bm25(args, cases, transcripts):
     def tokenize(value):
         return re.findall(r"[a-z0-9_]+", value.lower())
 
-    messages = [(channel, message, html.unescape(message["content"]).strip())
-                for channel, group in sorted(transcripts.items())
-                for message in sorted(group, key=lambda entry: (entry["timestamp"], entry["msg_node"]))]
-    index = BM25Okapi([tokenize(content) for _, _, content in messages])
+    documents = []
+    if args.bm25_unit == "chunk":
+        for channel, group in transcripts.items():
+            for messages in ordered_groups(group, threaded=args.threaded):
+                documents.extend((text, f"{source}\n{text}") for source, text in chunks(channel, messages))
+    else:
+        for channel, group in sorted(transcripts.items()):
+            for entry in sorted(group, key=lambda item: (item["timestamp"], item["msg_node"])):
+                content = html.unescape(entry["content"]).strip()
+                metadata = {"user": entry["author"], "channel": channel,
+                            **{name: entry.get(name) for name in (
+                                "role", "phase_name", "topic", "timestamp", "reply_to", "msg_node",
+                            )}}
+                header = " / ".join(f"{name}={value}" for name, value in metadata.items() if value)
+                documents.append((content, f"[{header}]\n{content}"))
+    index = BM25Okapi([tokenize(content) for content, _ in documents])
     contexts = {}
     for case in cases:
         scores = index.get_scores(tokenize(f"{case.asker} {case.query.partition(': ')[2]}"))
         indices = sorted(range(len(scores)), key=scores.__getitem__, reverse=True)[:10]
-        passages = []
-        for position in indices:
-            channel, entry, content = messages[position]
-            metadata = {"user": entry["author"], "channel": channel,
-                        **{name: entry.get(name) for name in ("role", "phase_name", "topic", "timestamp", "reply_to", "msg_node")}}
-            header = " / ".join(f"{name}={value}" for name, value in metadata.items() if value)
-            passages.append(f"[{header}]\n{content}")
-        contexts[case.case_id] = passages
+        contexts[case.case_id] = [documents[position][1] for position in indices]
     return score_contexts(args, cases, contexts)
 
 
@@ -208,6 +221,8 @@ def main():
     parser.add_argument("--threaded", action="store_true", help="Keep replies together during ingestion")
     parser.add_argument("--rerank", action="store_true", help="Also evaluate the hosted Model Studio reranker")
     parser.add_argument("--bm25-only", action="store_true", help="Use GroupMemBench's message-level lexical baseline")
+    parser.add_argument("--bm25-unit", choices=("message", "chunk"), default="message",
+                        help="Match upstream messages or Team's ingestion units for the BM25 control")
     args = parser.parse_args()
     if args.per_type < 0:
         parser.error("--per-type must be nonnegative")
@@ -220,10 +235,11 @@ def main():
               "source_messages": sum(map(len, transcripts.values())), "answer_model": args.answer_model,
               "metric": "local_answer_token_f1_with_abstention_alternative"}
     if args.bm25_only:
-        result["upstream_bm25"] = run_bm25(args, cases, transcripts)
+        arm = "upstream_bm25" if args.bm25_unit == "message" else "chunk_bm25"
+        result[arm] = run_bm25(args, cases, transcripts)
         write_json(args.output, result)
-        print(f"Message-level BM25 F1 {result['upstream_bm25']['mean_f1']:.3f}", flush=True)
-        return int(result["upstream_bm25"]["answers"] != len(cases))
+        print(f"BM25 {args.bm25_unit} F1 {result[arm]['mean_f1']:.3f}", flush=True)
+        return int(result[arm]["answers"] != len(cases))
     with ExitStack() as stack:
         directory = args.state_dir or Path(stack.enter_context(TemporaryDirectory(prefix="team-groupmem-")))
         directory.mkdir(parents=True, exist_ok=True)
@@ -253,7 +269,8 @@ def main():
         print(f"GroupMemBench {args.domain}: {len(transcripts)} channels, {records} chunks, "
               f"{len(cases)} questions from {len(tokens)} reader accounts", flush=True)
         result.update(threaded=args.threaded, chunks=records)
-        result["keywords"] = run_arm(args, store, cases, tokens, None)
+        keyword_contexts = retrieve_contexts(store, cases, tokens, None, limit=10)
+        result["keywords"] = score_contexts(args, cases, keyword_contexts)
         print(f"Keyword F1 {result['keywords']['mean_f1']:.3f}", flush=True)
         if args.semantic:
             embed = stack.enter_context(semantic.open_embedder())
@@ -265,7 +282,8 @@ def main():
             print(f"Indexed {index['indexed']} chunks in {result['embedding_index_seconds']:.1f} s", flush=True)
             if index["indexed"] != records:
                 raise RuntimeError("The semantic index has incomplete coverage")
-            result["hybrid"] = run_arm(args, store, cases, tokens, embed)
+            candidates = retrieve_contexts(store, cases, tokens, embed, limit=30 if args.rerank else 10)
+            result["hybrid"] = score_contexts(args, cases, {case: passages[:10] for case, passages in candidates.items()})
             print(f"Hybrid F1 {result['hybrid']['mean_f1']:.3f}", flush=True)
             if args.rerank:
                 key = os.environ.get("GROUPMEM_RERANK_API_KEY", "").strip()
@@ -273,7 +291,10 @@ def main():
                     raise ValueError("Set GROUPMEM_RERANK_API_KEY for the hosted reranking arm")
                 client = stack.enter_context(httpx.Client(follow_redirects=False))
                 reranker = JsonTransport(client, semantic.MODEL_STUDIO, key)
-                result["reranked"] = run_arm(args, store, cases, tokens, embed, reranker=reranker)
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    ranks = pool.map(lambda case: rerank(reranker, case.query, candidates[case.case_id]), cases)
+                    reranked = {case.case_id: passages for case, passages in zip(cases, ranks, strict=True)}
+                result["reranked"] = score_contexts(args, cases, reranked)
                 print(f"Reranked F1 {result['reranked']['mean_f1']:.3f}", flush=True)
     write_json(args.output, result)
     return int(any(result[arm]["answers"] != len(cases)

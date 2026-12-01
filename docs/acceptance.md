@@ -230,6 +230,21 @@ chunks. Six readers asked 22 questions. With `qwen-flash`, keyword recall
 scored 0.2455 F1 and hybrid recall scored 0.2703 F1. Each arm answered all
 22 questions with 2 exact matches.
 
+The full Healthcare run covered 130/130 questions. All rows use
+`qwen-flash` and the same local token F1 scorer.
+
+| Retrieval | F1 | Exact matches |
+|---|---:|---:|
+| Published BM25 retrieval, ten individual messages | 0.2853 | 22 / 130 |
+| Team keyword, ten chronological chunks | 0.3446 | 18 / 130 |
+| Team hybrid, ten chronological chunks | 0.3573 | 21 / 130 |
+| Team hybrid, ten reply-aware chunks | 0.3688 | 18 / 130 |
+| Team hybrid plus hosted reranking, ten chronological chunks | 0.3770 | 22 / 130 |
+
+The published GroupMemBench paper measures binary accuracy across four
+domains with GPT-5 as answer model and judge. The local comparison uses
+one domain and reports token overlap. See the [paper](https://arxiv.org/abs/2605.14498).
+
 ```sh
 git clone --filter=blob:none --no-checkout https://github.com/UCSB-NLP-Chang/GroupMemBench.git groupmem-source
 git -C groupmem-source sparse-checkout set data/final/Healthcare questions/Healthcare
@@ -245,6 +260,10 @@ replies at ingestion. Pass `--rerank` with `GROUPMEM_RERANK_API_KEY` to
 also measure a hosted reranker over up to 30 authorized candidates. The
 result file includes each question and score. Use `--state-dir` to
 keep an isolated index and resume after provider rate limits.
+
+To run the published BM25 retrieval method with the same local scoring,
+install `rank-bm25==0.2.2` and pass `--bm25-only`. Add
+`--bm25-unit chunk` to give the BM25 control the same chunks as Team.
 
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.

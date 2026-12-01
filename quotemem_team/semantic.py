@@ -8,13 +8,6 @@ from dataclasses import dataclass
 from struct import Struct
 from time import sleep
 
-import httpx
-import numpy as np
-from quotemem.core.inference import RetryPolicyV1, default_retry_policy
-from quotemem.providers.adapters import JsonTransport, ModelStudioEmbedding, ProviderError
-from quotemem.providers.config import ProviderConfig
-from quotemem.providers.contracts import EmbeddingRequest
-
 from . import rooms
 
 
@@ -41,10 +34,6 @@ STOP_WORDS = frozenset(
     "my of on or she he that the their them then there these they this those to up was were what when where "
     "which who why will with would you your".split()
 )
-QUERY_RETRY = RetryPolicyV1(max_attempts=1, initial_backoff_ms=0, max_backoff_ms=0,
-                            multiplier=1.0, jitter_mode="none", retryable_error_classes=[])
-
-
 @dataclass(frozen=True)
 class Query:
     vector: bytes
@@ -52,6 +41,8 @@ class Query:
 
 
 def native_vectors(transport, texts, *, query, timeout_ms, retry):
+    from quotemem.providers.adapters import ProviderError
+
     payload = {
         "model": EMBEDDING_MODEL,
         "input": {"texts": texts},
@@ -75,6 +66,14 @@ def open_embedder():
     if not key:
         yield None
         return
+    import httpx
+    from quotemem.core.inference import RetryPolicyV1, default_retry_policy
+    from quotemem.providers.adapters import JsonTransport, ModelStudioEmbedding, ProviderError
+    from quotemem.providers.config import ProviderConfig
+    from quotemem.providers.contracts import EmbeddingRequest
+
+    query_retry = RetryPolicyV1(max_attempts=1, initial_backoff_ms=0, max_backoff_ms=0,
+                                multiplier=1.0, jitter_mode="none", retryable_error_classes=[])
     endpoint = os.environ.get("TEAM_SEMANTIC_EMBED_URL", ProviderConfig().model_studio_base_url)
     try:
         url = ProviderConfig(model_studio_base_url=endpoint).model_studio_base_url
@@ -88,7 +87,7 @@ def open_embedder():
         def embed(texts, *, query=False, space=None):
             # Leave room for authority checks before the DSH context request expires.
             timeout = 1500 if query else 30000
-            retry = QUERY_RETRY if query else default_retry_policy()
+            retry = query_retry if query else default_retry_policy()
             if native is not None and space != COMPATIBLE:
                 values = native_vectors(native, texts, query=query, timeout_ms=timeout, retry=retry)
             else:
@@ -117,6 +116,8 @@ def open_embedder():
 
 
 def query_vector(store, workspace, authorization, body, embed):
+    from quotemem.providers.adapters import ProviderError
+
     from .store import text
 
     room = rooms.room_id(body["room_id"])
@@ -153,6 +154,8 @@ def eligible(db, workspace, room):
 
 
 def index_room(store, workspace, room, embed, *, workers=INDEX_WORKERS):
+    from quotemem.providers.adapters import ProviderError
+
     from .store import Problem
 
     room = rooms.room_id(room)
@@ -211,6 +214,8 @@ def index_room(store, workspace, room, embed, *, workers=INDEX_WORKERS):
 
 
 def combined_order(lexical, rows, query):
+    import numpy as np
+
     normalized = np.frombuffer(query.vector, dtype="<f4")
     lexical_weight = 0.15 if query.space == ASYMMETRIC else 0.25
     candidates = {row["revision_id"]: (-rank[0], 0.0, row) for rank, row in lexical}

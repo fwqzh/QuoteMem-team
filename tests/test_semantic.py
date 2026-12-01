@@ -185,7 +185,7 @@ class ModelStudioVectorsTest(unittest.TestCase):
         client = httpx.Client(transport=httpx.MockTransport(provider))
         with patch.dict("os.environ", {"TEAM_SEMANTIC_EMBED_KEY": "fixture",
                                        "TEAM_SEMANTIC_EMBED_URL": semantic.MODEL_STUDIO + "/compatible-mode/v1"}):
-            with patch.object(semantic.httpx, "Client", return_value=client), semantic.open_embedder() as embed:
+            with patch("httpx.Client", return_value=client), semantic.open_embedder() as embed:
                 self.assertEqual(embed.space, semantic.ASYMMETRIC)
                 first, second = embed(["first", "second"])
                 query, = embed(["Which record?"], query=True)

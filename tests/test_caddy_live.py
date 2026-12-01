@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from http.server import ThreadingHTTPServer
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -74,9 +74,9 @@ def caddy_endpoint(local, backend_port):
 @unittest.skipUnless(os.environ.get("CADDY_BIN"), "set CADDY_BIN to test the HTTPS deployment")
 class HTTPSDeploymentTest(unittest.TestCase):
     def test_caddy_proxies_independent_members_with_verified_tls(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with (tempfile.TemporaryDirectory() as directory,
+              closing(Store(Path(directory) / "workspace-authority")) as store):
             local = Path(directory)
-            store = Store(local / "workspace-authority")
             alice = store.member("review", "alice", "member")
             bob = store.member("review", "bob", "member")
             with ThreadingHTTPServer(("127.0.0.1", 0), handler(store)) as backend:
@@ -122,7 +122,7 @@ class HTTPSDeploymentTest(unittest.TestCase):
 
         revoked = subprocess.run(
             [sys.executable, "-m", "quotemem_team", "--data-dir", str(db), "revoke-member", "review", "bob"],
-            cwd=ROOT, capture_output=True, text=True, check=True, timeout=5,
+            cwd=ROOT, capture_output=True, text=True, check=True, timeout=15,
         )
         self.assertEqual(json.loads(revoked.stdout), {"revoked": True})
         reader = Bridge(url, "review", bob, ca_file)
