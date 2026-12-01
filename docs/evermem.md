@@ -159,6 +159,20 @@ answer synthesis for OE, temporal normalization, and multi-hop decomposition
 questions was 19/20 with and without the pass, so it did not separate; a
 larger, category-balanced OE experiment is needed.
 
+## Reader-side temporal annotation (ready, pending API)
+
+The error analysis shows TP has gold evidence for 60/60 questions but only
+20 correct, so the remaining temporal gap is reasoning, not retrieval. The
+official adapter now annotates `_TP_` passages before returning them: each
+message gets its weekday and relative expressions (`today`, `tomorrow`,
+weekday names) are resolved against the message timestamp. The helper is
+unit-tested for both `T`-separated and space-separated EverMemBench
+timestamps. It is enabled by `annotate_dates: true` in `quotemem.yaml`.
+
+This change has **not been benchmarked**: the Bailian account returned
+`Arrearage` before the next official run. It is ready for the next TP
+experiment once the key is restored.
+
 ## What this says
 
 - Team Room hybrid recall transfers to a second, independently authored

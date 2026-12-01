@@ -10,7 +10,9 @@ is a template: copy it into the EverMemBench checkout and register it there.
   `examples/evermem_retrieval.py`.
 - `search()` reads the same authoritative store directly: it embeds the
   query, builds an authorized context from the Room, and returns the ten
-  passages plus a formatted context string.
+  passages plus a formatted context string. For temporal (`_TP_`) questions it
+  annotates message weekdays and resolves relative dates before returning the
+  context; set `annotate_dates: false` to disable this.
 - Answer and judge stay inside EverMemBench, so its official prompts and
   metric logic are used unchanged.
 

@@ -40,6 +40,9 @@ class QuotememAdapter(BaseAdapter):
     async def search(self, query: str, user_id: str, top_k: int = 10, question_id=None, **kwargs) -> SearchResult:
         start = time.perf_counter()
         memories = await asyncio.to_thread(self._search, query, top_k)
+        if self.config.get("annotate_dates", True) and question_id and "_TP_" in str(question_id):
+            from examples.groupmem import annotate_dates
+            memories = [annotate_dates(memory) for memory in memories]
         return SearchResult(question_id=question_id or query, query=query,
                             retrieved_memories=memories, context="\n\n".join(memories),
                             search_duration_ms=(time.perf_counter() - start) * 1000)

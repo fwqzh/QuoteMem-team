@@ -268,7 +268,7 @@ def annotate_dates(passage):
     """Add the weekday and resolved relative dates to timestamped message lines."""
     lines = []
     for line in passage.splitlines():
-        match = re.match(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})\s+(.*)$", line)
+        match = re.match(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})\s+(.*)$", line)
         if match is None:
             lines.append(line)
             continue
@@ -286,7 +286,7 @@ def annotate_dates(passage):
 
         body = re.sub(r"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day|sday|nesday|rsday|urday)?\b", resolve, body,
                       flags=re.IGNORECASE)
-        lines.append(f"{match.group(1)}T{match.group(2)} [{WEEKDAYS[day.weekday()]}] {body}")
+        lines.append(f"{match.group(1)}{line[len(match.group(1))]}{match.group(2)} [{WEEKDAYS[day.weekday()]}] {body}")
     return "\n".join(lines)
 
 

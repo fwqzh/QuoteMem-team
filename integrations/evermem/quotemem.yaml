@@ -4,3 +4,4 @@ state_dir: /path/to/QuoteMem-team/bench-state/evermem-01
 workspace: evermem
 room: evermem
 top_k: 10
+annotate_dates: true

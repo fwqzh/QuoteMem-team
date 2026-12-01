@@ -51,6 +51,12 @@ class BenchmarkProtocolTest(unittest.TestCase):
         self.assertIn("Thursday (2025-07-31)", annotated)
         self.assertIn("tomorrow (2025-08-01)", annotated)
 
+    def test_date_annotation_accepts_evermembench_space_timestamps(self):
+        passage = "2025-10-22 14:15:00 A: ship by Thursday"
+        annotated = annotate_dates(passage)
+        self.assertIn("2025-10-22 14:15:00 [Wed]", annotated)
+        self.assertIn("Thursday (2025-10-23)", annotated)
+
     def test_truncated_turn_is_not_counted_as_visible_evidence(self):
         sessions = [SimpleNamespace(session_id="source", source_date="2026/12/01", messages=[
             SimpleNamespace(role="user", content="short", message_id="first"),
