@@ -10,9 +10,11 @@ import copy
 import json
 import os
 import select
+import statistics
 import subprocess
 import sys
 import threading
+import time
 from http.client import RemoteDisconnected
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -304,6 +306,44 @@ def read_accuracy(results_dir):
             "accuracy": correct / total if total else None, "domains": domains}
 
 
+def percentile(values, percent):
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, round((percent / 100) * (len(ordered) - 1)))]
+
+
+def latency_report(samples=40):
+    """Measure local HTTP context build and unchanged validate latency."""
+    h = Harness()
+    try:
+        h.post(h.admin, "rooms", {"room_id": "latency"})
+        for principal in ("alice", "bob"):
+            h.post(h.admin, "rooms/latency/members", {"principal": principal, "role": "member"})
+        with h.store.transaction(write=True) as db:
+            actor = h.store.authenticate(db, "project", f"Bearer {h.alice}")
+            for index in range(200):
+                evidence = h.store.evidence(db, actor, {
+                    "quote": f"latency memory {index}", "source": f"lat:{index}",
+                    "scope": "room:latency", "evidence_mode": "quote"})
+                h.store.publish(db, actor, {
+                    "key": f"lat-{index}", "assertion": f"latency memory {index} migration",
+                    "evidence_id": evidence["evidence_id"], "scope": "room:latency"})
+        builds, validates = [], []
+        for _ in range(samples):
+            start = time.perf_counter()
+            view = h.context(h.bob, "migration", room_id="latency", shared_only=True, max_items=5)
+            builds.append((time.perf_counter() - start) * 1000)
+            start = time.perf_counter()
+            h.post(h.bob, f"contexts/{view['context_id']}/validate", {"generation": view["generation"]})
+            validates.append((time.perf_counter() - start) * 1000)
+        return {"samples": samples, "memories": 200,
+                "build_p50_ms": round(statistics.median(builds), 3),
+                "build_p95_ms": round(percentile(builds, 95), 3),
+                "validate_p50_ms": round(statistics.median(validates), 3),
+                "validate_p95_ms": round(percentile(validates, 95), 3)}
+    finally:
+        h.close()
+
+
 def team_memory_score(accuracy, correctness):
     if accuracy is None or correctness is None:
         return None
@@ -320,10 +360,12 @@ def main():
     correctness = passed / len(scenarios)
     groupmem = read_accuracy(args.results)
     score = team_memory_score(groupmem["accuracy"], correctness)
+    latency = latency_report()
     report = {"definition": "GroupMemBench accuracy * permission correctness",
               "groupmem": groupmem,
               "correctness": {"passed": passed, "total": len(scenarios), "rate": correctness,
                               "scenarios": scenarios},
+              "latency": latency,
               "team_memory_score": score}
     print("| Scenario | Result | Detail |")
     print("|---|---|---|")
@@ -335,6 +377,8 @@ def main():
     else:
         print(f"GroupMemBench: {groupmem['correct']}/{groupmem['total']} = {groupmem['accuracy']:.1%}")
     print(f"Correctness: {passed}/{len(scenarios)} = {correctness:.0%}")
+    print(f"Latency: build p50 {latency['build_p50_ms']} ms / p95 {latency['build_p95_ms']} ms; "
+          f"validate p50 {latency['validate_p50_ms']} ms / p95 {latency['validate_p95_ms']} ms")
     print(f"Team Memory Score: {score:.1%}" if score is not None else "Team Memory Score: unavailable")
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)

@@ -50,10 +50,12 @@ is deterministic and fast.
 | GroupMemBench (Finance, Technology, Manufacturing, Healthcare) | 422 / 715 = **59.0%** |
 | Permission correctness | 10 / 10 = **100%** |
 | **Team Memory Score** | **59.0%** |
+| Context build p50 / p95 (200 memories, 40 samples) | **3.2 / 3.5 ms** |
+| Unchanged validate p50 / p95 | **1.1 / 1.2 ms** |
 
 The accuracy files are the Qwen4-Max `message_thread_hybrid` runs in
 `bench-results/*-mt-qwen4max-2k.jsonl`. The correctness scenarios run in
-about eighteen seconds.
+about twenty seconds; latency adds a short local measurement.
 
 Under the same definition, a hypothetical 68.2% accuracy system with any
 permission failure has TMS 0; a 46.0% accuracy system with 100%
@@ -80,13 +82,14 @@ scenario fails or no GroupMemBench result file is present.
   covered by the service test suite but not yet by TMS.
 - **Accuracy is protocol-bound.** 59.0% uses Qwen4-Max as reader and judge.
   A different reader changes the first factor, not the second.
-- **No cost or latency.** The score ignores ingestion cost, query latency,
-  and storage. Those belong in the next version.
+- **No cost or storage.** The score ignores ingestion cost and storage. Local
+  context latency is reported separately and is not part of the product
+  score.
 
 ## Roadmap
 
 1. Add a multi-process transport check against a second physical machine.
-2. Add cost, p50/p95 latency, and storage per correct answer.
+2. Add ingestion cost and storage per correct answer.
 3. Run the same scenarios against a deliberately flat store (no Room
    boundary) to demonstrate the isolation delta.
 4. Keep GroupMemBench and TMS separate in the report; never present the

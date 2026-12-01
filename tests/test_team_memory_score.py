@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from examples.team_memory_score import read_accuracy, run_scenarios, team_memory_score
+from examples.team_memory_score import latency_report, read_accuracy, run_scenarios, team_memory_score
 
 
 class TeamMemoryScoreTest(unittest.TestCase):
@@ -31,6 +31,14 @@ class TeamMemoryScoreTest(unittest.TestCase):
         self.assertEqual(report["total"], 4)
         self.assertAlmostEqual(report["accuracy"], 0.5)
         self.assertEqual(report["domains"]["healthcare"], {"correct": 2, "total": 3})
+
+    def test_latency_report_is_positive(self):
+        report = latency_report(samples=5)
+        self.assertEqual(report["samples"], 5)
+        self.assertEqual(report["memories"], 200)
+        self.assertGreater(report["build_p50_ms"], 0)
+        self.assertGreaterEqual(report["build_p95_ms"], report["build_p50_ms"])
+        self.assertGreater(report["validate_p50_ms"], 0)
 
     def test_score_is_accuracy_times_correctness(self):
         self.assertAlmostEqual(team_memory_score(0.59, 1.0), 0.59)
