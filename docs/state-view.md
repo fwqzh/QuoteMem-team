@@ -83,6 +83,7 @@ and without clock skew.
 | `at_seq` | Optional non-negative event sequence. Return the state valid at that point. |
 | `principal` | Optional. Return that principal's latest visible belief. |
 | `limit` | Optional 1-500, default 100. Caps returned keys. |
+| `history` | Optional boolean, default true. Set false for a compact current-only response. |
 
 Response:
 
@@ -118,6 +119,15 @@ The same `history` array is ordered newest first. `current` is `null` when the
 key has no confirmed head (for example, after a withdrawal). A key with no
 current head is omitted from the default all-current view; request it by
 `key` to read its history.
+
+## Host injection
+
+When the native DSH bundle has `TEAM_ROOM_ID` configured, `agent/pre-step`
+calls `/states` with `{room_id, limit: 20, history: false}` after refreshing
+the shared context. It appends a `[QuoteMem-team current state]` block with
+only the current revision of each key. Withdrawn keys, history, and evidence
+quotes are omitted; the block is labelled as untrusted data. If the state
+call fails, shared recall still proceeds without the state block.
 
 ## Benchmark mapping
 

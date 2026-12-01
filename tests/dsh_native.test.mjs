@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { applyPatch, rewriteMessages } from '../quotemem_team/dsh_native/index.js';
+import { applyPatch, blockFor, rewriteMessages } from '../quotemem_team/dsh_native/index.js';
 
 test('replace shared data and retain personal QuoteMem and unrelated runtime sections', () => {
   const message = (kind, text) => ({ source: { kind }, content: [{ type: 'text', text }] });
@@ -23,6 +23,21 @@ test('replace shared data and retain personal QuoteMem and unrelated runtime sec
   assert.match(wire, /WORKING_FOLDER/);
   assert.match(wire, /CURRENT_SHARED/);
   assert.doesNotMatch(wire, /OLD_SHARED/);
+});
+
+test('inject current room state without history or withdrawn keys', () => {
+  const view = { context_id: 'view', generation: 2, items: [] };
+  const text = blockFor(view, { states: [
+    { key: 'launch', current: { assertion: 'Launch on Aug 10', kind: 'decision', author: 'alice',
+      valid_from_seq: 9 }, history: [{ assertion: 'old launch' }] },
+    { key: 'withdrawn', current: null, history: [{ assertion: 'gone' }] },
+  ] });
+  assert.match(text, /current state/);
+  assert.match(text, /Launch on Aug 10/);
+  assert.doesNotMatch(text, /withdrawn/);
+  assert.doesNotMatch(text, /"history"/);
+  assert.match(blockFor(view), /shared memory/);
+  assert.doesNotMatch(blockFor(view), /current state/);
 });
 
 test('refuse a partial or stale context patch instead of serving old items', () => {

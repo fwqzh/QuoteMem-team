@@ -363,6 +363,9 @@ class Store:
         limit = body.get("limit", 100)
         if type(limit) is not int or not 1 <= limit <= 500:
             raise Problem(422, "invalid_limit")
+        include_history = body.get("history", True)
+        if type(include_history) is not bool:
+            raise Problem(422, "invalid_history_flag")
         scope = f"room:{room}"
         arguments = {**scoped(actor), "scope": scope}
         key_filter = ""
@@ -438,7 +441,10 @@ class Store:
                     if valid else None
             else:
                 current = next((item for item in history if item["current"]), None)
-            result.append({"key": state_key, "current": current, "history": history})
+            entry = {"key": state_key, "current": current}
+            if include_history:
+                entry["history"] = history
+            result.append(entry)
         return {"room_id": room, "at_seq": at, "principal": principal, "states": result[:limit]}
 
     @staticmethod

@@ -252,7 +252,7 @@ their own connection values for the explicit MCP bundle.
 
 | Host | Access |
 | --- | --- |
-| DeepSeek Harness with the native bundle | Room intake, draft preview, request-time shared recall and an author panel |
+| DeepSeek Harness with the native bundle | Room intake, draft preview, request-time shared recall and current Room state, plus an author panel |
 | DeepSeek Harness with the MCP bundle | Explicit tools for listing your rooms, recall, proposing, confirmation and withdrawal |
 | Codex and other MCP clients | Explicit tools through the stdio bridge |
 | Pi extension | Room intake and request-time refresh for a configured selector |
@@ -271,8 +271,9 @@ proposal. `memory_confirm` guides the author to confirm that exact revision in
 the panel for legacy proposals. Rooms with a configured policy use
 `memory_room_intake`. `memory_context` runs an explicit lookup.
 
-The native integration selects shared memory from the latest user request and
-refreshes its own block before the provider call. It keeps the personal
+The native integration selects shared memory from the latest user request,
+refreshes its own block before the provider call, and appends the Room's
+current state when `TEAM_ROOM_ID` is configured. It keeps the personal
 QuoteMem message source intact. The author panel shows which context responses
 included a version. A delivery record tracks the server response, and an
 earlier reply can still contain material that was available when it was made.
