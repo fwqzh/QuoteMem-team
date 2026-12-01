@@ -418,10 +418,12 @@ class Store:
         for state_key, history in sorted(grouped.items()):
             history.sort(key=lambda item: (item["valid_from_seq"] or 0, item["revision_id"]), reverse=True)
             if principal is not None:
-                authored = [item for item in history if item["author"] == principal]
+                authored = [item for item in history
+                            if item["author"] == principal and item["state"] == "confirmed"]
                 current = authored[0] if authored else None
             elif at is not None:
-                valid = [item for item in history if (item["valid_from_seq"] or 0) <= at
+                valid = [item for item in history if item["state"] == "confirmed"
+                         and (item["valid_from_seq"] or 0) <= at
                          and (item["valid_to_seq"] is None or item["valid_to_seq"] > at)]
                 current = max(valid, key=lambda item: (item["valid_from_seq"] or 0, item["revision_id"])) \
                     if valid else None
