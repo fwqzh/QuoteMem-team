@@ -190,6 +190,16 @@ def receipt(h):
         os.environ.pop("TEAM_RECEIPT_SIGNING_KEY", None)
 
 
+def idempotent_retry(h):
+    source = h.source(h.alice)
+    body = {"key": "retry", "assertion": "retry once", "scope": "team",
+            "evidence_id": source, "allow_declared": True}
+    first = h.post(h.alice, "memories", body, operation="tms-retry")
+    again = h.post(h.alice, "memories", body, operation="tms-retry")
+    check(first["revision_id"] == again["revision_id"], "a retried write created a second revision")
+    h.post(h.alice, "memories", {**body, "assertion": "different"}, operation="tms-retry", status=409)
+
+
 def stale_contender(h):
     old = h.memory(h.alice, h.source(h.alice), "migration", "migration old")
     view = h.context(h.bob, "migration", max_items=1)
@@ -207,7 +217,8 @@ def stale_contender(h):
 
 SCENARIOS = (("isolation", isolation), ("alignment", alignment), ("retraction", retraction),
              ("grouping", grouping), ("audience_change", audience_change), ("role_change", role_change),
-             ("receipt", receipt), ("stale_contender", stale_contender))
+             ("receipt", receipt), ("idempotent_retry", idempotent_retry),
+             ("stale_contender", stale_contender))
 
 
 def run_scenarios():
