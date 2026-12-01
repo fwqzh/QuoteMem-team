@@ -1,0 +1,39 @@
+# Benchmark coverage
+
+The project tracks mainstream memory benchmarks and one team-memory
+correctness suite. Results are kept separate because their readers, judges,
+and scales differ.
+
+| Benchmark | Scope | Current result | Status |
+|---|---|---|---|
+| [GroupMemBench](https://arxiv.org/abs/2605.14498) | 4 domains, 715 questions, multi-party | 422/715 = **59.0%** binary accuracy (Qwen4-Max reader+judge) | run |
+| Team Memory Score | 10 permission/correctness scenarios | **59.0**, 10/10 scenarios | run |
+| [LongMemEval-S](https://arxiv.org/abs/2410.10813) | 500 questions, single-user, long sessions | 92.77% all-session@10; 436/470; token F1 0.2607 | run (retrieval + reader) |
+| [LoCoMo](https://arxiv.org/abs/2402.17753) conv-26 | 138 questions, single-user | 0.3100 token F1; 4 exact | run |
+| [EverMemBench](https://arxiv.org/abs/2602.01313) | 2,400 QA, multi-party, 1M+ tokens | — | candidate; code public, dataset fetch blocked in this environment |
+| [CoMemBench](https://arxiv.org/abs/2609.32192) | 800 workflows, typed handoffs and isolation | — | aligns with TMS, but execution-heavy (Toolathlon/SWE-bench/Lean) |
+
+## How to read this
+
+- **GroupMemBench** is the accuracy benchmark. The published strongest
+  baseline is 46.0% with GPT-5; a later system reports 68.2% under a
+  different reader and judge. The 59.0% here uses Qwen4-Max for both roles
+  and is not directly comparable to either.
+- **Team Memory Score** is the permission/correctness half. It is a project
+  metric, not an external leaderboard.
+- **LongMemEval and LoCoMo** are single-user recall benchmarks. They are
+  useful diagnostics, not the team-memory target.
+- **EverMemBench** is the closest public multi-party benchmark after
+  GroupMemBench: 2,400 QA pairs over one-million-token, multi-group
+  conversations with role-conditioned personas and evolving decisions. The
+  next integration step is an adapter for its Add/Search/Answer/Evaluate
+  pipeline once the dataset is reachable.
+- **CoMemBench** measures task-conditioned memory boundaries. Its isolation
+  challenge and verified handoff metrics overlap with TMS, but running it
+  requires executing real tool, repository, and Lean workflows.
+
+## Reproduction
+
+GroupMemBench and TMS commands are in
+[acceptance.md](acceptance.md) and [team-memory-score.md](team-memory-score.md).
+Results are generated into `bench-results/`, which is not committed.
