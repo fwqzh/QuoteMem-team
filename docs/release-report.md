@@ -14,7 +14,7 @@ signed receipts, and a read-only State View with logical validity intervals.
 | GroupMemBench, 4 domains, 715 questions | **59.0%** (422/715) | Qwen4-Max reader/judge, ten passages |
 | EverMemBench retrieval, 2,400 questions | **24.95%** recall@10 vs BM25 19.82% | same 4-message chunks, ten passages |
 | EverMemBench QA, custom protocol, 2,400 questions | **71.4%** (1,713/2,400) | Qwen4-Max, custom prompt, ten passages |
-| EverMemBench QA, official pipeline, topic 01 | **68.0%** (332/488) | official Add/Search/Answer/Evaluate, Qwen4-Max |
+| EverMemBench QA, official pipeline, topics 01–02 | **70.5%** (676/959) | official Add/Search/Answer/Evaluate, Qwen4-Max |
 | Team Memory Score | **59.0**, 10/10 correctness | TMS formula, local HTTP |
 | Context latency | build p50 ~3 ms; validate p50 ~1 ms | 200 memories, 40 samples |
 
@@ -28,8 +28,8 @@ Can claim:
 
 - On EverMemBench, Team memory's retrieval evidence recall beats a same-budget
   BM25 baseline across all five topics.
-- On the official EverMemBench pipeline (topic 01), 68.0% is 23.4 points above
-  the paper's best memory-augmented band, with ten retrieved passages.
+- On the official EverMemBench pipeline (topics 01–02), 70.5% is 25.9 points
+  above the paper's best memory-augmented band, with ten retrieved passages.
 - On GroupMemBench, 59.0% is 13 points above the paper's strongest baseline,
   with a different reader/judge protocol.
 - TMS 59.0 with 10/10 correctness; all four hard properties are covered.
@@ -37,8 +37,8 @@ Can claim:
 Cannot claim:
 
 - Official EverMemBench SOTA: the full 2,400-question official run was not
-  performed; vanilla full-context Gemini is still 4.6 points above the
-  official topic-01 result.
+  performed; vanilla full-context Gemini is still 2.1 points above the
+  official topics 01–02 result.
 - Official GroupMemBench SOTA: the 68.2% result uses a different reader and
   judge.
 - That TMS 59.0 is an external leaderboard score; it is a project metric.
