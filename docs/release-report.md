@@ -43,6 +43,22 @@ Cannot claim:
   judge.
 - That TMS 59.0 is an external leaderboard score; it is a project metric.
 
+## Current blocker (2026-12-02)
+
+The Bailian API account returned `Arrearage: Access denied` for both
+`qwen4-max` and `qwen-flash`. All further chat and embedding calls are
+therefore paused. Results are frozen at:
+
+- EverMemBench custom QA, all 2,400 questions: **71.4%**.
+- EverMemBench official QA, topics 01–02: **70.5%** (676/959).
+- EverMemBench retrieval, all 2,400 questions: 24.95% vs BM25 19.82%.
+- GroupMemBench: **59.0%** (422/715).
+- Team Memory Score: **59.0**, 10/10 correctness.
+
+Official topics 03–05 and a full official 2,400-question run require the
+account to be topped up or a replacement credential. No further benchmark
+runs should be attempted against the current key.
+
 ## Repository state
 
 - `main` only; `archive/rooms-phase` is a rollback tag.

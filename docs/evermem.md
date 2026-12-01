@@ -128,7 +128,9 @@ questions**. This is close to the custom 2,400-question result (71.4%) and
 shows that the official protocol does not collapse the number. A custom
 open-ended prompt over the same official contexts scored 57/153 versus
 60/153 with the official prompt, so the official OE prompt is retained.
-Topics 03–05 were not run through the official pipeline.
+Topics 03–05 were not run through the official pipeline: on 2026-12-02 the
+Bailian account returned `Arrearage` and all further model calls were
+paused.
 
 ## What this says
 
