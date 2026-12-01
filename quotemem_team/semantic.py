@@ -2,9 +2,11 @@
 
 import math
 import os
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from dataclasses import dataclass
 from struct import Struct
+from time import sleep
 
 import httpx
 import numpy as np
@@ -28,6 +30,8 @@ CREATE TABLE IF NOT EXISTS context_query_vectors(
 );
 """
 VECTOR = Struct("<1024f")
+EMBED_BATCH_SIZE = 20
+INDEX_WORKERS = 2
 COMPATIBLE = "compatible"
 ASYMMETRIC = "model-studio-asymmetric-v1"
 MODEL_STUDIO = "https://dashscope.aliyuncs.com"
@@ -148,7 +152,7 @@ def eligible(db, workspace, room):
     )
 
 
-def index_room(store, workspace, room, embed):
+def index_room(store, workspace, room, embed, *, workers=INDEX_WORKERS):
     from .store import Problem
 
     room = rooms.room_id(room)
@@ -162,18 +166,40 @@ def index_room(store, workspace, room, embed):
         pending = [(ref, assertion) for ref, assertion in eligible(db, workspace, room) if ref not in saved]
 
     added = 0
-    for offset in range(0, len(pending), 20):
-        batch = pending[offset:offset + 20]
-        vectors = embed([assertion for _, assertion in batch])
-        with store.transaction(write=True) as db:
-            current = {row[0] for row in eligible(db, workspace, room)}
-            for (ref, _), vector in zip(batch, vectors, strict=True):
-                if ref in current:
-                    added += db.execute(
-                        "INSERT INTO room_memory_vectors(revision_id,workspace,room_id,vector,space) VALUES (?,?,?,?,?) "
-                        "ON CONFLICT(revision_id) DO UPDATE SET vector=excluded.vector,space=excluded.space "
-                        "WHERE room_memory_vectors.space<>excluded.space", (ref, workspace, room, vector, space),
-                    ).rowcount
+    offset = 0
+    cooldown = 0
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        while offset < len(pending):
+            batch = pending[offset:offset + EMBED_BATCH_SIZE * workers]
+            texts = [assertion for _, assertion in batch]
+            requests = [texts[start:start + EMBED_BATCH_SIZE] for start in range(0, len(texts), EMBED_BATCH_SIZE)]
+            futures = [pool.submit(embed, request) for request in requests]
+            wait(futures)
+            vectors = []
+            try:
+                for request, future in zip(requests, futures, strict=True):
+                    result = future.result()
+                    if len(request) != len(result):
+                        raise ProviderError("unavailable")
+                    vectors.extend(result)
+            except ProviderError as error:
+                if error.error_class != "rate_limited" or cooldown == 4:
+                    raise
+                workers = max(1, workers // 2)
+                sleep(2 ** (cooldown + 1))
+                cooldown += 1
+                continue
+            cooldown = 0
+            with store.transaction(write=True) as db:
+                current = {row[0] for row in eligible(db, workspace, room)}
+                for (ref, _), vector in zip(batch, vectors, strict=True):
+                    if ref in current:
+                        added += db.execute(
+                            "INSERT INTO room_memory_vectors(revision_id,workspace,room_id,vector,space) VALUES (?,?,?,?,?) "
+                            "ON CONFLICT(revision_id) DO UPDATE SET vector=excluded.vector,space=excluded.space "
+                            "WHERE room_memory_vectors.space<>excluded.space", (ref, workspace, room, vector, space),
+                        ).rowcount
+            offset += len(batch)
     with store.transaction(write=True) as db:
         current = {row[0] for row in eligible(db, workspace, room)}
         obsolete = saved - current
@@ -186,7 +212,7 @@ def index_room(store, workspace, room, embed):
 
 def combined_order(lexical, rows, query):
     normalized = np.frombuffer(query.vector, dtype="<f4")
-    lexical_weight = 0.20 if query.space == ASYMMETRIC else 0.25
+    lexical_weight = 0.15 if query.space == ASYMMETRIC else 0.25
     candidates = {row["revision_id"]: (-rank[0], 0.0, row) for rank, row in lexical}
     for start in range(0, len(rows), 512):
         batch = rows[start:start + 512]

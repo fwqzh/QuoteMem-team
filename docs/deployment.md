@@ -90,6 +90,11 @@ in that embedding space can still match keywords. Previously issued contexts
 compare only against vectors in their original space. Build a fresh context
 to use the new profile immediately.
 
+The indexer sends two embedding requests at a time and reduces concurrency
+after throttling. Use `--workers 1` for a shared key with a low quota. Run
+the same command again after a provider failure to continue from committed
+batches.
+
 ## Back up and verify
 
 Use the SQLite online backup API or stop the workspace service and maintenance

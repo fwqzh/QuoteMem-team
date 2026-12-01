@@ -167,15 +167,22 @@ replay completed all 28 writes and all 138 searches with HTTP 200.
 | Team keyword | 138 / 138 | 0.1921 | 1 / 138 |
 | Team hybrid, previous release | 138 / 138 | 0.2654 | 3 / 138 |
 | Native QuoteMem | 138 / 138 | 0.3045 | 3 / 138 |
-| Team hybrid, separate query and document embeddings | 138 / 138 | 0.3124 | 3 / 138 |
+| Team hybrid, separate query and document embeddings | 138 / 138 | 0.3100 | 4 / 138 |
 
 On the 137 annotated `conv-26` questions, the previous hybrid ranker found
 at least one source for 88 questions and all sources for 76. The new ranker
-found at least one for 114 and all for 101. It was selected using the separate
+found at least one for 115 and all for 103. It was selected using the separate
 `conv-41` conversation. On the additional `conv-30` conversation, full
 evidence recall improved from 48/72 to 53/72 and answer F1 rose from 0.291
-to 0.318. The native comparison covers `conv-26`. This is a local test of
+to 0.319. The native comparison covers `conv-26`. This is a local test of
 one conversation with the same answer model and scoring protocol.
+
+With the retrieved passages held fixed, three independent model passes
+averaged 0.3136 F1 for the new Team ranker and 0.2994 for Native QuoteMem.
+Every pass answered all 138 questions. A hosted reranker recovered more
+annotated evidence in the separate retrieval experiment. The tuned
+single-pass blend scored higher than reranking on both conversations in
+that experiment and requires one query embedding request.
 
 All ten withdrawal cases removed the target, preserved unrelated items, and
 verified the receipt. A separate DeepSeek V4.1 Flash run checked two
@@ -220,8 +227,8 @@ The upstream benchmark uses a different judge.
 
 The local pilot used all 30,000 messages in 10 channels, stored as 3,753
 chunks. Six readers asked 22 questions. With `qwen-flash`, keyword recall
-scored 0.2358 F1 and 2 exact matches. Hybrid recall scored 0.2789 F1 and
-0 exact matches. Both arms answered all 22 questions.
+scored 0.2455 F1 and hybrid recall scored 0.2703 F1. Each arm answered all
+22 questions with 2 exact matches.
 
 ```sh
 git clone --filter=blob:none --no-checkout https://github.com/UCSB-NLP-Chang/GroupMemBench.git groupmem-source
@@ -231,14 +238,22 @@ python3 -m examples.groupmem --dataset-dir groupmem-source --output groupmem-res
 ```
 
 Set `AML_ANSWER_API_KEY` and `TEAM_SEMANTIC_EMBED_KEY` before running.
-Use `--per-type 0` to evaluate all Healthcare questions. The authority is
-temporary and the result file includes category and score for each question.
+Use `--per-type 0` to evaluate all questions for a domain. Pass
+`--domain Technology` after including `data/final/Technology` and
+`questions/Technology` in the checkout. Pass `--threaded` to group linked
+replies at ingestion. Pass `--rerank` with `GROUPMEM_RERANK_API_KEY` to
+also measure a hosted reranker over up to 30 authorized candidates. The
+result file includes each question and score. Use `--state-dir` to
+keep an isolated index and resume after provider rate limits.
 
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
 questions about revised facts. Room boundaries, withdrawal propagation,
 and receipt verification are exercised by the independent Team tests.
+The [CoMemBench leaderboard](https://comembench.world/#leaderboard)
+reports verified handoffs and isolation in multi-agent workflows. Its
+official scoring also uses withheld evaluation oracles.
 
 ### Codex-to-DSH test on two machines
 

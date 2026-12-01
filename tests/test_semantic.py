@@ -2,6 +2,8 @@
 
 import json
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -16,6 +18,36 @@ from test_intake import RoomIntakeFixture
 
 
 class SemanticRoomTest(RoomIntakeFixture, unittest.TestCase):
+    def test_index_rechecks_withdrawal_after_parallel_provider_requests(self):
+        room = self.lead.post("rooms", {"room_id": "semantic"})["room_id"]
+        sources = []
+        with self.store.transaction(write=True) as db:
+            author = self.store.authenticate(db, "project", f"Bearer {self.lead.token}")
+            for index in range(21):
+                value = f"Record {index}"
+                evidence = self.store.evidence(db, author, {"scope": f"room:{room}", "quote": value, "source": value})
+                sources.append(evidence["evidence_id"])
+                self.store.publish(db, author, {"scope": f"room:{room}", "key": value, "assertion": value,
+                                                **evidence})
+
+        pending = Barrier(3)
+        finish = Event()
+
+        def embed(texts):
+            pending.wait(timeout=10)
+            if not finish.wait(10):
+                raise TimeoutError("Test withdrawal is still pending")
+            return [semantic.VECTOR.pack(*([1 / 32] * 1024))] * len(texts)
+
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            indexed = worker.submit(semantic.index_room, self.store, "project", room, embed)
+            try:
+                pending.wait(timeout=10)
+                self.lead.post(f"evidence/{sources[0]}/withdraw", {})
+            finally:
+                finish.set()
+            self.assertEqual(indexed.result(timeout=10), {"eligible": 20, "indexed": 20, "added": 20})
+
     def test_semantic_recall_uses_current_visible_heads_and_survives_provider_loss(self):
         room = self.lead.post("rooms", {"room_id": "semantic"})["room_id"]
         for user in ("alice", "bob"):

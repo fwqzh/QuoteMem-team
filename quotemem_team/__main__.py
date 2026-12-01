@@ -306,6 +306,7 @@ def main():
     semantic_index = commands.add_parser("semantic-index", help="Index confirmed shared records in one Room using QuoteMem embeddings")
     semantic_index.add_argument("workspace")
     semantic_index.add_argument("room")
+    semantic_index.add_argument("--workers", type=int, choices=range(1, 5), default=semantic.INDEX_WORKERS)
     commands.add_parser("prune-contexts", help="Remove expired local context handles")
     migration = commands.add_parser("migrate-sqlite", help="Snapshot a legacy Team SQLite file into a new HeavenBase workspace")
     migration.add_argument("source", type=Path)
@@ -488,7 +489,7 @@ def main():
             with semantic.open_embedder() as embed:
                 if embed is None:
                     cli.exit(1, "Set TEAM_SEMANTIC_EMBED_KEY before indexing a Room.\n")
-                print(encode(semantic.index_room(store, args.workspace, args.room, embed)))
+                print(encode(semantic.index_room(store, args.workspace, args.room, embed, workers=args.workers)))
         except (ProviderError, Problem, ValueError) as error:
             cli.exit(1, f"{error.code if isinstance(error, Problem) else 'semantic_index_unavailable'}\n")
     elif args.command == "reconcile-quotes":

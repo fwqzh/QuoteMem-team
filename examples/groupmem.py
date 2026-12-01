@@ -1,30 +1,44 @@
-"""Replay the pinned GroupMemBench Healthcare corpus through shared Team contexts."""
+"""Replay pinned GroupMemBench conversations through shared Team contexts."""
 
 import argparse
 import hashlib
+import html
 import json
+import os
+import re
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 
+import httpx
 from quotemem.bench.evaluation import score_answer_alternatives
+from quotemem.providers.adapters import JsonTransport
 
 from examples.aml_single import answer_questions, write_json
 from quotemem_team import rooms, semantic
-from quotemem_team.store import Store
+from quotemem_team.store import Store, digest
 
 
 REVISION = "461f00c3e8a1a4a3a2ed5814b729014502c4702f"
-TRANSCRIPT = "data/final/Healthcare/synthetic_domain_channels_rolevariants_Healthcare.json"
-TRANSCRIPT_BLOB = "8ca7208503c447f983b093eea4b775c69ec629a1"
-QUESTION_BLOBS = {
-    "abstention": "71d40d03fb966236306a16eccfb260b9b92a8d09",
-    "knowledge_update": "24b9678dce28e0b44a5c882d0c0550fa9269d234",
-    "multi_hop": "31dca0f40019f2d248741f4c8f1e9ff33c88e66e",
-    "temporal": "949296e27846b433ef538df31d8a4608336e460a",
-    "term_ambiguity": "d844980e9cadf2bcf9e8ca454b76eae238b94f64",
-    "user_implicit": "9067c53056ea17a70e234cf66745e521705e825c",
+CORPORA = {
+    "Healthcare": ("8ca7208503c447f983b093eea4b775c69ec629a1", {
+        "abstention": "71d40d03fb966236306a16eccfb260b9b92a8d09",
+        "knowledge_update": "24b9678dce28e0b44a5c882d0c0550fa9269d234",
+        "multi_hop": "31dca0f40019f2d248741f4c8f1e9ff33c88e66e",
+        "temporal": "949296e27846b433ef538df31d8a4608336e460a",
+        "term_ambiguity": "d844980e9cadf2bcf9e8ca454b76eae238b94f64",
+        "user_implicit": "9067c53056ea17a70e234cf66745e521705e825c",
+    }),
+    "Technology": ("b0ccc6c9c8617e5618c2c7ee2c83947a35e91fb4", {
+        "abstention": "7ba63c943c27fd7994fd7dea686de3de05b175ce",
+        "knowledge_update": "ba704a4e20c5d3fd288c91da83a8f8d807ebd300",
+        "multi_hop": "b99e0d1744ac4f555abdf54675939bce01f850a7",
+        "temporal": "ad9af3a67b8d1aaf135f1a406e8a2dcd46fac4be",
+        "term_ambiguity": "a36d7204ff9ea1f242f689306ff6cff0016882c1",
+        "user_implicit": "98acd9c8632c19f29dee10971fe3ce971f02aa26",
+    }),
 }
 WORKSPACE = ROOM = "groupmem"
 SCOPE = f"room:{ROOM}"
@@ -46,21 +60,40 @@ def verified(path, expected):
     return data
 
 
-def questions(root, per_type):
-    for category, blob in QUESTION_BLOBS.items():
-        path = root / "questions" / "Healthcare" / f"{category}.jsonl"
+def questions(root, domain, per_type):
+    for category, blob in CORPORA[domain][1].items():
+        path = root / "questions" / domain / f"{category}.jsonl"
         rows = [json.loads(line) for line in verified(path, blob).splitlines() if line.strip()]
         for row in rows[:per_type or None]:
             asker = row["asking_user_id"]
             yield Question(row["id"], category, asker, f"Asked by {asker}: {row['question']}", row["answer"])
 
 
+def ordered_groups(messages, *, threaded):
+    ordered = sorted(messages, key=lambda entry: (entry["timestamp"], entry["msg_node"]))
+    if not threaded:
+        yield ordered
+        return
+    roots = {}
+    threads = {}
+    for message in ordered:
+        node = message["msg_node"]
+        root = roots.get(message["reply_to"], node)
+        roots[node] = root
+        threads.setdefault(root, []).append(message)
+    # Keep long conversations together. Batch short threads with the remaining
+    # turns to avoid indexing a separate vector for every isolated comment.
+    others = []
+    for group in threads.values():
+        if len(group) >= 4:
+            yield group
+        else:
+            others.extend(group)
+    yield sorted(others, key=lambda entry: (entry["timestamp"], entry["msg_node"]))
+
+
 def chunks(channel, messages):
-    entries = []
-    for message in sorted(messages, key=lambda entry: (entry["timestamp"], entry["msg_node"])):
-        content = " ".join(message["content"].split())
-        if content:
-            entries.append((message, content))
+    entries = [(message, " ".join(message["content"].split())) for message in messages if message["content"].strip()]
     for start in range(0, len(entries), 8):
         entries_slice = entries[start:start + 8]
         lines = [f"{entry['timestamp']} {entry['author']} ({entry['role']}): {content}"
@@ -75,25 +108,41 @@ def chunks(channel, messages):
                 yield f"{channel} / {entry['msg_node']}", (channel + "\n" + line)[:4000]
 
 
-def ingest(store, owner, transcripts):
+def ingest(store, owner, transcripts, *, threaded):
     count = 0
     with store.transaction(write=True) as db:
         author = store.authenticate(db, WORKSPACE, owner)
         for channel, messages in transcripts.items():
-            for source, assertion in chunks(channel, messages):
-                evidence = store.evidence(db, author, {
-                    "quote": assertion, "source": source, "scope": SCOPE, "evidence_mode": "quote",
-                })
-                store.publish(db, author, {"key": f"groupmem-{count:05d}", "assertion": assertion,
-                                           "evidence_id": evidence["evidence_id"], "scope": SCOPE})
-                count += 1
+            for group in ordered_groups(messages, threaded=threaded):
+                for source, assertion in chunks(channel, group):
+                    evidence = store.evidence(db, author, {
+                        "quote": assertion, "source": source, "scope": SCOPE, "evidence_mode": "quote",
+                    })
+                    store.publish(db, author, {"key": f"groupmem-{count:05d}", "assertion": assertion,
+                                               "evidence_id": evidence["evidence_id"], "scope": SCOPE})
+                    count += 1
     return count
 
 
-def run_arm(args, store, cases, tokens, embed):
+def rerank(transport, query, passages):
+    if len(passages) <= 10:
+        return passages
+    response = transport.post("/api/v1/services/rerank/text-rerank/text-rerank", {
+        "model": "qwen3.7-text-rerank",
+        "input": {"query": query, "documents": passages},
+        "parameters": {"top_n": 10, "return_documents": False},
+    }, 10000, semantic.default_retry_policy())
+    order = [row["index"] for row in response["output"]["results"]]
+    if len(order) != 10 or len(set(order)) != 10 or any(type(i) is not int or i not in range(len(passages)) for i in order):
+        raise ValueError("Malformed GroupMemBench reranker response")
+    return [passages[i] for i in order]
+
+
+def run_arm(args, store, cases, tokens, embed, reranker=None):
     contexts = {}
     for case in cases:
-        body = {"room_id": ROOM, "query": case.query, "shared_only": True, "max_items": 10, "budget_bytes": 65536}
+        body = {"room_id": ROOM, "query": case.query, "shared_only": True,
+                "max_items": 30 if reranker else 10, "budget_bytes": 65536}
         authorization = tokens[case.asker]
         vector = semantic.query_vector(store, WORKSPACE, authorization, body, embed) if embed else None
         if embed and vector is None:
@@ -101,7 +150,12 @@ def run_arm(args, store, cases, tokens, embed):
         with store.transaction(write=True) as db:
             reader = store.authenticate(db, WORKSPACE, authorization)
             view = store.build(db, reader, body, semantic_query=vector)
-        contexts[case.case_id] = [f"{item['source']}\n{item['assertion']}" for item in view["items"]]
+        passages = [f"{item['source']}\n{item['assertion']}" for item in view["items"]]
+        contexts[case.case_id] = rerank(reranker, case.query, passages) if reranker else passages
+    return score_contexts(args, cases, contexts)
+
+
+def score_contexts(args, cases, contexts):
     predictions = {p.case_id: p.answer for p in answer_questions(args, cases, contexts, max_tokens=160)}
     rows = []
     for case in cases:
@@ -110,53 +164,120 @@ def run_arm(args, store, cases, tokens, embed):
         f1, exact = score_answer_alternatives(prediction, references)
         rows.append({"id": case.case_id, "category": case.category, "f1": f1, "exact": exact,
                      "answered": prediction is not None})
-    return {"answers": len(predictions), "mean_f1": sum(row["f1"] for row in rows) / len(rows),
+    return {"answers": len(predictions), "contexts_digest": digest(contexts),
+            "mean_f1": sum(row["f1"] for row in rows) / len(rows),
             "exact": sum(row["exact"] for row in rows), "cases": rows}
+
+
+def run_bm25(args, cases, transcripts):
+    from rank_bm25 import BM25Okapi
+
+    def tokenize(value):
+        return re.findall(r"[a-z0-9_]+", value.lower())
+
+    messages = [(channel, message, html.unescape(message["content"]).strip())
+                for channel, group in sorted(transcripts.items())
+                for message in sorted(group, key=lambda entry: (entry["timestamp"], entry["msg_node"]))]
+    index = BM25Okapi([tokenize(content) for _, _, content in messages])
+    contexts = {}
+    for case in cases:
+        scores = index.get_scores(tokenize(f"{case.asker} {case.query.partition(': ')[2]}"))
+        indices = sorted(range(len(scores)), key=scores.__getitem__, reverse=True)[:10]
+        passages = []
+        for position in indices:
+            channel, entry, content = messages[position]
+            metadata = {"user": entry["author"], "channel": channel,
+                        **{name: entry.get(name) for name in ("role", "phase_name", "topic", "timestamp", "reply_to", "msg_node")}}
+            header = " / ".join(f"{name}={value}" for name, value in metadata.items() if value)
+            passages.append(f"[{header}]\n{content}")
+        contexts[case.case_id] = passages
+    return score_contexts(args, cases, contexts)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-dir", type=Path, required=True, help="Root of the pinned public repository")
+    parser.add_argument("--domain", choices=tuple(CORPORA), default="Healthcare")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--state-dir", type=Path, help="Keep an isolated benchmark index for resumable runs")
     parser.add_argument("--per-type", type=int, default=4, help="Use the first N questions per type, or 0 for all")
     parser.add_argument("--answer-model", default="qwen-flash")
     parser.add_argument("--answer-url", default="https://dashscope.aliyuncs.com/compatible-mode/v1")
     parser.add_argument("--semantic", action="store_true", help="Run hybrid recall in addition to keywords")
+    parser.add_argument("--index-workers", type=int, choices=range(1, 5), default=semantic.INDEX_WORKERS)
+    parser.add_argument("--threaded", action="store_true", help="Keep replies together during ingestion")
+    parser.add_argument("--rerank", action="store_true", help="Also evaluate the hosted Model Studio reranker")
+    parser.add_argument("--bm25-only", action="store_true", help="Use GroupMemBench's message-level lexical baseline")
     args = parser.parse_args()
     if args.per_type < 0:
         parser.error("--per-type must be nonnegative")
-    transcripts = json.loads(verified(args.dataset_dir / TRANSCRIPT, TRANSCRIPT_BLOB))
-    cases = list(questions(args.dataset_dir, args.per_type))
+    if args.rerank and not args.semantic:
+        parser.error("--rerank requires --semantic")
+    source = args.dataset_dir / "data" / "final" / args.domain / f"synthetic_domain_channels_rolevariants_{args.domain}.json"
+    transcripts = json.loads(verified(source, CORPORA[args.domain][0]))
+    cases = list(questions(args.dataset_dir, args.domain, args.per_type))
+    result = {"revision": REVISION, "domain": args.domain, "question_count": len(cases), "channels": len(transcripts),
+              "source_messages": sum(map(len, transcripts.values())), "answer_model": args.answer_model,
+              "metric": "local_answer_token_f1_with_abstention_alternative"}
+    if args.bm25_only:
+        result["upstream_bm25"] = run_bm25(args, cases, transcripts)
+        write_json(args.output, result)
+        print(f"Message-level BM25 F1 {result['upstream_bm25']['mean_f1']:.3f}", flush=True)
+        return int(result["upstream_bm25"]["answers"] != len(cases))
     with ExitStack() as stack:
-        directory = stack.enter_context(TemporaryDirectory(prefix="team-groupmem-"))
-        store = stack.enter_context(closing(Store(Path(directory) / "authority")))
+        directory = args.state_dir or Path(stack.enter_context(TemporaryDirectory(prefix="team-groupmem-")))
+        directory.mkdir(parents=True, exist_ok=True)
+        stamp = directory / "benchmark.json"
+        expected = {"revision": REVISION, "domain": args.domain, "threaded": args.threaded}
+        if stamp.exists():
+            if json.loads(stamp.read_text()) != expected:
+                raise ValueError("Benchmark state belongs to a different corpus or ingestion layout")
+        elif any(directory.iterdir()):
+            raise ValueError("Benchmark state directory must be empty on the first run")
+        else:
+            write_json(stamp, expected)
+        store = stack.enter_context(closing(Store(directory / "authority")))
         owner = "Bearer " + store.member(WORKSPACE, "benchmark-owner", "admin")
         tokens = {user: "Bearer " + store.member(WORKSPACE, user, "member")
                   for user in sorted({case.asker for case in cases})}
         with store.transaction(write=True) as db:
             actor = store.authenticate(db, WORKSPACE, owner)
-            rooms.create(db, actor, {"room_id": ROOM})
+            if not db.execute("SELECT 1 FROM rooms WHERE workspace=? AND id=?", (WORKSPACE, ROOM)).fetchone():
+                rooms.create(db, actor, {"room_id": ROOM})
             for user in tokens:
                 rooms.set_member(db, actor, ROOM, user, "member")
-        records = ingest(store, owner, transcripts)
-        print(f"GroupMemBench Healthcare: {len(transcripts)} channels, {records} chunks, "
+            records = db.execute("SELECT count(*) FROM memories WHERE workspace=? AND scope=?",
+                                 (WORKSPACE, SCOPE)).fetchone()[0]
+        if records == 0:
+            records = ingest(store, owner, transcripts, threaded=args.threaded)
+        print(f"GroupMemBench {args.domain}: {len(transcripts)} channels, {records} chunks, "
               f"{len(cases)} questions from {len(tokens)} reader accounts", flush=True)
-        result = {"revision": REVISION, "question_count": len(cases), "channels": len(transcripts), "chunks": records,
-                  "source_messages": sum(map(len, transcripts.values())), "answer_model": args.answer_model,
-                  "metric": "local_answer_token_f1_with_abstention_alternative"}
+        result.update(threaded=args.threaded, chunks=records)
         result["keywords"] = run_arm(args, store, cases, tokens, None)
         print(f"Keyword F1 {result['keywords']['mean_f1']:.3f}", flush=True)
         if args.semantic:
             embed = stack.enter_context(semantic.open_embedder())
             if embed is None:
                 raise ValueError("Set TEAM_SEMANTIC_EMBED_KEY for the hybrid arm")
-            index = semantic.index_room(store, WORKSPACE, ROOM, embed)
+            index_start = perf_counter()
+            index = semantic.index_room(store, WORKSPACE, ROOM, embed, workers=args.index_workers)
+            result["embedding_index_seconds"] = round(perf_counter() - index_start, 3)
+            print(f"Indexed {index['indexed']} chunks in {result['embedding_index_seconds']:.1f} s", flush=True)
             if index["indexed"] != records:
                 raise RuntimeError("The semantic index has incomplete coverage")
             result["hybrid"] = run_arm(args, store, cases, tokens, embed)
             print(f"Hybrid F1 {result['hybrid']['mean_f1']:.3f}", flush=True)
+            if args.rerank:
+                key = os.environ.get("GROUPMEM_RERANK_API_KEY", "").strip()
+                if not key:
+                    raise ValueError("Set GROUPMEM_RERANK_API_KEY for the hosted reranking arm")
+                client = stack.enter_context(httpx.Client(follow_redirects=False))
+                reranker = JsonTransport(client, semantic.MODEL_STUDIO, key)
+                result["reranked"] = run_arm(args, store, cases, tokens, embed, reranker=reranker)
+                print(f"Reranked F1 {result['reranked']['mean_f1']:.3f}", flush=True)
     write_json(args.output, result)
-    return int(any(result[arm]["answers"] != len(cases) for arm in ("keywords", "hybrid") if arm in result))
+    return int(any(result[arm]["answers"] != len(cases)
+                   for arm in ("keywords", "hybrid", "reranked") if arm in result))
 
 
 if __name__ == "__main__":
