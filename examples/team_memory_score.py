@@ -9,7 +9,11 @@ import argparse
 import copy
 import json
 import os
+import select
+import subprocess
+import sys
 import threading
+from http.client import RemoteDisconnected
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -190,6 +194,58 @@ def receipt(h):
         os.environ.pop("TEAM_RECEIPT_SIGNING_KEY", None)
 
 
+def crash_replay(h):
+    source = h.source(h.alice)
+    body = {"key": "cutover", "scope": "team", "evidence_id": source,
+            "assertion": "migration", "allow_declared": True}
+    script = """
+import os
+import sys
+from http.server import ThreadingHTTPServer
+from quotemem_team.__main__ import handler
+from quotemem_team.store import Store
+
+class Disconnect(handler(Store(sys.argv[1]))):
+    def reply(self, status, body):
+        if status == 200:
+            os._exit(86)
+        super().reply(status, body)
+
+with ThreadingHTTPServer(("127.0.0.1", 0), Disconnect) as server:
+    print(server.server_port, flush=True)
+    server.serve_forever()
+"""
+    with subprocess.Popen([sys.executable, "-c", script, str(h.store.root)],
+                          stdout=subprocess.PIPE, text=True) as child:
+        try:
+            check(bool(select.select([child.stdout], [], [], 10)[0]), "the crash server did not start")
+            port = int(child.stdout.readline())
+            request = Request(f"http://127.0.0.1:{port}/v1/workspaces/project/memories",
+                              data=encode(body).encode(), method="POST",
+                              headers={"Authorization": f"Bearer {h.alice}",
+                                       "Content-Type": "application/json",
+                                       "Idempotency-Key": "tms-lost-write"})
+            try:
+                urlopen(request, timeout=5)
+            except RemoteDisconnected:
+                pass
+            else:
+                raise ScenarioFailure("the crashing writer returned a reply")
+            check(child.wait(timeout=5) == 86, "the crashing writer did not exit after commit")
+        finally:
+            if child.poll() is None:
+                child.kill()
+    result = h.post(h.alice, "memories", body, operation="tms-lost-write")
+    check(result.get("state") == "proposed", "the replayed write did not return the committed proposal")
+    h.post(h.alice, f"memories/{result['revision_id']}/confirm", {})
+    view = h.context(h.bob, "migration")
+    check(view["items"] and view["items"][0]["revision_id"] == result["revision_id"],
+          "the recovered proposal did not become visible")
+    with h.store.transaction() as db:
+        check(db.execute("SELECT count(*) FROM versions").fetchone()[0] == 1,
+              "the lost reply created a duplicate revision")
+
+
 def idempotent_retry(h):
     source = h.source(h.alice)
     body = {"key": "retry", "assertion": "retry once", "scope": "team",
@@ -218,7 +274,7 @@ def stale_contender(h):
 SCENARIOS = (("isolation", isolation), ("alignment", alignment), ("retraction", retraction),
              ("grouping", grouping), ("audience_change", audience_change), ("role_change", role_change),
              ("receipt", receipt), ("idempotent_retry", idempotent_retry),
-             ("stale_contender", stale_contender))
+             ("crash_replay", crash_replay), ("stale_contender", stale_contender))
 
 
 def run_scenarios():

@@ -36,6 +36,7 @@ TMS makes that failure visible instead of hiding it behind accuracy.
 | `role_change` | A member promoted to maintainer gets `410` on the old handle and sees maintainer-only state after rebuild. |
 | `receipt` | A withdrawal produces a signed receipt; verification succeeds and a tampered digest is rejected. |
 | `idempotent_retry` | Replaying the same write returns the same revision; a different body under the same key is rejected. |
+| `crash_replay` | A writer that commits and dies before replying is recovered by replay without a duplicate revision. |
 | `stale_contender` | A stronger contender triggers `refresh_required`; the patch equals a full rebuild. |
 
 Each scenario starts from an empty temporary store and runs over the same
@@ -47,12 +48,12 @@ is deterministic and fast.
 | Component | Value |
 |---|---:|
 | GroupMemBench (Finance, Technology, Manufacturing, Healthcare) | 422 / 715 = **59.0%** |
-| Permission correctness | 9 / 9 = **100%** |
+| Permission correctness | 10 / 10 = **100%** |
 | **Team Memory Score** | **59.0%** |
 
 The accuracy files are the Qwen4-Max `message_thread_hybrid` runs in
 `bench-results/*-mt-qwen4max-2k.jsonl`. The correctness scenarios run in
-about fifteen seconds.
+about eighteen seconds.
 
 Under the same definition, a hypothetical 68.2% accuracy system with any
 permission failure has TMS 0; a 46.0% accuracy system with 100%
@@ -84,7 +85,7 @@ scenario fails or no GroupMemBench result file is present.
 
 ## Roadmap
 
-1. Add a process-crash recovery scenario and a multi-process transport check.
+1. Add a multi-process transport check against a second physical machine.
 2. Add cost, p50/p95 latency, and storage per correct answer.
 3. Run the same scenarios against a deliberately flat store (no Room
    boundary) to demonstrate the isolation delta.
