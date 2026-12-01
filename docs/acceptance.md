@@ -236,10 +236,12 @@ The full Healthcare run covered 130/130 questions. All rows use
 | Retrieval | F1 | Exact matches |
 |---|---:|---:|
 | Published BM25 retrieval, ten individual messages | 0.2853 | 22 / 130 |
+| BM25 control, ten chronological chunks | 0.3471 | 20 / 130 |
 | Team keyword, ten chronological chunks | 0.3446 | 18 / 130 |
 | Team hybrid, ten chronological chunks | 0.3573 | 21 / 130 |
-| Team hybrid, ten reply-aware chunks | 0.3688 | 18 / 130 |
+| Team hybrid, ten reply-aware chunks | 0.3746 | 20 / 130 |
 | Team hybrid plus hosted reranking, ten chronological chunks | 0.3770 | 22 / 130 |
+| Team hybrid plus hosted reranking, ten reply-aware chunks | 0.3843 | 21 / 130 |
 
 The published GroupMemBench paper measures binary accuracy across four
 domains with GPT-5 as answer model and judge. The local comparison uses
