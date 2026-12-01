@@ -2,6 +2,7 @@
 
 import unittest
 
+from examples.evermem_qa import category, final, select
 from examples.evermem_retrieval import aggregate, build_chunks, gold_ids, parse_indices, recall_metrics
 
 
@@ -21,6 +22,16 @@ class EverMemTest(unittest.TestCase):
         self.assertEqual(source, "evermem:2025-01-01:Group 1:1-2")
         self.assertEqual(ids, ["2025-01-01|Group 1|1", "2025-01-01|Group 1|2"])
         self.assertIn("one", assertion)
+
+    def test_qa_helpers_parse_and_sample(self):
+        self.assertEqual(category({"id": "MA_C_Top01_001"}), "C")
+        self.assertEqual(final("reason\nFinal: D"), "D")
+        self.assertEqual(final("**Final:** 42"), "42")
+        questions = [{"id": f"MA_{name}_Top01_{index}"} for name in ("C", "C", "C", "MH", "MH")
+                     for index in range(1)]
+        chosen = select(questions, 2)
+        self.assertEqual(len(chosen), 4)
+        self.assertEqual([category(item) for item in chosen], ["C", "C", "MH", "MH"])
 
     def test_gold_and_recall_metrics(self):
         question = {"R": [{"date": "2025-01-01", "group": "Group 1", "message_index": "1-2"}]}
