@@ -124,8 +124,10 @@ prebuilt.
 The full topic-01 official run is the key point: **68.0%**, 3.1 points below
 the custom topic-01 run (71.1%) and consistent with the 45-question official
 sample (68.9%). The official protocol is therefore stricter than the custom
-one, as expected. Only topic 01 was run through the official pipeline; a full
-2,400-question official run was not performed.
+one, as expected. A custom open-ended prompt over the same official contexts
+scored 57/153 versus 60/153 with the official prompt, so the official OE
+prompt is retained. Only topic 01 was run through the official pipeline; a
+full 2,400-question official run was not performed.
 
 ## What this says
 
