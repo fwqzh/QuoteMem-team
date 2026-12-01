@@ -68,7 +68,10 @@ lower, while SH/TP any-evidence is already saturated.
 - `Title` and `C` are the weakest categories; multi-date, cross-group gold
   evidence is the main failure mode.
 - This is **not** a SOTA claim against EverMemBench's published QA numbers.
-  The paper reports answer accuracy with its own answer/judge models.
+  The paper's best memory-augmented overall QA accuracy is about 44.6%
+  (EverMemOS); vanilla Gemini-3-Flash reaches 72.6% with the full dialogue.
+  The reported retrieval recall is a different metric and a different
+  reader protocol.
 
 ## Limitations and next
 
@@ -77,6 +80,8 @@ lower, while SH/TP any-evidence is already saturated.
   EverMemBench's `U`/`Style` categories would benefit from both.
 - Next: run the official Add/Search/Answer/Evaluate path with a matched
   answer/judge model for QA accuracy, and add profile-conditioned queries.
+  The target is the paper's ~44.6% memory-augmented band, not the 72.6%
+  full-context ceiling.
 
 ## Reproduce
 
