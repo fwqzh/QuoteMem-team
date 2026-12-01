@@ -224,6 +224,20 @@ def bm25_contexts(args, cases, transcripts):
     return contexts
 
 
+def mix_messages_and_threads(threads, messages):
+    selected = list(threads[:6])
+    normalized = [" ".join(passage.split()) for passage in selected]
+    for passage in messages:
+        body = " ".join(passage.partition("\n")[2].split())
+        if body and not any(body in existing for existing in normalized):
+            selected.append(passage)
+            normalized.append(body)
+        if len(selected) == 10:
+            break
+    selected.extend(passage for passage in threads[6:] if passage not in selected)
+    return selected[:10]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-dir", type=Path, required=True, help="Root of the pinned public repository")
@@ -239,6 +253,8 @@ def main():
     parser.add_argument("--index-workers", type=int, choices=range(1, 5), default=semantic.INDEX_WORKERS)
     parser.add_argument("--threaded", action="store_true", help="Keep replies together during ingestion")
     parser.add_argument("--rerank", action="store_true", help="Also evaluate the hosted Model Studio reranker")
+    parser.add_argument("--message-thread", action="store_true",
+                        help="Also test mixing thread-level hybrid recall and message-level BM25")
     parser.add_argument("--plan-model", help="Test query decomposition with this answer-endpoint model")
     parser.add_argument("--plan-file", type=Path, help="Save or reuse exact query plans")
     parser.add_argument("--bm25-only", action="store_true", help="Use GroupMemBench's message-level lexical baseline")
@@ -249,6 +265,8 @@ def main():
         parser.error("--per-type must be nonnegative")
     if args.rerank and not args.semantic:
         parser.error("--rerank requires --semantic")
+    if args.message_thread and (not args.semantic or args.bm25_only or args.bm25_unit != "message"):
+        parser.error("--message-thread requires hybrid recall and the message-level BM25 baseline")
     if args.plan_model and not args.rerank:
         parser.error("--plan-model requires --rerank")
     if args.plan_file and not args.plan_model:
@@ -319,6 +337,12 @@ def main():
                 raise RuntimeError("The semantic index has incomplete coverage")
             candidates = retrieve_contexts(store, cases, tokens, embed, limit=30 if args.rerank else 10)
             record("hybrid", {case: passages[:10] for case, passages in candidates.items()})
+            if args.message_thread:
+                messages = bm25_contexts(args, cases, transcripts)
+                record("message_thread_hybrid", {
+                    case: mix_messages_and_threads(passages[:10], messages[case])
+                    for case, passages in candidates.items()
+                })
             if args.rerank:
                 key = os.environ.get("GROUPMEM_RERANK_API_KEY", "").strip()
                 if not key:
@@ -348,7 +372,8 @@ def main():
                         record("facets_reranked", dict(zip((case.case_id for case in cases), ranks, strict=True)))
     write_json(args.output, result)
     return int(not args.export_contexts and any(result[arm]["answers"] != len(cases)
-                                               for arm in ("keywords", "hybrid", "reranked", "facets_reranked")
+                                               for arm in ("keywords", "hybrid", "message_thread_hybrid", "reranked",
+                                                           "facets_reranked")
                                                if arm in result))
 
 

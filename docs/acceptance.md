@@ -258,6 +258,18 @@ withdrawn evidence while retaining eligible results. Exact vector selection
 still examines the selected Room's indexed vectors when their contents have
 changed.
 
+On 12 Technology questions against 11,459 saved GroupMemBench chunks,
+scoring keywords directly from the projected postings reduced the local
+keyword median from 1,254 ms to 354 ms and the hybrid median from 1,089 ms
+to 287 ms. All 213 exported Technology questions returned identical
+ordered passages before and after this change in both modes. These
+measurements use cached query vectors and exclude model calls.
+During embedding backfill, only the revisions in the just-embedded batch
+are rechecked before writing vectors. In 16 batches of 40 revisions from
+the same Room, the median authority recheck went from 139 ms to 59 ms.
+The batch check applies the same withdrawal and lineage rules as the full
+scan.
+
 ### Multi-party memory benchmark
 
 The [GroupMemBench](https://github.com/UCSB-NLP-Chang/GroupMemBench) runner
@@ -329,6 +341,22 @@ in both runners via `--plan-model`. Use `--plan-file` to freeze and reuse
 the generated queries. On the 24-question Technology
 pilot, hybrid recall scored 0.3288 local F1, hosted reranking scored 0.2964,
 and query decomposition plus reranking scored 0.3137.
+
+The following runs used Qwen Flash with the upstream prompts for both
+answering and judging. Each arm used up to ten passages.
+
+| Domain | Message BM25 | Thread hybrid | Message and thread hybrid |
+| --- | ---: | ---: | ---: |
+| Technology | 100 / 213 | 90 / 213 | 103 / 213 |
+| Healthcare | 57 / 130 | 42 / 130 | 53 / 130 |
+
+Pass `--threaded --semantic --message-thread` to reproduce the last
+arm. It keeps the six highest-ranked threads and fills the remaining
+passage slots with distinct BM25 messages. On Healthcare, this arm
+answered 9 of 17 knowledge-update questions correctly, compared with 3
+for message BM25. On abstention, it answered 10 of 19 correctly,
+compared with 17 for BM25. These results cover two domains and use
+Qwen Flash in both model roles.
 
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.

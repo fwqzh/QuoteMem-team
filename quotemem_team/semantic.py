@@ -1,5 +1,6 @@
 """Optional Room recall over QuoteMem embeddings and Team's authoritative heads."""
 
+import json
 import math
 import os
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -140,16 +141,21 @@ def query_vector(store, workspace, authorization, body, embed):
         return None
 
 
-def eligible(db, workspace, room):
+def eligible(db, workspace, room, *, revisions=None):
     from .store import INACCESSIBLE_REVISIONS
 
+    args = {"workspace": workspace, "scope": f"room:{room}"}
+    batch_filter = ""
+    if revisions is not None:
+        args["revisions"] = json.dumps(revisions)
+        batch_filter = " AND m.current IN (SELECT value FROM json_each(:revisions))"
     return db.execute(
         INACCESSIBLE_REVISIONS +
         "SELECT v.id,v.assertion FROM memories m JOIN versions v ON v.id=m.current "
         "WHERE m.workspace=:workspace AND m.scope=:scope AND v.state='confirmed' "
         "AND v.id NOT IN (SELECT id FROM invalid) "
-        "AND NOT EXISTS(SELECT 1 FROM retired_task_memory r WHERE r.revision_id=v.id) ORDER BY v.id",
-        {"workspace": workspace, "scope": f"room:{room}"},
+        "AND NOT EXISTS(SELECT 1 FROM retired_task_memory r WHERE r.revision_id=v.id)" + batch_filter + " ORDER BY v.id",
+        args,
     )
 
 
@@ -194,7 +200,7 @@ def index_room(store, workspace, room, embed, *, workers=INDEX_WORKERS):
                 continue
             cooldown = 0
             with store.transaction(write=True) as db:
-                current = {row[0] for row in eligible(db, workspace, room)}
+                current = {row[0] for row in eligible(db, workspace, room, revisions=[ref for ref, _ in batch])}
                 for (ref, _), vector in zip(batch, vectors, strict=True):
                     if ref in current:
                         added += db.execute(

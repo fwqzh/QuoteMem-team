@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from . import delivery, journal, memory_index, rooms, semantic, sharing
 from .migrations import migrate
-from .search import rank, selected_cutoff, terms
+from .search import rank, rank_score, selected_cutoff, terms
 from .visibility import BLOCKED_TASKS, permits_derivation, readable_support_sql, role_scope, room_audience, scoped, visible_sql
 
 
@@ -55,7 +55,7 @@ def context_memory(row):
     item = dict(row)
     item.pop("scope")
     item.pop("semantic_vector", None)
-    item.pop("keyword_hit", None)
+    item.pop("lexical_score", None)
     for field in ("quote", "source"):
         if item[field] is None:
             del item[field]
@@ -576,11 +576,12 @@ class Store:
         arguments = {**scoped(actor), **memory_index.search_args(db, actor, room, query_terms, required_keys, shared_only)}
         coverage = memory_index.coverage(db, actor["workspace"])
         indexed_hybrid = semantic_query is not None and room is not None and coverage["ready"]
+        indexed_lexical = semantic_query is None and coverage["ready"]
         candidates = memory_index.AUTHORITY_HEADS
         if indexed_hybrid:
             candidates = memory_index.HYBRID_MATCHES
             arguments["semantic_room"] = room
-        elif semantic_query is None and coverage["ready"]:
+        elif indexed_lexical:
             candidates = memory_index.MATCHES
         vector_column = ",rv.vector AS semantic_vector " if semantic_query is not None else " "
         vector_join = ""
@@ -588,8 +589,10 @@ class Store:
             arguments["semantic_space"] = semantic_query.space
             vector_join = "LEFT JOIN room_memory_vectors rv ON rv.revision_id=v.id AND rv.space=:semantic_space "
         if indexed_hybrid:
-            vector_column += ",kh.id IS NOT NULL AS keyword_hit "
+            vector_column += ",coalesce(kh.relevance,0) AS lexical_score "
             vector_join += "LEFT JOIN keyword_hits kh ON kh.id=v.id "
+        elif indexed_lexical:
+            vector_column += ",c.relevance AS lexical_score "
         if stats is not None:
             stats.update(coverage)
             stats["candidates"] = db.execute(
@@ -638,11 +641,13 @@ class Store:
             if row["scope"] == "team" and row["key"] in required:
                 required[row["key"]] = {"kind": "required_memory", **context_memory(row)}
                 continue
-            if not indexed_hybrid or row["keyword_hit"]:
-                position = rank(query_terms, row["key"], row["memory_id"], row["assertion"],
-                                decision_fallback=shared_only and room is None and row["memory_kind"] == "decision")
-                if position is not None:
-                    ranked.append((position, row))
+            decision = shared_only and room is None and row["memory_kind"] == "decision"
+            if indexed_lexical or indexed_hybrid:
+                position = rank_score(row["lexical_score"], row["key"], row["memory_id"], decision_fallback=decision)
+            else:
+                position = rank(query_terms, row["key"], row["memory_id"], row["assertion"], decision_fallback=decision)
+            if position is not None:
+                ranked.append((position, row))
             if semantic_query is not None and row["semantic_vector"] is not None:
                 semantic_rows.append(row)
         items = []

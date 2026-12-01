@@ -34,7 +34,10 @@ def score(query_terms, key, assertion):
 
 
 def rank(query_terms, key, memory_id, assertion, *, decision_fallback=False):
-    relevance = score(query_terms, key, assertion)
+    return rank_score(score(query_terms, key, assertion), key, memory_id, decision_fallback=decision_fallback)
+
+
+def rank_score(relevance, key, memory_id, *, decision_fallback=False):
     return (-relevance, key, memory_id) if relevance or decision_fallback else None
 
 

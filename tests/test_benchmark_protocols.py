@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from examples.benchmark_queries import decode_plan, merge_ranked
-from examples.groupmem import REVISION, Question
+from examples.groupmem import REVISION, Question, mix_messages_and_threads
 from examples.groupmem_judge import prepare_replay
 from examples.longmemeval import pack, resume_answers
 
@@ -24,6 +24,11 @@ class BenchmarkProtocolTest(unittest.TestCase):
         self.assertEqual(merge_ranked([1, 2, 3, 4, 5], [[2, 7, 8], [7, 9]], limit=5, reserve=2),
                          [1, 2, 7, 9, 8])
         self.assertEqual(merge_ranked([1, 2, 3, 4], [[]], limit=3, reserve=1), [1, 2, 3])
+
+    def test_mixed_granularity_keeps_threads_and_skips_duplicated_messages(self):
+        threads = ["thread: same evidence", *[f"thread {i}" for i in range(1, 10)]]
+        messages = ["[user]\nsame evidence", *[f"[user]\nother evidence {i}" for i in range(5)]]
+        self.assertEqual(mix_messages_and_threads(threads, messages), threads[:6] + messages[1:5])
 
     def test_truncated_turn_is_not_counted_as_visible_evidence(self):
         sessions = [SimpleNamespace(session_id="source", source_date="2026/12/01", messages=[

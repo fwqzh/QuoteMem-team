@@ -71,6 +71,24 @@ class WorkspaceTest(unittest.TestCase):
             self.post(actor, f"memories/{receipt['revision_id']}/confirm", {})
         return receipt
 
+    def test_posting_scores_match_authority_with_unicode_and_special_candidates(self):
+        source = self.source(self.alice)
+        self.memory(self.alice, source, "incident", "Ｆｏｏ root issue 根因")
+        self.memory(self.alice, source, "foo-log", "foo foo")
+        self.memory(self.alice, source, "required", "unrelated required reading")
+        self.memory(self.alice, source, "decision", "weekly review", kind="decision")
+        with self.store.transaction() as db:
+            actor = self.store.authenticate(db, "project", f"Bearer {self.bob}")
+            options = {"shared_only": True, "required_keys": ("required",), "max_items": 10}
+            projected = self.store.select(db, actor, "FOO foo 根因", 8192, **options)
+            coverage = memory_index.coverage(db, "project")
+            self.assertTrue(coverage["ready"])
+            with patch.object(memory_index, "coverage", return_value={**coverage, "ready": False}):
+                fallback = self.store.select(db, actor, "FOO foo 根因", 8192, **options)
+        self.assertEqual(projected, fallback)
+        self.assertEqual([item["key"] for item in projected], ["required", "incident", "foo-log", "decision"])
+        self.assertTrue(all("lexical_score" not in item for item in projected))
+
     def test_room_projection_detects_lag_and_rechecks_authoritative_scope(self):
         admin = self.store.member("project", "lead", "admin")
         for room in ("dfx", "other"):
