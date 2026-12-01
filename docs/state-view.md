@@ -127,6 +127,15 @@ The GroupMemBench adapter currently publishes one unique key per chunk, so the
 view exposes no supersession there. To exercise the state layer, the adapter
 must publish by topic or speaker key; that is the next integration step.
 
+## Read-time ordering (negative result)
+
+A first read-time policy prepended the passage with the latest message
+timestamp for the 17 Healthcare knowledge-update questions. It answered
+5/17, below the 7/17 baseline with relevance order. "Newest first" is not
+the same as "current state first": the latest message is often coordination
+chatter, and the state-carrying message can be earlier. A useful state-first
+policy needs an explicit state key, not a timestamp sort.
+
 ## Limitations and next steps
 
 - **Logical time only.** The view does not yet store `observed_at` or a

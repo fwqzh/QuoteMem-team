@@ -373,11 +373,15 @@ class Store:
             "SELECT m.key,m.current FROM memories m WHERE m.workspace=:workspace AND m.scope=:scope "
             "AND m.current IS NOT NULL AND " + visible_sql("m") + key_filter +
             " ORDER BY m.key LIMIT :limit", {**arguments, "limit": limit})}
+        event_filter = ""
+        if key is None and heads:
+            arguments["keys"] = json.dumps(sorted(heads))
+            event_filter = " AND h.key IN (SELECT value FROM json_each(:keys))"
         events = [dict(row) for row in db.execute(
             "SELECT h.seq,h.key,h.previous_revision,h.next_revision FROM memory_event_heads h "
             "JOIN versions v ON v.id=coalesce(h.next_revision,h.previous_revision) "
             "JOIN memories m ON m.id=v.memory_id WHERE m.workspace=:workspace AND m.scope=:scope "
-            "AND " + visible_sql("m") + key_filter + " ORDER BY h.seq", arguments)]
+            "AND " + visible_sql("m") + key_filter + event_filter + " ORDER BY h.seq", arguments)]
         revisions = {ref for event in events for ref in (event["previous_revision"], event["next_revision"]) if ref}
         revisions.update(ref for ref in heads.values() if ref)
         rows = {}
