@@ -109,7 +109,8 @@ def main():
     parser.add_argument("--per-category", type=int, default=0, help="Limit per category; 0 means all")
     parser.add_argument("--model", default="qwen4-max")
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=4)
-    parser.add_argument("--prompt-style", choices=("official", "custom"), default="official")
+    parser.add_argument("--prompt-style", choices=("official", "custom"), default="custom",
+                        help="custom matches the reported full-topic run; official uses the paper templates")
     args = parser.parse_args()
     questions = select(json.loads(args.qa.read_text()), args.per_category)
     store = Store(args.state_dir / "authority")
