@@ -370,6 +370,7 @@ baseline is 46.0%; a later system reports 68.2% under a different judge.
 | LLM summary state in top-10 | 6 / 17 | 2 / 7 |
 | State-guided second retrieval | 4 / 17 | 3 / 7 |
 | Two-pass evidence extraction | 5 / 17 | 1 / 7 |
+| Qwen4-Max reader, 4096-token answer budget | 6 / 17 | 1 / 7 |
 | LLM rerank of Team + BM25 union | 5 / 17 | 1 / 7 |
 | GLM-5.3-Prime reader, Qwen4-Max judge | 6 / 17 | 1 / 7 |
 
