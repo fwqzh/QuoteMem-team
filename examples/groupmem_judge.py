@@ -48,6 +48,25 @@ def prepare_replay(dataset, bundle, arm):
     return records, messages, lookup
 
 
+def call_replay_chat(chat, client, model, system, user, upstream_limit, answer_limit, judge_limit):
+    # The verified upstream loop uses 512 for answers and 256 for verdicts.
+    answering = upstream_limit == 512
+    limit = answer_limit if answering else judge_limit
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    if not model.startswith("deepseek-"):
+        return chat(client, model=model, messages=messages, max_tokens=limit, temperature=0.2)
+
+    thinking = "enabled" if answering else "disabled"
+    extra = {"extra_body": {"thinking": {"type": thinking}}}
+    if answering:
+        extra["reasoning_effort"] = "high"
+    reply = chat(client, model=model, messages=messages, max_tokens=limit, temperature=0.2, **extra)
+    if answering and not reply.strip():
+        return chat(client, model=model, messages=messages, max_tokens=limit, temperature=0.2,
+                    extra_body={"thinking": {"type": "disabled"}})
+    return reply
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-dir", type=Path, required=True)
@@ -58,12 +77,17 @@ def main():
     parser.add_argument("--provider", choices=("openai", "azure_openai"), default="openai")
     parser.add_argument("--agent-model", default="gpt-5")
     parser.add_argument("--judge-model", default="gpt-5")
-    parser.add_argument("--answer-max-tokens", type=int, default=2048,
+    parser.add_argument("--answer-max-tokens", type=int,
                         help="Completion budget for the answering agent; reasoning models need room for both")
+    parser.add_argument("--judge-max-tokens", type=int)
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=1)
     args = parser.parse_args()
     if args.output.exists():
         parser.error("--output must be a new file")
+    if any(limit is not None and limit < 1 for limit in (args.answer_max_tokens, args.judge_max_tokens)):
+        parser.error("Completion budgets must be positive")
+    answer_limit = args.answer_max_tokens or (8192 if args.agent_model.startswith("deepseek-") else 2048)
+    judge_limit = args.judge_max_tokens or (2048 if args.judge_model.startswith("deepseek-") else 256)
 
     sources = {name: verified(args.upstream / name, blob) for name, blob in UPSTREAM.items()}
     bundle = json.loads(args.contexts.read_text(encoding="utf-8"))
@@ -74,13 +98,8 @@ def main():
     from llm_utils import chat_completion_text, create_chat_client
 
     def call_chat(client, model, system_prompt, user_prompt, max_tokens):
-        limit = args.answer_max_tokens if model == args.agent_model else max_tokens
-        return chat_completion_text(
-            client, model=model,
-            messages=[{"role": "system", "content": system_prompt},
-                      {"role": "user", "content": user_prompt}],
-            max_tokens=limit, temperature=0.2,
-        )
+        return call_replay_chat(chat_completion_text, client, model, system_prompt, user_prompt, max_tokens,
+                                answer_limit, judge_limit)
 
     # The upstream loop hard-codes 512 tokens for the answer. Reasoning models can
     # spend that budget before emitting their Final line, so give the agent room.
@@ -111,6 +130,7 @@ def main():
                             shutil.copyfileobj(source, output)
     print(json.dumps({"benchmark": "GroupMemBench", "source_revision": REVISION, "domain": bundle["domain"],
                       "arm": args.arm, "agent_model": args.agent_model, "judge_model": args.judge_model,
+                      "answer_max_tokens": answer_limit, "judge_max_tokens": judge_limit,
                       "metric": "upstream_binary_accuracy", "correct": correct, "total": total,
                       "accuracy": correct / total}, ensure_ascii=False))
     return int(total != len(records))

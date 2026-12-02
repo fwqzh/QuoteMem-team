@@ -5,15 +5,26 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from examples.benchmark_queries import decode_plan, merge_ranked
 from examples.groupmem import REVISION, Question, annotate_dates, chunks, focus_thread_turns, mix_messages_and_threads
-from examples.groupmem_judge import prepare_replay
+from examples.groupmem_judge import call_replay_chat, prepare_replay
 from examples.longmemeval import pack, resume_answers
 
 
 class BenchmarkProtocolTest(unittest.TestCase):
+    def test_deepseek_replay_retries_answers_and_keeps_judge_budget_separate(self):
+        chat = Mock(side_effect=["", "Final: supported", "Final: Correct"])
+        client = object()
+        args = chat, client, "deepseek-flash", "system", "user"
+        self.assertEqual(call_replay_chat(*args, 512, 8192, 2048), "Final: supported")
+        self.assertEqual(call_replay_chat(*args, 256, 8192, 2048), "Final: Correct")
+        calls = [call.kwargs for call in chat.call_args_list]
+        self.assertEqual([call["max_tokens"] for call in calls], [8192, 8192, 2048])
+        self.assertEqual([call["extra_body"]["thinking"]["type"] for call in calls],
+                         ["enabled", "disabled", "disabled"])
+
     def test_model_search_plan_has_a_hard_limit_and_distinct_fallback(self):
         self.assertEqual(decode_plan('{"queries":[" original ","First","first","Second","Third","Fourth"]}', "original"),
                          ["First", "Second", "Third"])

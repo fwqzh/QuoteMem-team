@@ -424,8 +424,11 @@ python3 -m examples.groupmem_judge --dataset-dir groupmem-source --upstream grou
   --contexts groupmem-contexts.json --arm hybrid --output groupmem-judged.jsonl
 ```
 
-The scorer defaults to GPT-5 for both answering and judging. Use
-`--workers` for independent question batches. With alternate models,
+The scorer defaults to GPT-5 for both answering and judging. DeepSeek
+replays default to 8,192 answer tokens and retry empty answers once with
+thinking disabled. Verdicts have their own budget and use non-thinking
+mode when judged by DeepSeek. Both budgets are included in the summary.
+Use `--workers` for independent question batches. With alternate models,
 report their names alongside the result. Query decomposition is available
 in both runners via `--plan-model`. Use `--plan-file` to freeze and reuse
 the generated queries. On the 24-question Technology
