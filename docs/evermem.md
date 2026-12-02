@@ -339,3 +339,55 @@ Export `ranked_50` to run the matched control. The QA report records each
 answer and the reader and judge token totals separately. Use `--judge-model`
 for open questions and set `EVERMEM_JUDGE_BASE_URL` and `EVERMEM_JUDGE_API_KEY`
 when that model is served by a separate compatible endpoint.
+
+## Structural windows beat fixed chunks (2026-12-02)
+
+`examples/retrieval_lab.py` compares evidence-recall strategies using each
+question's gold `R` set and no model calls, so the structural question could be
+answered while the reader was unavailable. Units are per (date, channel):
+
+- `chunk4` / `chunk8`: consecutive messages packed into fixed-size chunks.
+- `window`: the whole channel-day transcript as one unit.
+- `chunk4_plus_neighbours`: chunk hits expanded by one adjacent chunk.
+- `bm25_messages`: the upstream message-level baseline.
+
+Top 10 units, all 2,400 questions across five topics:
+
+| Topic | chunk4 recall | window recall | chunk4 all | window all |
+|---|---:|---:|---:|---:|
+| 01 | 0.1944 | 0.3432 | 0.0061 | 0.0635 |
+| 02 | 0.1857 | 0.3306 | 0.0064 | 0.0616 |
+| 03 | 0.1919 | 0.3440 | 0.0021 | 0.0578 |
+| 04 | 0.1997 | 0.3361 | 0.0021 | 0.0541 |
+| 05 | 0.2133 | 0.3679 | 0.0041 | 0.0832 |
+
+Windows roughly **double** message recall (about +0.14 to +0.15) and raise
+all-evidence@10 by roughly **ten times**, while any-evidence stays flat
+(0.69–0.74). The gain is completeness, not discovery: the retriever already
+finds one relevant thread, and the window keeps the rest of the surrounding
+conversation attached. Chunk8 sits between the two, and neighbour expansion
+recovers about half of the window gain. The price is context: a window arm
+carries about 56K characters per question against 15K for chunk4.
+
+**Reader check (topic 01, 488 questions, `deepseek-flash`).** The same
+questions, prompts, and judge, with only the retrieval unit changed:
+
+| Arm | Correct | Accuracy | Context per question |
+|---|---:|---:|---:|
+| chunk4 top-10 | 253 | 51.8% | ~15K chars |
+| **window top-10** | **298** | **61.1%** | ~56K chars |
+| full dialogue | 412 | 84.4% | ~725K tokens |
+
+Per category, windows help where evidence is spatially local: user-implicit
+28→43, temporal 3→16, single-hop 31→40, title 29→33. They barely move
+multi-hop (0→2) and style (14→15), which need evidence aggregated across many
+days rather than one window. Multiple-choice rises to 71.6%; open questions
+stay at 37.9%, far below the 74.5% the full-context arm reaches.
+
+So structural packing buys about nine points for a 3.8x context increase, and
+about 23 points still sit between the best retrieval arm and reading
+everything. The next lever is not "more chunks" but cross-window aggregation:
+multi-hop and style are the two categories that a window cannot serve.
+
+This arm cost about $1.35 (roughly 10 CNY) at off-peak prices, which used up
+the replacement key's budget; it is the last paid run recorded here.
