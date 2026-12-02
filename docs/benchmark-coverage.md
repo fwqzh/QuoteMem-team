@@ -12,6 +12,7 @@ and scales differ.
 | [LoCoMo](https://arxiv.org/abs/2402.17753) conv-26 | 138 questions, single-user | 0.3100 token F1; 4 exact | run |
 | [EverMemBench](https://arxiv.org/abs/2602.01313) | 2,400 QA, multi-party, 1M+ tokens | hosted embeddings: all 5 topics evidence recall@10 **24.95% vs BM25 19.82%** (same chunks); any@10 81.46% vs 71.29%. QA all 2,400: **71.4%** (1,713/2,400); official pipeline topics 01–02: **70.5%** (676/959). DeepSeek V4.1 Flash reader, topic 01 only: full context **84.4%** (412/488, $1.53 cached), window top-10 **61.1%** (298/488), chunk4 top-10 **51.8%** (253/488). Offline evidence recall@10: windows 0.33–0.37 vs chunk4 0.19–0.21 across all five topics | retrieval + full custom QA + official 2-topic QA + one DeepSeek full-context/keyword pair; see [evermem.md](evermem.md) |
 | [CoMemBench](https://arxiv.org/abs/2609.32192) | 800 workflows, typed handoffs and isolation | — | aligns with TMS, but execution-heavy (Toolathlon/SWE-bench/Lean) |
+| [GroupAssistBench](https://arxiv.org/abs/2611.04867) | 50 anonymized real group chats, 1,374 L1 recall questions | 43.63% mean turn evidence recall with BM25 and neighbors vs 38.35% with BM25, 1,353 questions with available anchors | local retrieval diagnostic |
 
 ## How to read this
 
@@ -43,3 +44,29 @@ and scales differ.
 GroupMemBench and TMS commands are in
 [acceptance.md](acceptance.md) and [team-memory-score.md](team-memory-score.md).
 Results are generated into `bench-results/`, which is not committed.
+
+### GroupAssistBench evidence diagnostic
+
+The runner uses the original Chinese corpus from the [GroupAssistBench
+dataset](https://huggingface.co/datasets/tencent/GroupAssistBench), released
+under CC BY-NC 4.0. It accepts only the pinned transcript and item blobs.
+Each question retrieves from turns earlier than its `cut_idx`. Rows that
+share a turn identifier count as one turn. Reference anchors are used only
+after retrieval. Of 1,374 L1 questions, 21 have anchors unavailable in the
+allowed history and are reported separately.
+
+All strategies return at most ten turns. Across the 1,353 scored questions,
+BM25 with neighboring turns found every reference on 467 questions, against
+409 with BM25 alone. In the 38 held-out groups, average evidence recall was
+44.25% vs 38.84%. Among the 46 questions with distinct distractor anchors
+in the allowed history, distractor-only matches went from four to two.
+This diagnostic measures retrieval of source turns. The
+paper additionally measures answer quality and use of memory with its L2
+rubrics.
+
+```sh
+git clone https://github.com/Tencent/GroupAssistBench.git groupassist-source
+git -C groupassist-source checkout 851911b391ac1e91a929ca709cd48da3e3576bf7
+python3 -m examples.groupassist_evidence --dataset-dir groupassist-source/dataset \
+  --output bench-results/groupassist-evidence.json
+```

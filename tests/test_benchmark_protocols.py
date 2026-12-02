@@ -8,12 +8,20 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from examples.benchmark_queries import decode_plan, merge_ranked
+from examples.groupassist_evidence import dialogue_turns, neighboring_turns
 from examples.groupmem import REVISION, Question, annotate_dates, chunks, focus_thread_turns, mix_messages_and_threads
 from examples.groupmem_judge import call_replay_chat, prepare_replay
 from examples.longmemeval import pack, resume_answers
 
 
 class BenchmarkProtocolTest(unittest.TestCase):
+    def test_groupassist_combines_shared_turn_ids_and_bounds_neighborhood_to_history(self):
+        turns = dialogue_turns([[2, "a", "上海"], [0, "b", "previous"], [2, "b", "项目"], [3, "a", "future"]])
+        self.assertEqual([turn for turn, _ in turns], [0, 2, 3])
+        self.assertIn("上海", turns[1][1])
+        self.assertIn("项目", turns[1][1])
+        self.assertEqual(neighboring_turns([1], 2), [1, 0])
+
     def test_deepseek_replay_retries_answers_and_keeps_judge_budget_separate(self):
         chat = Mock(side_effect=["", "Final: supported", "Final: Correct"])
         client = object()
