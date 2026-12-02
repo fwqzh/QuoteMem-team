@@ -6,12 +6,15 @@ EverMemBench Add/Search/Answer/Evaluate protocol.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
+from threading import Lock
 
 from openai import OpenAI
 
@@ -106,13 +109,34 @@ def retrieve(store, authorization, embed, question):
     return [f"{item['source']}\n{item['assertion']}" for item in view["items"]]
 
 
+def replay_contexts(path, qa, questions):
+    bundle = json.loads(path.read_bytes())
+    if bundle["qa_sha256"] != hashlib.sha256(qa).hexdigest():
+        raise ValueError("Passages were exported for a different question file")
+    contexts = bundle["contexts"]
+    keys = {question["id"] for question in questions}
+    if len(keys) != len(questions) or keys != set(contexts) or len(keys) != bundle["questions"]:
+        raise ValueError("Passage coverage does not match the question file")
+    budget = bundle["reader_bytes"]
+    if type(budget) is not int or budget < 1:
+        raise ValueError("Invalid reader byte budget")
+    for passages in contexts.values():
+        if (not isinstance(passages, list) or any(not isinstance(p, str) for p in passages)
+                or len("\n\n".join(passages).encode("utf-8")) > budget):
+            raise ValueError("Invalid passages or reader byte budget")
+    return contexts, {key: bundle[key] for key in ("export_arm", "dialogue_sha256", "reader_bytes")}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qa", type=Path, required=True)
-    parser.add_argument("--state-dir", type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--state-dir", type=Path)
+    source.add_argument("--evidence-replay", type=Path, help="Read frozen passages exported by evermem_evidence")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--per-category", type=int, default=0, help="Limit per category; 0 means all")
     parser.add_argument("--model", default="qwen4-max")
+    parser.add_argument("--judge-model", help="Use a separate judge model for open questions")
     parser.add_argument("--reasoning-effort", choices=("low", "high", "max"), default="high")
     parser.add_argument("--answer-max-tokens", type=int, default=8192,
                         help="Thinking models need room for reasoning plus content")
@@ -126,14 +150,33 @@ def main():
                         help="Keyword-only recall; needs no embedding provider")
     args = parser.parse_args()
     CONTEXT.update(items=args.max_items, bytes=args.budget_bytes)
-    questions = select(json.loads(args.qa.read_text()), args.per_category)
-    store = Store(args.state_dir / "authority")
-    owner = store.member("evermem", "benchmark-owner", "admin")
-    authorization = f"Bearer {owner}"
+    qa = args.qa.read_bytes()
+    full_questions = json.loads(qa)
+    questions = select(full_questions, args.per_category)
+    if args.evidence_replay:
+        contexts, retrieval = replay_contexts(args.evidence_replay, qa, full_questions)
+    else:
+        with closing(Store(args.state_dir / "authority")) as store:
+            owner = store.member("evermem", "benchmark-owner", "admin")
+            authorization = f"Bearer {owner}"
+            if args.no_semantic:
+                contexts = {q["id"]: retrieve(store, authorization, None, q) for q in questions}
+            else:
+                with semantic.open_embedder() as embed:
+                    if embed is None:
+                        raise SystemExit("Set TEAM_SEMANTIC_EMBED_KEY")
+                    contexts = {q["id"]: retrieve(store, authorization, embed, q) for q in questions}
+        retrieval = {"max_items": args.max_items, "wire_bytes": args.budget_bytes, "no_semantic": args.no_semantic}
+
     client = OpenAI(api_key=os.environ["OPENAI_API_KEY"],
                     base_url=os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1"))
+    judge_url = os.environ.get("EVERMEM_JUDGE_BASE_URL") if args.judge_model else None
+    judge_client = (OpenAI(api_key=os.environ["EVERMEM_JUDGE_API_KEY"], base_url=judge_url)
+                    if judge_url else client)
+    usage = defaultdict(lambda: defaultdict(int))
+    usage_lock = Lock()
 
-    def call(system, user, max_tokens=None, thinking=True):
+    def call(system, user, max_tokens=None, thinking=True, *, judge=False):
         limit = max_tokens or args.answer_max_tokens
         messages = [{"role": "system", "content": system}] if system else []
         messages.append({"role": "user", "content": user})
@@ -141,8 +184,19 @@ def main():
         extra = {"extra_body": kwargs}
         if thinking:
             extra["reasoning_effort"] = args.reasoning_effort
-        response = client.chat.completions.create(
-            model=args.model, messages=messages, max_tokens=limit, **extra)
+        runner = judge_client if judge else client
+        model = (args.judge_model or args.model) if judge else args.model
+        response = runner.chat.completions.create(model=model, messages=messages, max_tokens=limit, **extra)
+        data = response.usage
+        with usage_lock:
+            totals = usage["judge" if judge else "reader"]
+            totals["calls"] += 1
+            if data is not None:
+                totals["input_tokens"] += data.prompt_tokens
+                totals["output_tokens"] += data.completion_tokens
+                details = getattr(data, "prompt_tokens_details", None)
+                cached = getattr(data, "prompt_cache_hit_tokens", None)
+                totals["cached_input_tokens"] += int(cached or getattr(details, "cached_tokens", 0) or 0)
         return response.choices[0].message.content or ""
 
     def answer_text(system, user, max_tokens=None):
@@ -152,18 +206,6 @@ def main():
         if not reply.strip():
             reply = call(system, user, max_tokens, thinking=False)
         return reply
-
-    contexts = {}
-    if args.no_semantic:
-        for question in questions:
-            contexts[question["id"]] = retrieve(store, authorization, None, question)
-    else:
-        with semantic.open_embedder() as embed:
-            if embed is None:
-                raise SystemExit("Set TEAM_SEMANTIC_EMBED_KEY")
-            for question in questions:
-                contexts[question["id"]] = retrieve(store, authorization, embed, question)
-    store.close()
 
     def answer(question):
         memory = "\n\n".join(contexts[question["id"]])
@@ -177,8 +219,10 @@ def main():
             else:
                 prompt = OE_OFFICIAL.format(context=memory, question=question["Q"])
                 reply = answer_text("", prompt)
+                if not reply.strip():
+                    return category(question), False, reply
                 judged = call("", JUDGE_OFFICIAL.format(question=question["Q"], gold=question["A"],
-                                                       answer=reply), args.judge_max_tokens, thinking=False)
+                                                       answer=reply), args.judge_max_tokens, thinking=False, judge=True)
                 correct = "CORRECT" in judged.upper() and "WRONG" not in judged.upper()
         else:
             prompt = f"Question:\n{question['Q']}\n\n"
@@ -189,25 +233,39 @@ def main():
             if options:
                 correct = reply.strip().rstrip(".").upper()[:1] == str(question["A"]).strip().upper()[:1]
             else:
+                if not reply:
+                    return category(question), False, reply
                 judged = final(call(JUDGE_SYSTEM, f"Question:\n{question['Q']}\n\nGold Answer:\n"
                                                   f"{question['A']}\n\nAgent Answer:\n{reply}",
-                                    args.judge_max_tokens, thinking=False))
+                                    args.judge_max_tokens, thinking=False, judge=True))
                 correct = "correct" in judged.lower() and "incorrect" not in judged.lower()
         return category(question), correct, reply
 
-    with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        rows = list(pool.map(answer, questions))
+    try:
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            rows = list(pool.map(answer, questions))
+    finally:
+        if judge_client is not client:
+            judge_client.close()
+        client.close()
     by_category = defaultdict(lambda: [0, 0])
     for name, correct, _ in rows:
         by_category[name][1] += 1
         by_category[name][0] += correct
     report = {"model": args.model, "prompt_style": args.prompt_style, "questions": len(rows),
+              "judge_model": args.judge_model or args.model, "usage": usage, "retrieval": retrieval,
+              "qa_sha256": hashlib.sha256(qa).hexdigest(),
+              "answer_max_tokens": args.answer_max_tokens, "judge_max_tokens": args.judge_max_tokens,
+              "empty_answers": sum(not reply.strip() for _, _, reply in rows),
               "correct": sum(correct for _, correct, _ in rows),
               "accuracy": sum(correct for _, correct, _ in rows) / len(rows) if rows else None,
               "by_category": {name: {"correct": value[0], "total": value[1]}
                               for name, value in sorted(by_category.items())}}
     if args.output:
-        args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        answers = [{"id": question["id"], "category": name, "correct": correct, "reply": reply}
+                   for question, (name, correct, reply) in zip(questions, rows, strict=True)]
+        args.output.write_text(json.dumps({**report, "answers": answers}, indent=2, ensure_ascii=False) + "\n",
+                               encoding="utf-8")
     print(json.dumps(report, indent=2))
     return 0
 

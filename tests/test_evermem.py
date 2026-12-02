@@ -1,8 +1,18 @@
 """EverMemBench retrieval helpers: evidence expansion, chunking, and recall."""
 
+import hashlib
+import io
+import json
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
+from examples import evermem_qa
 from examples.evermem_error_analysis import analyze
+from examples.evermem_evidence import adjacent_order, pack, passage_groups
 from examples.evermem_qa import category, final, parse_choice, select
 from examples.evermem_retrieval import aggregate, build_chunks, gold_ids, parse_indices, recall_metrics
 
@@ -67,6 +77,59 @@ class EverMemTest(unittest.TestCase):
         self.assertAlmostEqual(report["recall@10"], 0.75)
         self.assertAlmostEqual(report["any@10"], 1.0)
         self.assertAlmostEqual(report["all@10"], 0.5)
+
+    def test_structure_stays_in_channel_and_packs_whole_utf8_passages(self):
+        messages = [{"message_index": i, "speaker": "a", "time": "t", "dialogue": "记忆"}
+                    for i in range(1, 8)]
+        blocks, windows, neighbors = passage_groups([
+            {"date": "2025-01-01", "dialogues": {"A": messages, "B": messages[:1]}},
+            {"date": "2025-01-02", "dialogues": {"A": messages[:1]}},
+        ])
+        self.assertEqual(neighbors, {0: (1,), 1: (0,), 2: (), 3: ()})
+        self.assertEqual(list(adjacent_order([0, 2], neighbors)), [0, 2, 1])
+        texts, ids, size = pack([windows[0], blocks[0]], blocks[0].size)
+        self.assertEqual(texts, [blocks[0].text])
+        self.assertEqual(ids, {f"2025-01-01|A|{i}" for i in range(1, 5)})
+        self.assertEqual(size, len(texts[0].encode("utf-8")))
+
+    def test_frozen_reader_retries_empty_content_and_records_independent_judge(self):
+        questions = [{"id": "F_SH_01", "Q": "Which?", "A": "A", "options": {"A": "Atlas"}},
+                     {"id": "F_MH_02", "Q": "Who?", "A": "Jo"},
+                     {"id": "F_MH_03", "Q": "Where?", "A": "Dover"}]
+        qa = json.dumps(questions).encode()
+
+        def reply(content):
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
+                                   usage=SimpleNamespace(prompt_tokens=10, completion_tokens=2))
+
+        reader, judge = Mock(), Mock()
+        reader.chat.completions.create.side_effect = [reply(""), reply("Final: A"), reply("Final: Jo"), reply(""), reply("")]
+        judge.chat.completions.create.return_value = reply("Final: Correct")
+        with TemporaryDirectory() as temp:
+            source, bundle, output = (Path(temp, name) for name in ("qa.json", "passages.json", "report.json"))
+            source.write_bytes(qa)
+            bundle.write_text(json.dumps({"qa_sha256": hashlib.sha256(qa).hexdigest(), "questions": len(questions),
+                                          "reader_bytes": 40, "dialogue_sha256": "example",
+                                          "export_arm": "adjacent", "contexts": {q["id"]: ["Evidence"] for q in questions}}))
+            argv = ["evermem_qa", "--qa", str(source), "--evidence-replay", str(bundle), "--output", str(output),
+                    "--model", "deepseek-flash", "--judge-model", "judge", "--workers", "1"]
+            env = {"OPENAI_API_KEY": "fixture-reader", "EVERMEM_JUDGE_BASE_URL": "https://judge.invalid/v1",
+                   "EVERMEM_JUDGE_API_KEY": "fixture-judge"}
+            with (patch("sys.argv", argv), patch.dict("os.environ", env, clear=True),
+                  patch.object(evermem_qa, "OpenAI", side_effect=[reader, judge]), redirect_stdout(io.StringIO())):
+                self.assertEqual(evermem_qa.main(), 0)
+            report = json.loads(output.read_bytes())
+            with self.assertRaisesRegex(ValueError, "different question file"):
+                evermem_qa.replay_contexts(bundle, qa + b"\n", questions)
+        calls = reader.chat.completions.create.call_args_list
+        self.assertEqual([call.kwargs["max_tokens"] for call in calls], [8192] * 5)
+        self.assertEqual(calls[1].kwargs["extra_body"]["thinking"]["type"], "disabled")
+        self.assertEqual(judge.chat.completions.create.call_args.kwargs["model"], "judge")
+        self.assertEqual(report["correct"], 2)
+        self.assertEqual(report["empty_answers"], 1)
+        self.assertEqual(report["usage"]["reader"]["input_tokens"], 50)
+        self.assertEqual(report["usage"]["judge"]["calls"], 1)
+        self.assertEqual([row["reply"] for row in report["answers"]], ["A", "Jo", ""])
 
 
 if __name__ == "__main__":

@@ -297,3 +297,45 @@ python3 -m examples.evermem_fullcontext --dialogue evermem-data/dialogue.json \
   --qa evermem-data/qa_01.json --workers 4 \
   --output bench-results/ds-v2-fullcontext-01.json
 ```
+
+## Structural evidence at a fixed reader budget
+
+`examples.evermem_evidence` compares lexical candidate depth, neighboring
+chunks in the same channel and day, and full channel-day windows. The
+balanced arm reserves two thirds of its budget for independent lexical
+matches before considering neighbors. All arms use the same 65,536-byte
+cap on the passages sent to the reader, including separators. Only whole
+passages count as visible evidence. The Room API's separate 64 KiB cap
+covers the serialized context response.
+
+| Strategy | Mean evidence recall | Any evidence | All evidence |
+| --- | ---: | ---: | ---: |
+| Top 50 candidates | 33.14% | 2,054 / 2,400 | 25 / 2,400 |
+| Top 200 candidates | 33.29% | 2,056 / 2,400 | 25 / 2,400 |
+| Neighboring chunks | 38.30% | 1,925 / 2,400 | 119 / 2,400 |
+| Balanced lexical matches and neighbors | 38.57% | 1,971 / 2,400 | 121 / 2,400 |
+| Channel-day windows | 37.37% | 1,774 / 2,400 | 189 / 2,400 |
+
+These retrieval measurements cover all five topics and use gold message
+IDs only after selection. The balanced strategy improved mean recall
+over the top-50 control on every topic. The control reached at least one
+labelled message on more questions. The exported passages support a
+matched answer comparison using the same prompt and reader.
+At 32 KiB, the top-50 control scored 26.69% mean evidence recall and
+found every reference on 20 questions. The balanced arm reached 30.84%
+and 77 questions, respectively. The separate channel-day arm found every
+reference on 117 questions at that budget.
+
+```sh
+python3 -m examples.evermem_evidence --dialogue evermem-data/dialogue.json \
+  --qa evermem-data/qa_01.json --reader-bytes 65536 --export-arm balanced \
+  --output bench-results/evidence-balanced-01.json
+python3 -m examples.evermem_qa --qa evermem-data/qa_01.json \
+  --evidence-replay bench-results/evidence-balanced-01.json --model deepseek-flash \
+  --output bench-results/evidence-balanced-qa-01.json
+```
+
+Export `ranked_50` to run the matched control. The QA report records each
+answer and the reader and judge token totals separately. Use `--judge-model`
+for open questions and set `EVERMEM_JUDGE_BASE_URL` and `EVERMEM_JUDGE_API_KEY`
+when that model is served by a separate compatible endpoint.
