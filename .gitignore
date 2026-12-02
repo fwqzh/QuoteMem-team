@@ -11,6 +11,7 @@ team-authority/
 # Benchmark scratch (reproducible from pinned upstream revisions)
 bench-results/
 bench-state/
+bench-state-ds/
 groupmem-source/
 
 # EverMemBench data and source checkout

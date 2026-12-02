@@ -215,3 +215,85 @@ Topic 01 uses `dialogue.json` and `qa_01.json`; the other topics use the
 `_0N` suffixes. The script ingests each dialogue on first run, indexes it with
 the configured embedding model, and reuses the store afterwards.
 `evermem-data/` is not committed.
+
+## DeepSeek V4.1 Flash reader (topic 01, 2026-12-02)
+
+The hosted reader changed when the previous provider key expired. This section
+records what ran under the replacement key and, just as importantly, what did
+not run before that key was paused.
+
+**Protocol.** Reader and judge are `deepseek-flash` (DeepSeek-V4.1-Flash, 1M
+context) through the OpenAI-compatible endpoint. Answers use thinking mode at
+`reasoning_effort=high` with a 8192-token completion budget; the judge runs
+with thinking disabled at 2048 tokens. Passages are the custom prompt and the
+same prebuilt Room as the earlier runs. The full-context arm feeds the whole
+topic transcript (about 725K tokens) as a stable prefix, which lets the
+provider reuse its context cache across questions.
+
+| Arm (topic 01, 488 questions) | Correct | Accuracy | Cost |
+|---|---:|---:|---:|
+| Full dialogue in context | **412** | **84.4%** | **$1.53** |
+| Keyword recall, ten passages | 253 | 51.8% | tokens only |
+
+The full-context arm used 648 calls and 359.2M prompt tokens, of which 358.3M
+were cache hits. Without the cache the same run would cost about $54 at
+off-peak input prices, so the $1.53 is a cached-prefix number, not a
+per-request production cost. Multiple-choice answers are graded by exact
+letter (298/335 = 89.0%); open questions are graded by the same model
+(114/153 = 74.5%) and carry the usual self-judge caveat.
+
+Per category, keyword recall versus full context:
+
+| Category | Keyword | Full context |
+|---|---:|---:|
+| C | 57 / 86 | 81 / 86 |
+| MH | 0 / 50 | 26 / 50 |
+| P | 68 / 84 | 82 / 84 |
+| SH | 31 / 43 | 43 / 43 |
+| Skill | 23 / 35 | 25 / 35 |
+| Style | 14 / 37 | 23 / 37 |
+| TP | 3 / 60 | 45 / 60 |
+| Title | 29 / 39 | 33 / 39 |
+| U | 28 / 54 | 54 / 54 |
+
+Every category improves, but the retrieval-sensitive ones move most: temporal
+(3 to 45), multi-hop (0 to 26), and user-implicit (28 to 54). This is the same
+diagnosis as the error analysis above — with ten passages the reader often has
+the right chunk but loses chronology, speaker scope, and the second hop — and
+it now has a matched-reader measurement.
+
+**A truncation trap, and one discarded result.** The thinking model spends
+completion tokens on reasoning before writing content. At a 1024-token answer
+budget three of four multi-choice probes returned an empty `content`, which the
+scorer counts as wrong. An early keyword run scored 192/488 (39.3%) that way
+and is **discarded**; every number in this section uses the 8192 budget, and
+empty answers trigger one non-thinking retry. Any DeepSeek run with a small
+answer budget is invalid, the same defect that the GroupMemBench upstream loop
+has at 512 tokens.
+
+**Dense recall is unavailable.** The replacement provider has no embeddings
+endpoint, so the keyword arm above has no vector channel. A local
+`BAAI/bge-small-en-v1.5` embedder (384 dimensions, zero-padded to the store's
+1024-float layout) scored worse than plain BM25 on the same chunks: message
+recall@10 16.6% versus 19.7%, any-evidence 68.0% versus 72.3%, all-evidence
+0.4% versus 0.6%. `bge-large-en-v1.5` is a native 1024-dimension model but ran
+at about 1.1 chunks per second on this machine, roughly 43 minutes for topic
+01 alone, so it was not used. The hosted hybrid numbers earlier in this page
+therefore remain the only dense measurements on record.
+
+**Not run.** The topic-02 replication, the top-50 passage ablation, topics
+03–05 through the official pipeline, and the local-embedding QA arm all
+stopped when the key was paused: the processes returned 401 and wrote no
+partial result files.
+
+Reproduce the two finished arms with:
+
+```sh
+export OPENAI_API_KEY=... OPENAI_BASE_URL=https://api.deepseek.com/v1
+python3 -m examples.evermem_qa --qa evermem-data/qa_01.json \
+  --state-dir bench-state/evermem-01 --model deepseek-flash --no-semantic \
+  --workers 4 --output bench-results/ds-v2-keyword-01.json
+python3 -m examples.evermem_fullcontext --dialogue evermem-data/dialogue.json \
+  --qa evermem-data/qa_01.json --workers 4 \
+  --output bench-results/ds-v2-fullcontext-01.json
+```

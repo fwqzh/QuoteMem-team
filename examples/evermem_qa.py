@@ -91,10 +91,15 @@ def select(questions, per_category):
     return chosen
 
 
+CONTEXT = {"items": 10, "bytes": 65536}
+
+
 def retrieve(store, authorization, embed, question):
     body = {"room_id": ROOM, "query": question["Q"], "shared_only": True,
-            "max_items": 10, "budget_bytes": 65536}
-    vector = semantic.query_vector(store, "evermem", authorization, body, embed)
+            "max_items": CONTEXT["items"], "budget_bytes": CONTEXT["bytes"]}
+    vector = None
+    if embed is not None:
+        vector = semantic.query_vector(store, "evermem", authorization, body, embed)
     with store.transaction(write=True) as db:
         actor = store.authenticate(db, "evermem", authorization)
         view = store.build(db, actor, body, semantic_query=vector)
@@ -108,10 +113,19 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--per-category", type=int, default=0, help="Limit per category; 0 means all")
     parser.add_argument("--model", default="qwen4-max")
+    parser.add_argument("--reasoning-effort", choices=("low", "high", "max"), default="high")
+    parser.add_argument("--answer-max-tokens", type=int, default=8192,
+                        help="Thinking models need room for reasoning plus content")
+    parser.add_argument("--judge-max-tokens", type=int, default=2048)
+    parser.add_argument("--max-items", type=int, default=10, help="Passages put in front of the reader")
+    parser.add_argument("--budget-bytes", type=int, default=65536)
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=4)
     parser.add_argument("--prompt-style", choices=("official", "custom"), default="custom",
                         help="custom matches the reported full-topic run; official uses the paper templates")
+    parser.add_argument("--no-semantic", action="store_true",
+                        help="Keyword-only recall; needs no embedding provider")
     args = parser.parse_args()
+    CONTEXT.update(items=args.max_items, bytes=args.budget_bytes)
     questions = select(json.loads(args.qa.read_text()), args.per_category)
     store = Store(args.state_dir / "authority")
     owner = store.member("evermem", "benchmark-owner", "admin")
@@ -119,19 +133,36 @@ def main():
     client = OpenAI(api_key=os.environ["OPENAI_API_KEY"],
                     base_url=os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1"))
 
-    def call(system, user, max_tokens=1024):
+    def call(system, user, max_tokens=None, thinking=True):
+        limit = max_tokens or args.answer_max_tokens
         messages = [{"role": "system", "content": system}] if system else []
         messages.append({"role": "user", "content": user})
+        kwargs = {"thinking": {"type": "enabled" if thinking else "disabled"}}
+        extra = {"extra_body": kwargs}
+        if thinking:
+            extra["reasoning_effort"] = args.reasoning_effort
         response = client.chat.completions.create(
-            model=args.model, messages=messages, max_tokens=max_tokens, temperature=0.2)
+            model=args.model, messages=messages, max_tokens=limit, **extra)
         return response.choices[0].message.content or ""
 
+    def answer_text(system, user, max_tokens=None):
+        # A thinking model can spend the whole budget before writing content.
+        # Retry once with thinking off instead of recording an empty answer.
+        reply = call(system, user, max_tokens)
+        if not reply.strip():
+            reply = call(system, user, max_tokens, thinking=False)
+        return reply
+
     contexts = {}
-    with semantic.open_embedder() as embed:
-        if embed is None:
-            raise SystemExit("Set TEAM_SEMANTIC_EMBED_KEY")
+    if args.no_semantic:
         for question in questions:
-            contexts[question["id"]] = retrieve(store, authorization, embed, question)
+            contexts[question["id"]] = retrieve(store, authorization, None, question)
+    else:
+        with semantic.open_embedder() as embed:
+            if embed is None:
+                raise SystemExit("Set TEAM_SEMANTIC_EMBED_KEY")
+            for question in questions:
+                contexts[question["id"]] = retrieve(store, authorization, embed, question)
     store.close()
 
     def answer(question):
@@ -141,25 +172,26 @@ def main():
         if args.prompt_style == "official":
             if options:
                 prompt = MC_OFFICIAL.format(context=memory, question=question["Q"], options=option_text)
-                reply = call("", prompt)
+                reply = answer_text("", prompt)
                 correct = parse_choice(reply) == str(question["A"]).strip().upper()[:1]
             else:
                 prompt = OE_OFFICIAL.format(context=memory, question=question["Q"])
-                reply = call("", prompt)
+                reply = answer_text("", prompt)
                 judged = call("", JUDGE_OFFICIAL.format(question=question["Q"], gold=question["A"],
-                                                       answer=reply), 256)
+                                                       answer=reply), args.judge_max_tokens, thinking=False)
                 correct = "CORRECT" in judged.upper() and "WRONG" not in judged.upper()
         else:
             prompt = f"Question:\n{question['Q']}\n\n"
             if options:
                 prompt += "Options:\n" + option_text + "\n\n"
             prompt += f"Retrieved memory:\n{memory}\n\nAnswer the question."
-            reply = final(call(ANSWER_SYSTEM, prompt))
+            reply = final(answer_text(ANSWER_SYSTEM, prompt))
             if options:
                 correct = reply.strip().rstrip(".").upper()[:1] == str(question["A"]).strip().upper()[:1]
             else:
                 judged = final(call(JUDGE_SYSTEM, f"Question:\n{question['Q']}\n\nGold Answer:\n"
-                                                  f"{question['A']}\n\nAgent Answer:\n{reply}", 256))
+                                                  f"{question['A']}\n\nAgent Answer:\n{reply}",
+                                    args.judge_max_tokens, thinking=False))
                 correct = "correct" in judged.lower() and "incorrect" not in judged.lower()
         return category(question), correct, reply
 

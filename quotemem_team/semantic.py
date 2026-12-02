@@ -63,6 +63,13 @@ def native_vectors(transport, texts, *, query, timeout_ms, retry):
 
 @contextmanager
 def open_embedder():
+    local = os.environ.get("TEAM_LOCAL_EMBED_MODEL", "").strip()
+    if local:
+        # Benchmark-only path: no hosted key, local model in its own space.
+        from examples.local_embed import open_local
+
+        yield open_local(local)
+        return
     key = os.environ.get("TEAM_SEMANTIC_EMBED_KEY", "").strip()
     if not key:
         yield None
