@@ -59,6 +59,20 @@ class StateViewTest(unittest.TestCase):
             self.post(actor, f"memories/{receipt['revision_id']}/confirm", {})
         return receipt
 
+    def test_state_view_hides_a_state_when_its_evidence_is_withdrawn(self):
+        self.post(self.admin, "rooms", {"room_id": "state"})
+        self.post(self.admin, "rooms/state/members", {"principal": "alice", "role": "member"})
+        source = self.source(self.alice)
+        receipt = self.post(self.alice, "memories", {
+            "key": "launch", "assertion": "launch on July 1", "scope": "room:state",
+            "kind": "decision", "evidence_id": source, "allow_declared": True})
+        self.post(self.alice, f"memories/{receipt['revision_id']}/confirm", {})
+        before = self.post(self.alice, "states", {"room_id": "state", "key": "launch"})
+        self.assertEqual(before["states"][0]["current"]["revision_id"], receipt["revision_id"])
+        self.post(self.alice, f"evidence/{source}/withdraw", {})
+        after = self.post(self.alice, "states", {"room_id": "state", "key": "launch"})
+        self.assertTrue(after["states"] == [] or after["states"][0]["current"] is None)
+
     @staticmethod
     def launch_state(view):
         return next(item for item in view["states"] if item["key"] == "launch")

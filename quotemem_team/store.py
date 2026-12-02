@@ -391,12 +391,14 @@ class Store:
         if revisions:
             arguments["revisions"] = json.dumps(sorted(revisions))
             rows = {row["id"]: dict(row) for row in db.execute(
+                INACCESSIBLE_REVISIONS +
                 "SELECT v.id,v.assertion,v.kind,v.state,v.author,m.key,e.id AS evidence_id,e.source,"
                 "e.evidence_mode,e.withdrawn,"
                 "CASE WHEN e.evidence_mode='quote' AND e.withdrawn=0 THEN e.quote END AS quote "
                 "FROM versions v JOIN memories m ON m.id=v.memory_id JOIN evidence e ON e.id=v.evidence_id "
                 "WHERE v.id IN (SELECT value FROM json_each(:revisions)) AND m.workspace=:workspace "
-                "AND " + visible_sql("m") + " AND " + sharing.revision_acl("v"), arguments)}
+                "AND " + visible_sql("m") + " AND " + sharing.revision_acl("v") +
+                " AND v.id NOT IN (SELECT id FROM invalid)", arguments)}
         dependencies = {}
         if revisions:
             for row in db.execute(
