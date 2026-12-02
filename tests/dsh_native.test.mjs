@@ -25,15 +25,22 @@ test('replace shared data and retain personal QuoteMem and unrelated runtime sec
   assert.doesNotMatch(wire, /OLD_SHARED/);
 });
 
-test('inject current room state without history or withdrawn keys', () => {
-  const view = { context_id: 'view', generation: 2, items: [] };
+test('label recalled revisions with matching current state without repeating their text', () => {
+  const view = { context_id: 'view', generation: 2, items: [
+    { key: 'launch', memory_id: 'launch-memory', revision_id: 'launch-1', assertion: 'Launch on Aug 10' },
+    { key: 'review', memory_id: 'review-memory', revision_id: 'review-1', assertion: 'Review agenda' },
+  ] };
   const text = blockFor(view, { states: [
-    { key: 'launch', current: { assertion: 'Launch on Aug 10', kind: 'decision', author: 'alice',
-      valid_from_seq: 9 }, history: [{ assertion: 'old launch' }] },
+    { key: 'launch', current: { revision_id: 'launch-1', assertion: 'Launch on Aug 10', kind: 'decision',
+      author: 'alice', valid_from_seq: 9 }, history: [{ assertion: 'old launch' }] },
+    { key: 'review', current: { revision_id: 'review-2', assertion: 'Different snapshot', author: 'bob' } },
+    { key: 'unrelated', current: { revision_id: 'unrelated-1', assertion: 'Off-topic state' } },
     { key: 'withdrawn', current: null, history: [{ assertion: 'gone' }] },
   ] });
   assert.match(text, /current state/);
-  assert.match(text, /Launch on Aug 10/);
+  assert.equal(text.match(/Launch on Aug 10/g).length, 1);
+  assert.match(text, /"valid_from_seq":9/);
+  assert.doesNotMatch(text, /Off-topic state|unrelated|Different snapshot|review-2/);
   assert.doesNotMatch(text, /withdrawn/);
   assert.doesNotMatch(text, /"history"/);
   assert.match(blockFor(view), /shared memory/);

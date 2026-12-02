@@ -34,7 +34,7 @@ TOOLS = {
                         {"context_id": STRING, "generation": INTEGER}, ["context_id", "generation"]),
     "memory_state": ("Read a Room's current state, logical validity intervals, history, or a principal's belief.",
                      "states", {"room_id": STRING, "key": STRING, "at_seq": INTEGER, "principal": STRING,
-                                "limit": INTEGER}, ["room_id"]),
+                                "keys": ARRAY, "limit": INTEGER, "history": BOOLEAN}, ["room_id"]),
     "evidence_register": ("Register evidence. Scope defaults to private.", "evidence",
                           {"quote": STRING, "source": STRING, "scope": STRING, "evidence_mode": STRING},
                           ["quote", "source"]),

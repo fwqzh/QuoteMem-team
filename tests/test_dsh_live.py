@@ -186,12 +186,18 @@ class LiveDshTest(unittest.TestCase):
                                             "assertion": marker, "allow_declared": True})
         revision = proposed["revision_id"]
         client.post(f"memories/{revision}/confirm", {})
+        calendar = client.post("evidence", {"scope": "room:backend", "source": "native:calendar",
+                                            "quote": "SOLAR_CALENDAR_ONLY"})
+        unrelated = client.post("memories", {**calendar, "scope": "room:backend", "key": "calendar",
+                                             "kind": "decision", "assertion": "SOLAR_CALENDAR_ONLY",
+                                             "allow_declared": True})
+        client.post(f"memories/{unrelated['revision_id']}/confirm", {})
         bob = WorkspaceClient(endpoint, "demo", recipient)
         private = bob.post("evidence", {"source": "native:private", "quote": "PRIVATE_MARKER"})
         bob.post("memories", {**private, "key": "private", "assertion": "PRIVATE_MARKER"})
         env = {"PATH": os.environ["PATH"], "DSH_HOME": str(folder / "home"), "DSH_AGENTS_HOME": str(folder / "agents"),
                "DSH_TELEMETRY_DISABLED": "1", "DEEPSEEK_API_KEY": "fixture-model-key", "DEEPSEEK_BASE_URL": provider,
-               "TEAM_URL": endpoint, "TEAM_WORKSPACE": "demo", "TEAM_TOKEN": recipient}
+               "TEAM_URL": endpoint, "TEAM_WORKSPACE": "demo", "TEAM_TOKEN": recipient, "TEAM_ROOM_ID": "backend"}
 
         def dsh(*arguments):
             process = subprocess.run([os.environ["DSH_BIN"], *arguments], cwd=folder, env=env, text=True,
@@ -201,7 +207,14 @@ class LiveDshTest(unittest.TestCase):
 
         bundle = ROOT / "quotemem_team/dsh_native"
         dsh("plugin", "--profile", "headless", "add", "--offline", bundle)
-        query = "团队现在定了什么？"
+        model.tool_prefix = ""
+        model.plan = (("memory_state", {"keys": ["gateway-freeze"]}),)
+        explicit = [json.loads(line) for line in dsh("--profile", "headless", "--json", "Check the current state.").splitlines()]
+        details = next(result_content({"content": event["result"]}) for event in explicit if event["type"] == "tool_result")
+        self.assertEqual(details["states"][0]["current"]["revision_id"], revision)
+        model.plan = ()
+        model.requests.clear()
+        query = "gateway 当前决定是什么？"
         first = [json.loads(line) for line in dsh("--profile", "headless", "--json", query).splitlines()]
         self.assertEqual(first[-1]["text"], "Freeze the gateway build.")
         self.assertFalse(any(event["type"] == "tool_call" for event in first))
@@ -214,6 +227,8 @@ class LiveDshTest(unittest.TestCase):
         wire = [json.dumps(body["messages"], ensure_ascii=False) for body in native]
         self.assertEqual([payload.count("[QuoteMem-team shared memory]") for payload in wire], [1, 1])
         self.assertEqual([marker in payload for payload in wire], [True, False])
+        self.assertEqual(["[QuoteMem-team current state]" in payload for payload in wire], [True, False])
+        self.assertFalse(any("SOLAR_CALENDAR_ONLY" in payload for payload in wire))
         self.assertFalse(any("PRIVATE_MARKER" in payload for payload in wire))
         audit = client.post(f"memories/{revision}/readers", {})["items"]
         self.assertEqual([receipt["principal"] for receipt in audit], ["bob"])
@@ -325,4 +340,5 @@ class LiveDshTest(unittest.TestCase):
         native = [json.dumps(body["messages"], ensure_ascii=False) for body in model.requests
                   if any(tool["name"] == "memory_room_intake" for tool in body.get("tools", []))]
         self.assertEqual([root in body for body in native], [True, False])
+        self.assertEqual(["[QuoteMem-team current state]" in body for body in native], [True, False])
         self.assertTrue(all(private not in body for body in native))

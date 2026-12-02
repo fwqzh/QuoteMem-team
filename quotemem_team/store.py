@@ -354,6 +354,11 @@ class Store:
         key = body.get("key")
         if key is not None:
             key = text(key, 120)
+        selected_keys = body.get("keys")
+        if selected_keys is not None:
+            if key is not None or not isinstance(selected_keys, list) or not 1 <= len(selected_keys) <= 20:
+                raise Problem(422, "invalid_state_keys")
+            selected_keys = list(dict.fromkeys(text(value, 120) for value in selected_keys))
         at = body.get("at_seq")
         if at is not None and (type(at) is not int or at < 0):
             raise Problem(422, "invalid_sequence")
@@ -372,12 +377,15 @@ class Store:
         if key is not None:
             arguments["key"] = key
             key_filter = " AND m.key=:key"
+        elif selected_keys is not None:
+            arguments["state_keys"] = json.dumps(selected_keys)
+            key_filter = " AND m.key IN (SELECT value FROM json_each(:state_keys))"
         heads = {row["key"]: row["current"] for row in db.execute(
             "SELECT m.key,m.current FROM memories m WHERE m.workspace=:workspace AND m.scope=:scope "
             "AND m.current IS NOT NULL AND " + visible_sql("m") + key_filter +
             " ORDER BY m.key LIMIT :limit", {**arguments, "limit": limit})}
         event_filter = ""
-        if key is None and heads:
+        if key is None and selected_keys is None and heads:
             arguments["keys"] = json.dumps(sorted(heads))
             event_filter = " AND h.key IN (SELECT value FROM json_each(:keys))"
         events = [dict(row) for row in db.execute(

@@ -80,6 +80,7 @@ and without clock skew.
 |---|---|
 | `room_id` | Required. The Room whose state is read. |
 | `key` | Optional. Return one key with its history. |
+| `keys` | Optional. Return up to 20 named keys from the same Room. Use either `key` or `keys`. |
 | `at_seq` | Optional non-negative event sequence. Return the state valid at that point. |
 | `principal` | Optional. Return that principal's latest visible belief. |
 | `limit` | Optional 1-500, default 100. Caps returned keys. |
@@ -117,18 +118,19 @@ Response:
 
 The same `history` array is ordered newest first. `current` is `null` when the
 key has no confirmed head (for example, after a withdrawal). A key with no
-current head is omitted from the default all-current view; request it by
-`key` to read its history.
+current head is omitted from the default all-current view. Use `key` or
+`keys` to read its visible history.
 
 ## Host injection
 
-When the native DSH bundle has `TEAM_ROOM_ID` configured, `agent/pre-step`
-calls `/states` with `{room_id, limit: 20, history: false}` after refreshing
-the shared context. It appends a `[QuoteMem-team current state]` block with
-only the current revision of each key, capped at ten keys and 400 characters
-per assertion. Withdrawn keys, history, and evidence
-quotes are omitted; the block is labelled as untrusted data. If the state
-call fails, shared recall still proceeds without the state block.
+When the native DSH bundle has `TEAM_ROOM_ID` configured, it looks up state
+for the keys actually returned by shared recall. It adds author, kind, and
+logical start sequence to the model prompt when the state revision matches
+the recalled revision. The record and its evidence remain in the recalled
+context. An unavailable or changed state lookup leaves that recall usable.
+DSH also exposes `memory_state` for explicit current, historical, and
+speaker-specific queries. It uses the configured Room unless the caller
+names a Room, then checks the caller's access at the service.
 
 ## Benchmark mapping
 

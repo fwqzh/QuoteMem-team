@@ -107,6 +107,12 @@ class StateViewTest(unittest.TestCase):
         compact = self.post(self.alice, "states", {"room_id": "state", "history": False})
         self.assertTrue(all("history" not in item for item in compact["states"]))
 
+        selected = self.post(self.alice, "states", {"room_id": "state", "keys": ["missing", "launch", "launch"],
+                                                    "history": False, "limit": 1})
+        self.assertEqual(selected["states"], [{"key": "launch", "current": state["current"]}])
+        self.post(self.alice, "states", {"room_id": "state", "key": "launch", "keys": ["launch"]}, status=422)
+        self.post(self.bob, "states", {"room_id": "other", "keys": ["launch"]}, status=404)
+
         self.post(self.admin, f"memories/{second['revision_id']}/withdraw", {})
         withdrawn = self.post(self.alice, "states", {"room_id": "state", "key": "launch"})
         self.assertIsNone(self.launch_state(withdrawn)["current"])
