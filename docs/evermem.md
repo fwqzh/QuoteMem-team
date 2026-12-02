@@ -340,6 +340,27 @@ answer and the reader and judge token totals separately. Use `--judge-model`
 for open questions and set `EVERMEM_JUDGE_BASE_URL` and `EVERMEM_JUDGE_API_KEY`
 when that model is served by a separate compatible endpoint.
 
+### Rank chunks with their channel-day context
+
+The `window_neighbors` arm ranks the same four-message chunks using
+reciprocal rank fusion of the chunk and its channel-day window, then expands
+within that window. This follows the idea of using both message relevance
+and structural placement in [EGCForest](https://arxiv.org/html/2610.19836).
+It keeps whole chunks and their original timestamps, speakers and references.
+The weights were chosen on topics 01–02 and evaluated on topics 03–05
+without further tuning.
+
+| Reader budget | Balanced mean recall | Window neighbors mean recall | Balanced all evidence | Window neighbors all evidence |
+| --- | ---: | ---: | ---: | ---: |
+| 32 KiB | 31.43% | 33.72% | 49 / 1,441 | 70 / 1,441 |
+| 64 KiB | 39.14% | 42.00% | 77 / 1,441 | 110 / 1,441 |
+
+At 64 KiB, mean multi-hop evidence recall increased from 30.40% to
+34.08%. None of the 149 multi-hop questions had every labelled message
+available in any of the tested arms. Any-evidence counts also fell from
+1,190 to 1,160 overall. Use `--export-arm window_neighbors` for an answer
+replay with the same budget and reader. This comparison used no model calls.
+
 ## Structural windows beat fixed chunks (2026-12-02)
 
 `examples/retrieval_lab.py` compares evidence-recall strategies using each
@@ -369,8 +390,8 @@ conversation attached. Chunk8 sits between the two, and neighbour expansion
 recovers about half of the window gain. The price is context: a window arm
 carries about 56K characters per question against 15K for chunk4.
 
-**Reader check (topic 01, 488 questions, `deepseek-flash`).** The same
-questions, prompts, and judge, with only the retrieval unit changed:
+**Reader check (topic 01, 488 questions, `deepseek-flash`).** The questions
+and models match. The retrieval method, unit and delivered text length vary.
 
 | Arm | Correct | Accuracy | Context per question |
 |---|---:|---:|---:|

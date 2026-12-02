@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from examples import evermem_qa
 from examples.evermem_error_analysis import analyze
-from examples.evermem_evidence import adjacent_order, pack, passage_groups
+from examples.evermem_evidence import adjacent_order, pack, passage_groups, window_anchors
 from examples.evermem_qa import category, final, parse_choice, select
 from examples.evermem_retrieval import aggregate, build_chunks, gold_ids, parse_indices, recall_metrics
 
@@ -91,6 +91,10 @@ class EverMemTest(unittest.TestCase):
         self.assertEqual(texts, [blocks[0].text])
         self.assertEqual(ids, {f"2025-01-01|A|{i}" for i in range(1, 5)})
         self.assertEqual(size, len(texts[0].encode("utf-8")))
+
+    def test_window_rank_promotes_blocks_with_relevant_surrounding_context(self):
+        ranked = window_anchors([0, 1, 2, 3], [0, 1, 2, 3, 4], [4, 0, 2, 3])
+        self.assertEqual(ranked, [1, 0, 2, 3])
 
     def test_frozen_reader_retries_empty_content_and_records_independent_judge(self):
         questions = [{"id": "F_SH_01", "Q": "Which?", "A": "A", "options": {"A": "Atlas"}},

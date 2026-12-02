@@ -13,7 +13,7 @@ from examples.evermem_retrieval import category, gold_ids, message_id, recall_me
 
 
 WORDS = re.compile(r"[a-z0-9_]+")
-ARMS = ("ranked_50", "ranked_200", "adjacent", "balanced", "channel_day")
+ARMS = ("ranked_50", "ranked_200", "adjacent", "balanced", "channel_day", "window_neighbors")
 
 
 @dataclass(frozen=True)
@@ -63,6 +63,15 @@ def adjacent_order(anchors, neighbors):
         order.append(anchor)
         order.extend(neighbors[anchor])
     return dict.fromkeys(order)
+
+
+def window_anchors(block_ranking, window_ranking, placements):
+    """Rank each candidate by both its own match and that of its channel-day."""
+    window_ranks = {window: position for position, window in enumerate(window_ranking, 1)}
+    ranked = sorted(enumerate(block_ranking, 1), key=lambda hit: -(
+        1 / (20 + hit[0]) + 1 / (20 + window_ranks[placements[hit[1]]])
+    ))
+    return [block for _, block in ranked[:50]]
 
 
 def balanced_order(blocks, anchors, adjacent, budget):
@@ -127,6 +136,8 @@ def main():
     blocks, windows, neighbors = passage_groups(json.loads(dialogue))
     index = BM25Okapi([WORDS.findall(p.text.lower()) for p in blocks])
     window_index = BM25Okapi([WORDS.findall(p.text.lower()) for p in windows])
+    window_by_source = {(window.date, window.channel): i for i, window in enumerate(windows)}
+    placements = [window_by_source[block.date, block.channel] for block in blocks]
 
     def selections(question):
         tokens = WORDS.findall(question["Q"].lower())
@@ -135,12 +146,14 @@ def main():
         scores = window_index.get_scores(tokens)
         windows_ranked = sorted(range(len(scores)), key=scores.__getitem__, reverse=True)
         adjacent = adjacent_order(rank[:50], neighbors)
+        related = adjacent_order(window_anchors(rank, windows_ranked, placements), neighbors)
         return {arm: pack((source[i] for i in order), args.reader_bytes)
                 for arm, source, order in (("ranked_50", blocks, rank[:50]), ("ranked_200", blocks, rank),
                                            ("adjacent", blocks, adjacent),
                                            ("balanced", blocks, balanced_order(blocks, rank[:50], adjacent,
                                                                                 args.reader_bytes)),
-                                           ("channel_day", windows, windows_ranked))}
+                                           ("channel_day", windows, windows_ranked),
+                                           ("window_neighbors", blocks, related))}
 
     contexts = {}
 
