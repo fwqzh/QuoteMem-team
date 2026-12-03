@@ -39,6 +39,14 @@ and scales differ.
   challenge and verified handoff metrics overlap with TMS, but running it
   requires executing real tool, repository, and Lean workflows.
 
+The component-level EverMem and GroupMem numbers added in
+[evermem.md](evermem.md) and [acceptance.md](acceptance.md) are historical
+local probes, not new end-to-end or full-context leaderboard runs. In
+particular, 359/488 is an assembly of 322 non-TP and 37 TP component results,
+not one run, and the GroupMem booster figures are failure-only subsets. Their
+reader/judge protocol is stated with each number and was not independently
+reproduced here.
+
 ## Reproduction
 
 GroupMemBench and TMS commands are in

@@ -10,7 +10,6 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
 from math import log
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -23,6 +22,7 @@ from quotemem.providers.adapters import JsonTransport
 
 from examples.aml_single import answer_questions, write_json
 from examples.benchmark_queries import merge_ranked, plan_queries
+from examples.temporal import WEEKDAYS, annotate_dates
 from quotemem_team import rooms, semantic
 from quotemem_team.search import terms
 from quotemem_team.store import Store, digest
@@ -259,35 +259,6 @@ def focus_thread_turns(question, threads):
 
         start = max(range(len(matches) - 2), key=window_score)
         yield "\n".join(lines[:2] + lines[2 + start:5 + start])
-
-
-WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-
-
-def annotate_dates(passage):
-    """Add the weekday and resolved relative dates to timestamped message lines."""
-    lines = []
-    for line in passage.splitlines():
-        match = re.match(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})\s+(.*)$", line)
-        if match is None:
-            lines.append(line)
-            continue
-        day = datetime.strptime(match.group(1), "%Y-%m-%d")
-        body = re.sub(r"\btoday\b", f"today ({day:%Y-%m-%d})", match.group(3), flags=re.IGNORECASE)
-        body = re.sub(r"\btomorrow\b", f"tomorrow ({(day + timedelta(days=1)):%Y-%m-%d})", body,
-                      flags=re.IGNORECASE)
-
-        def resolve(match):
-            key = match.group(0)[:3].title()
-            if key not in WEEKDAYS:
-                return match.group(0)
-            delta = (WEEKDAYS.index(key) - day.weekday()) % 7
-            return f"{match.group(0)} ({(day + timedelta(days=delta)):%Y-%m-%d})"
-
-        body = re.sub(r"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day|sday|nesday|rsday|urday)?\b", resolve, body,
-                      flags=re.IGNORECASE)
-        lines.append(f"{match.group(1)}{line[len(match.group(1))]}{match.group(2)} [{WEEKDAYS[day.weekday()]}] {body}")
-    return "\n".join(lines)
 
 
 def main():

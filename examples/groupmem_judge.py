@@ -21,13 +21,79 @@ UPSTREAM = {
 }
 
 
-def prepare_replay(dataset, bundle, arm):
-    if bundle["revision"] != REVISION or bundle["metric"] != "groupmembench_ranked_passages_v1":
+def parse_categories(tokens):
+    """Parse comma-separated ``prefix``/``prefix:N`` tokens in user order."""
+    if not tokens:
+        return {}, []
+    if isinstance(tokens, str):
+        tokens = tokens.split(",")
+    wanted, order = {}, []
+    for token in tokens:
+        prefix, separator, count = token.partition(":")
+        prefix = prefix.strip()
+        if not prefix:
+            raise ValueError("Category prefix cannot be empty")
+        if separator:
+            try:
+                limit = int(count)
+            except ValueError:
+                raise ValueError(f"Category count for {prefix!r} must be an integer") from None
+            if limit < 0:
+                raise ValueError(f"Category count for {prefix!r} cannot be negative")
+        else:
+            limit = None
+        if prefix in wanted:
+            raise ValueError(f"Category prefix {prefix!r} was listed twice")
+        wanted[prefix] = limit
+        order.append(prefix)
+    return wanted, order
+
+
+def prepare_replay(dataset, bundle, arm, categories=None, wanted_ids=None):
+    if not isinstance(bundle, dict):
+        raise ValueError("Passage export must be a JSON object")
+    if bundle.get("revision") != REVISION or bundle.get("metric") != "groupmembench_ranked_passages_v1":
         raise ValueError("Expected a passage export from the pinned GroupMemBench revision")
-    cases = list(questions(dataset, bundle["domain"], bundle["per_type"]))
-    contexts = bundle[arm]
-    if bundle["question_count"] != len(cases) or set(contexts) != {case.case_id for case in cases}:
-        raise ValueError("Passage export coverage does not match the pinned questions")
+    if categories and wanted_ids:
+        raise ValueError("Use either --categories or --ids, not both")
+    if not bundle.get("domain"):
+        raise ValueError("Passage export is missing its domain")
+    cases = list(questions(dataset, bundle["domain"], bundle.get("per_type")))
+    subset = bool(categories or wanted_ids)
+    counts = None
+    if wanted_ids:
+        by_id = {case.case_id: case for case in cases}
+        unknown = sorted(set(wanted_ids) - set(by_id))
+        if unknown:
+            shown = ", ".join(unknown[:10])
+            raise ValueError(f"Unknown case IDs ({len(unknown)}): {shown}")
+        cases = [case for case in cases if case.case_id in wanted_ids]
+    elif categories:
+        # Each entry is a category prefix, optionally "prefix:N" for the first N cases.
+        wanted, order = parse_categories(categories)
+        selected, counts = [], {prefix: 0 for prefix in order}
+        for case in cases:
+            prefix = case.case_id.rsplit("_", 1)[0]
+            if prefix in wanted and counts[prefix] < (wanted[prefix] if wanted[prefix] is not None else 10 ** 9):
+                selected.append(case)
+                counts[prefix] += 1
+        missing = [prefix for prefix in order if counts[prefix] == 0]
+        if missing:
+            raise ValueError(f"No questions matched category prefix(es): {', '.join(missing)}")
+        cases = selected
+    if not cases:
+        raise ValueError("No questions selected")
+    contexts = bundle.get(arm)
+    if not isinstance(contexts, dict):
+        raise ValueError(f"Bundle has no passage arm named {arm!r}")
+    ids = {case.case_id for case in cases}
+    if not subset:
+        # Without --ids/--categories the old strict contract applies: the arm
+        # must match the pinned questions exactly, with no extra IDs.
+        if bundle.get("question_count") != len(cases) or set(contexts) != ids:
+            raise ValueError("Passage export coverage does not match the pinned questions")
+    elif not ids <= set(contexts):
+        raise ValueError("Passage export coverage does not match the selected subset")
     messages = []
     records = []
     lookup = {}
@@ -81,9 +147,15 @@ def main():
                         help="Completion budget for the answering agent; reasoning models need room for both")
     parser.add_argument("--judge-max-tokens", type=int)
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=1)
+    parser.add_argument("--categories",
+                        help="Comma-separated category prefixes to judge, optionally prefix:N "
+                             "(e.g. knowledge_update,term_ambiguity:7)")
+    parser.add_argument("--ids", type=Path, help="File with one case_id per line; judges exactly those cases")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("--output must be a new file")
+    if args.categories and args.ids:
+        parser.error("Use either --categories or --ids, not both")
     if any(limit is not None and limit < 1 for limit in (args.answer_max_tokens, args.judge_max_tokens)):
         parser.error("Completion budgets must be positive")
     answer_limit = args.answer_max_tokens or (8192 if args.agent_model.startswith("deepseek-") else 2048)
@@ -91,7 +163,21 @@ def main():
 
     sources = {name: verified(args.upstream / name, blob) for name, blob in UPSTREAM.items()}
     bundle = json.loads(args.contexts.read_text(encoding="utf-8"))
-    records, messages, lookup = prepare_replay(args.dataset_dir, bundle, args.arm)
+    wanted_ids = None
+    if args.ids:
+        try:
+            wanted_ids = {line.strip() for line in args.ids.read_text(encoding="utf-8").splitlines()
+                          if line.strip()}
+        except OSError as error:
+            parser.error(f"Cannot read --ids file: {error}")
+        if not wanted_ids:
+            parser.error("--ids file is empty")
+    categories = [token.strip() for token in args.categories.split(",")] if args.categories else None
+    try:
+        records, messages, lookup = prepare_replay(args.dataset_dir, bundle, args.arm,
+                                                   categories, wanted_ids=wanted_ids)
+    except ValueError as error:
+        parser.error(str(error))
     sys.path.insert(0, str(args.upstream.resolve()))
     from baselines.rag_common import eval_lib
     from baselines.rag_common.eval_lib import run_qa

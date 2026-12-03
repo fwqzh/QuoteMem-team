@@ -358,8 +358,107 @@ without further tuning.
 At 64 KiB, mean multi-hop evidence recall increased from 30.40% to
 34.08%. None of the 149 multi-hop questions had every labelled message
 available in any of the tested arms. Any-evidence counts also fell from
-1,190 to 1,160 overall. Use `--export-arm window_neighbors` for an answer
-replay with the same budget and reader. This comparison used no model calls.
+1,190 to 1,160 overall. This comparison used no model calls. Window-anchor RRF
+ranking preserves the historical stable order on score ties; there is no
+secondary block-index sort, so replay contexts match the pre-change runs.
+
+`--export-arm` without a value now selects `window_neighbors` for a
+single-arm answer replay. An explicit arm such as `--export-arm balanced`
+still exports that arm, and omitting the flag keeps the all-arm comparison
+report without contexts. Every exported context is checked against the exact
+UTF-8 byte cap including the two-byte separators; the bundle also records
+`qa_sha256`, `dialogue_sha256`, `questions`, `reader_bytes` and `export_arm`,
+and the QA replay rejects a different question file or an over-budget context.
+
+## Temporal duration scaffold (opt-in, v3)
+
+Temporal questions are handled by an opt-in pipeline in
+`examples.evermem_qa`; it is not a global scorer change.
+
+- `--annotate-dates` adds weekday labels and resolves `today`, `tomorrow` and
+  weekday names against each message timestamp for TP/duration questions. It
+  removes whole trailing passages until the exact UTF-8 byte budget, including
+  separators, holds, so a multi-byte character is never split.
+- `--duration-scaffold` selects the duration prompt only when the question
+  asks for a duration/interval and has no options. It reads date pairs from an
+  actual `Final:` line only; a raw final line is not a fallback. Complete,
+  calendar-valid, non-reversed `YYYY-MM-DD|YYYY-MM-DD` pairs are summed. A
+  reversed or invalid pair, or a multi-pair answer with any date token outside
+  a complete pair, leaves the answer unchanged instead of rewriting a subset.
+  Multiple-choice and unrelated answers are returned unchanged.
+- Counting conventions: working-day wording (`person-days`, `work days`,
+  `working days`, `business days`) counts Monday–Friday inclusively; ordinary
+  TP questions count calendar days inclusively; other categories count the
+  calendar interval exclusively.
+
+The recipe is the v3 temporal pipeline: WN evidence, optional date annotation,
+then model-quoted anchor dates with system-side arithmetic. It is a component
+recipe, not a claim that every question improves.
+
+## LLM phrase-quote retrieval (opt-in)
+
+`examples.evermem_quote` is a separate, opt-in escalation stage. Round 1 is the
+normal `window_neighbors` context at the full reader budget. One model call
+reads that complete context, not a short excerpt, and proposes queries that
+copy exact task/artifact names and status words. Queries are filtered for
+verbatim grounding and instruction-like prompt injection before use. Each
+query contributes at most twenty anchors; round 2 is packed into at most one
+third of the byte budget including its separators, and round 1 fills the
+remaining budget with stable de-duplication. The bundle is replay-compatible
+with `examples.evermem_qa --evidence-replay`.
+
+```sh
+python3 -m examples.evermem_quote --dialogue evermem-data/dialogue.json \
+  --qa evermem-data/qa_01.json --output bench-results/quote-01.json \
+  --category MH --limit 10
+# Re-run only baseline failures; the previous QA report is the subset source.
+python3 -m examples.evermem_quote --dialogue evermem-data/dialogue.json \
+  --qa evermem-data/qa_01.json --failed-from bench-results/wn-qa-01.json \
+  --not-found-only --output bench-results/quote-rescue-01.json
+```
+
+The stage writes a matching `*-qa.json` subset so the replay validator sees the
+same question IDs. `--output` and `--qa-output` (default `<output>-qa.json`)
+must both be new paths: the CLI checks them, the default companion path, and
+all input aliases before any model work, then creates each file exclusively.
+`--limit` must be nonnegative. Gold reference IDs and gold answers are never
+placed in the query prompt; recall is computed only after the context has been
+frozen. Multi-hop
+remains on plain `window_neighbors` by default because the historical probe
+scored 6/50 both with and without this escalation; the quote stage is opt-in
+for targeted failure rescues.
+
+## Bounded transient retries
+
+`examples.retries` is the single retry loop used by the EverMem QA reader and
+judge and by the quote stage. The OpenAI-compatible client is created with
+`max_retries=0`, so there are no nested SDK retries. A 429 waits
+`15 * 2**attempt` seconds and a dropped connection waits `10 + 5 * attempt`
+seconds, both capped at 300 seconds. The final attempt re-raises the original
+provider error without sleeping. Permanent errors are not caught.
+
+## Historical component runs (not independently reproduced)
+
+The numbers below come from separate local component experiments using a
+custom EverMem QA protocol with the same hosted model as reader and judge
+(`maas-qwen3.7-max`, an OpenAI-compatible gateway) and binary grading. They are
+not the official Add/Search/Answer/Evaluate protocol and are not reproduced by
+this checkout's test suite or by a new paid run here.
+
+- Plain `window_neighbors` at 64 KiB: 339/488 (69.5%) on topic 01 and 347/471
+  (73.7%) on topic 02.
+- 359/488 (73.6%) on topic 01 is an assembly of component runs: 322 non-TP
+  correct plus 37 TP correct. It is not a single end-to-end run and must not be
+  presented as a full-context or leaderboard result.
+- The quote stage rescued 5 of 16 TP `not found` questions in its failure-only
+  probe; multi-hop accuracy did not move.
+- The GroupMemBench Finance term-ambiguity booster moved 17/45 to 18/45 on the
+  explicitly failed subset. That is a failure-only arm, not a fresh full-domain
+  score. Healthcare's small probe is likewise component evidence only.
+
+The policy-ledger (D) and decision-ledger (F) experiments are not promoted:
+D's scoring is incomplete and F was net-neutral. Their notes are historical;
+no paused experiment is resumed here.
 
 ## Structural windows beat fixed chunks (2026-12-02)
 

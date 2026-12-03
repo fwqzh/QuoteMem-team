@@ -5,6 +5,7 @@ inside the same authority transaction as its memory mutations. QuoteMem's
 personal HTTP ingest does not participate in that transaction.
 """
 
+import os
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -17,7 +18,29 @@ BOOTSTRAP_TABLES = frozenset({
 
 
 def mark_workspace(root):
-    (root / MARKER).write_text(FORMAT, encoding="ascii")
+    (root / MARKER).write_text(FORMAT, encoding="utf-8")
+
+
+def _ensure_private_root(root):
+    """Create the authority directory with the platform's private semantics.
+
+    POSIX keeps QuoteMem-team's historical ``0700`` directory. Windows chmod
+    bits do not express privacy, so the directory is created by QuoteMem's
+    native helper, which applies and validates a protected DACL. The helper
+    fails closed on an unsafe existing directory; this adapter must not repair
+    or bypass that check.
+    """
+    if os.name == "nt":
+        from quotemem.core.platform_files import ensure_private_directory
+
+        # The native helper creates exactly one private directory. Callers can
+        # pass a nested authority path, so create any missing ordinary parents
+        # first and leave the private-DACL check (and its fail-closed error)
+        # solely on the authority leaf.
+        root.parent.mkdir(parents=True, exist_ok=True)
+        ensure_private_directory(root)
+    else:
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
 
 
 class _Row:
@@ -88,12 +111,12 @@ class HeavenBaseAuthority:
         from quotemem.store.hb_runtime import open_runtime
 
         self.root = Path(root).resolve()
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        _ensure_private_root(self.root)
         marker = self.root / MARKER
         if marker.is_symlink():
             raise RuntimeError("Not a recognized Team HeavenBase workspace")
         if marker.exists():
-            if not marker.is_file() or marker.read_text(encoding="ascii") != FORMAT:
+            if not marker.is_file() or marker.read_text(encoding="utf-8") != FORMAT:
                 raise RuntimeError("Not a recognized Team HeavenBase workspace")
         else:
             if any(self.root.iterdir()):

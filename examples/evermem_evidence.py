@@ -14,6 +14,7 @@ from examples.evermem_retrieval import category, gold_ids, message_id, recall_me
 
 WORDS = re.compile(r"[a-z0-9_]+")
 ARMS = ("ranked_50", "ranked_200", "adjacent", "balanced", "channel_day", "window_neighbors")
+DEFAULT_EXPORT_ARM = "window_neighbors"
 
 
 @dataclass(frozen=True)
@@ -122,7 +123,10 @@ def main():
     parser.add_argument("--qa", type=Path, required=True)
     parser.add_argument("--reader-bytes", type=int, default=65536)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--export-arm", choices=ARMS, help="Include this arm's passages for an answer replay")
+    parser.add_argument("--export-arm", nargs="?", const=DEFAULT_EXPORT_ARM, choices=ARMS,
+                        help="Include this arm's passages for an answer replay; "
+                             f"omitting the value selects {DEFAULT_EXPORT_ARM}, and omitting the flag "
+                             "keeps the all-arm comparison only")
     args = parser.parse_args()
     if args.reader_bytes < 1 or args.output.exists():
         parser.error("Use a positive byte budget and a new output path")
@@ -142,9 +146,9 @@ def main():
     def selections(question):
         tokens = WORDS.findall(question["Q"].lower())
         scores = index.get_scores(tokens)
-        rank = sorted(range(len(scores)), key=scores.__getitem__, reverse=True)[:200]
+        rank = sorted(range(len(scores)), key=lambda position: (-scores[position], position))[:200]
         scores = window_index.get_scores(tokens)
-        windows_ranked = sorted(range(len(scores)), key=scores.__getitem__, reverse=True)
+        windows_ranked = sorted(range(len(scores)), key=lambda position: (-scores[position], position))
         adjacent = adjacent_order(rank[:50], neighbors)
         related = adjacent_order(window_anchors(rank, windows_ranked, placements), neighbors)
         return {arm: pack((source[i] for i in order), args.reader_bytes)
@@ -167,6 +171,10 @@ def main():
     report = {"qa_sha256": hashlib.sha256(qa).hexdigest(), "dialogue_sha256": hashlib.sha256(dialogue).hexdigest(),
               "questions": len(questions), "reader_bytes": args.reader_bytes, "arms": score(replay(), questions)}
     if args.export_arm:
+        for question in questions:
+            passages = contexts[question["id"]]
+            if len("\n\n".join(passages).encode("utf-8")) > args.reader_bytes:
+                parser.error("Exported passages exceed the reader byte budget")
         report.update(export_arm=args.export_arm, contexts=contexts)
     with args.output.open("x", encoding="utf-8") as output:
         json.dump(report, output, ensure_ascii=False)

@@ -395,10 +395,17 @@ reader/judge protocols and are not directly comparable.
 
 ```sh
 git clone --filter=blob:none --no-checkout https://github.com/UCSB-NLP-Chang/GroupMemBench.git groupmem-source
+git -C groupmem-source config core.autocrlf false
 git -C groupmem-source sparse-checkout set data/final/Healthcare questions/Healthcare
 git -C groupmem-source checkout 461f00c3e8a1a4a3a2ed5814b729014502c4702f
 python3 -m examples.groupmem --dataset-dir groupmem-source --output groupmem-results.json --semantic
 ```
+
+The checkout must keep the pinned files byte-for-byte: `examples.groupmem.verified`
+checks each file's Git blob SHA-1. On Windows, set `core.autocrlf=false` before
+the checkout (and `PYTHONUTF8=1` for the Python process) so Git does not
+rewrite LF line endings; a CRLF checkout fails the blob check. Include
+`baselines` and `prompts` in the sparse checkout when running the scorer.
 
 Set `AML_ANSWER_API_KEY` and `TEAM_SEMANTIC_EMBED_KEY` before running.
 Use `--per-type 0` to evaluate all questions for a domain. Pass
@@ -434,6 +441,46 @@ in both runners via `--plan-model`. Use `--plan-file` to freeze and reuse
 the generated queries. On the 24-question Technology
 pilot, hybrid recall scored 0.3288 local F1, hosted reranking scored 0.2964,
 and query decomposition plus reranking scored 0.3137.
+
+For cheap probe runs, `--categories` accepts comma-separated category
+prefixes and an optional `prefix:N` count, and `--ids` accepts a file with one
+case ID per line. The two selectors are mutually exclusive. Selection keeps
+the pinned question order, rejects unknown IDs, invalid counts and empty
+matches with an explicit error, and lets a subset bundle cover only the
+selected cases. Judge runs without `--ids`/`--categories` keep the old strict
+contract: the passage arm must match the pinned question set exactly and may
+not contain extra IDs. Subset runs validate that every selected ID/prefix is
+present in the arm.
+
+The offline lesson booster is opt-in and portable:
+
+```sh
+python3 -m examples.groupmem_lessons --corpus <domain-corpus.json> \
+  --baseline <existing-contexts.json> --arm message_thread_hybrid \
+  --dataset-dir groupmem-source --failed-from <judged.jsonl> \
+  --categories term_ambiguity --output <booster.json>
+```
+
+It selects only explicitly failed judged cases, keeps the strongest baseline
+arm's first six passages, appends at most four de-duplicated lesson records
+with original channel/timestamp/author citations, and never exceeds ten
+passages. A lesson record must contain a bounded retrospective marker before
+either phase/project or topic selection; the capitalized project anchor is
+case-sensitive so ordinary lowercase phrases do not qualify. Lesson retrieval
+uses phase/project names, topic terms and domain abbreviations; it never reads
+the case's answer or gold labels. The report preserves the baseline bundle's
+revision, domain and per-type coverage; `--domain`, when supplied, must match
+the bundle. Every requested failed case must have baseline passages, so a
+missing baseline is an error rather than a lessons-only replacement. Both the
+booster and its `<booster.json>.ids` companion must be new alias-free paths and
+are created exclusively; the `.ids` file is for `examples.groupmem_judge
+--ids`.
+
+Historical failure-only component evidence, not a new full-domain run and not
+reproduced here: the Finance term-ambiguity booster moved 17/45 to 18/45, and
+the Healthcare term-ambiguity probe moved 0/7 to 2/7. The policy-ledger (D)
+and decision-ledger (F) experiments are not promoted: D's scoring is
+incomplete and F was net-neutral.
 
 The following runs used Qwen Flash with the upstream prompts for both
 answering and judging. Each arm used up to ten passages.
