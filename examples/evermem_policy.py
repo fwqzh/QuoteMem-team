@@ -27,7 +27,7 @@ MAX_RECORDS = 8
 SNIPPET_CHARS = 300
 
 TERM = re.compile(r"[a-z0-9_]+")
-TECHNICAL_ID = re.compile(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b")
+TECHNICAL_ID = re.compile(r"\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+\b")
 POLICY = re.compile(
     r"\bVP_\d{3}\b|\bSG_[A-Z_]+\b|\bP0_[A-Z_]+\b|\bPROTOCOL_[A-Z_0-9]+\b|"
     r"\bpolicy\b|system-level rule|must enforce|must unconditionally|"
@@ -68,8 +68,19 @@ def policy_messages(messages):
     return [message for message in messages if POLICY.search(message["content"])]
 
 
-def _record_snippet(message, snippet_chars):
-    return message["content"][:snippet_chars]
+def _record_snippet(message, snippet_chars, matched_ids=()):
+    """A contiguous original source window that keeps the policy marker."""
+    content = message["content"]
+    if len(content) <= snippet_chars:
+        return content
+    match = next((hit for hit in TECHNICAL_ID.finditer(content) if hit.group() in matched_ids),
+                 None) or POLICY.search(content)
+    if match is None:
+        return content[:snippet_chars]
+    lead = max(0, min(80, snippet_chars - len(match.group())))
+    start = max(0, match.start() - lead)
+    start = min(start, len(content) - snippet_chars)
+    return content[start:start + snippet_chars]
 
 
 def select_policy_records(question, messages, *, limit=MAX_RECORDS,
@@ -87,7 +98,8 @@ def select_policy_records(question, messages, *, limit=MAX_RECORDS,
             continue
         content = message["content"]
         record_ids = set(TECHNICAL_ID.findall(content))
-        id_hits = len(identifiers & record_ids)
+        matched_ids = identifiers & record_ids
+        id_hits = len(matched_ids)
         overlap = len(terms & set(TERM.findall(content.lower())))
         if overlap < min_overlap and id_hits < 1:
             continue
@@ -98,7 +110,7 @@ def select_policy_records(question, messages, *, limit=MAX_RECORDS,
             "overlap": overlap,
             "position": message["position"],
             "message": message,
-            "snippet": _record_snippet(message, snippet_chars),
+            "snippet": _record_snippet(message, snippet_chars, matched_ids),
         })
     candidates.sort(key=lambda item: (-item["score"], -item["id_hits"],
                                       -item["overlap"], item["position"]))

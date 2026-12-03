@@ -610,6 +610,7 @@ class EverMemQAGateAndFallbackTest(unittest.TestCase):
                 {"answers": [{"id": "F_TP_Top01_001", "correct": True},
                              {"id": "F_TP_Top01_002", "correct": False}]}, "TP"),
                 {"correct": 1, "total": 2, "accuracy": 0.5})
+            self.assertEqual(replay_reports.category_score({"TP": "17/60"}, "TP")["correct"], 17)
 
     def test_only_augmented_replay_calls_reader_for_changed_rows(self):
         first, second = "MA_U_Top01_001", "MA_U_Top01_002"
@@ -730,7 +731,6 @@ class EverMemPolicyReplayTest(unittest.TestCase):
         self.assertEqual(evermem_policy.fit_ledger(["普通"], ["[POLICY LEDGER] 很长"], 6), ["普通"])
 
     def test_selection_uses_exact_option_ids_and_two_term_overlap(self):
-        _, _, _, _, _ = self.fixture()
         questions = self.fixture()[0]
         dialogue = [
             {"date": "2025-01-01", "dialogues": {"Group 1": [
@@ -743,6 +743,9 @@ class EverMemPolicyReplayTest(unittest.TestCase):
             ]}},
         ]
         messages = evermem_policy.policy_messages(evermem_policy.dialogue_messages(dialogue))
+        self.assertEqual(evermem_policy.option_technical_ids(
+            {"options": {"A": "Check `report_type` and PROC_STRATEGY_SYNC_AUDIT_V1."}}),
+            {"report_type", "PROC_STRATEGY_SYNC_AUDIT_V1"})
         first = evermem_policy.select_policy_records(questions[0], messages)
         self.assertEqual(first[0]["message"]["speaker"], "A")
         self.assertGreaterEqual(first[0]["id_hits"], 1)
@@ -752,7 +755,6 @@ class EverMemPolicyReplayTest(unittest.TestCase):
         self.assertEqual(evermem_policy.select_policy_records(questions[2], messages), [])
 
     def test_records_are_original_truncated_deduped_stable_and_bounded(self):
-        _, _, _, _, _ = self.fixture()
         question = {"id": "MA_U_Top01_001",
                     "Q": "PROC_STRATEGY_SYNC_AUDIT_V1 policy audit", "options": {}}
         long_text = "PROC_STRATEGY_SYNC_AUDIT_V1 policy " + "x" * 500
@@ -773,6 +775,13 @@ class EverMemPolicyReplayTest(unittest.TestCase):
         self.assertEqual(records[1]["message"]["speaker"], "B")
         self.assertLessEqual(len(records[0]["snippet"]), 300)
         self.assertTrue(records[0]["snippet"].startswith("PROC_STRATEGY_SYNC_AUDIT_V1 policy "))
+        late = "x" * 320 + " policy must enforce emergency_level handling " + "y" * 80
+        snippet = evermem_policy._record_snippet({"content": late}, 300)
+        self.assertLessEqual(len(snippet), 300)
+        self.assertIn("policy must enforce emergency_level", snippet)
+        text = {"content": "policy " + "x" * 320 + " report_type: use the escalation workflow"}
+        self.assertIn("report_type", evermem_policy._record_snippet(text, 40, {"report_type"}))
+
 
     def test_report_requires_plain_same_topic_and_literal_false_values(self):
         questions, qa_bytes, _, _, report = self.fixture()
