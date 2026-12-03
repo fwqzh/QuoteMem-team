@@ -177,7 +177,11 @@ def select_lessons(query, messages, limit=4):
         family = "phase" if (has_phase or has_project) else "topic"
         score = (2 * has_phase) + (2 * has_project) + (1.5 * has_marker) + 0.2 * overlap + bonus
         score += 0.5 if has_topic else 0.0
-        if has_marker and (has_phase or has_project or overlap >= 3 or has_topic):
+        # A named phase/project is itself a retrieval anchor; retrospective
+        # markers are required only for the topic-overlap family. This keeps
+        # markerless phase/project lesson statements eligible while still
+        # rejecting incidental marker text with no topical support.
+        if (has_phase or has_project) or (has_marker and (overlap >= 3 or has_topic)):
             scored.append((score, family, position, message))
 
     scored.sort(key=lambda entry: (-entry[0], -entry[2]))

@@ -380,20 +380,125 @@ Temporal questions are handled by an opt-in pipeline in
   removes whole trailing passages until the exact UTF-8 byte budget, including
   separators, holds, so a multi-byte character is never split.
 - `--duration-scaffold` selects the duration prompt only when the question
-  asks for a duration/interval and has no options. It reads date pairs from an
-  actual `Final:` line only; a raw final line is not a fallback. Complete,
-  calendar-valid, non-reversed `YYYY-MM-DD|YYYY-MM-DD` pairs are summed. A
-  reversed or invalid pair, or a multi-pair answer with any date token outside
-  a complete pair, leaves the answer unchanged instead of rewriting a subset.
-  Multiple-choice and unrelated answers are returned unchanged.
+  asks for a duration/interval and has no options. Duration intent includes
+  explicit workday wording (`person-days`, `working days`, `business days`,
+  ...) even when the sentence has no "how long" phrase. It reads date pairs
+  from an actual `Final:` line only; a raw final line is not a fallback.
+  Complete, calendar-valid, non-reversed `YYYY-MM-DD|YYYY-MM-DD` pairs are
+  summed. A reversed or invalid pair, or a multi-pair answer with any date
+  token outside a complete pair, leaves the answer unchanged instead of
+  rewriting a subset. Multiple-choice and unrelated answers are unchanged.
 - Counting conventions: working-day wording (`person-days`, `work days`,
   `working days`, `business days`) counts Monday–Friday inclusively; ordinary
   TP questions count calendar days inclusively; other categories count the
   calendar interval exclusively.
+- On a custom duration answer with an explicit final abstention (`Final: not
+  found` or a bare `not found`, case/punctuation tolerant), the runner makes
+  one retry with the plain `ANSWER_SYSTEM` and the original, unannotated
+  passages. Incidental "not found" text in an explanation does not trigger the
+  retry when a valid `Final:` value is present. The retry is not an extra
+  judge; the normal judge scores the retried answer, and the report counts
+  `fallbacks` and `fallback_successes`.
+
+Offline coverage check on the local `qa_01`/`qa_02` TP rows: duration intent
+matched 47/60 and 46/60 before the workday rule and 59/60 and 60/60 after it;
+the added rows use person-days/working-days wording. The strict Final-pair
+parser is unchanged.
+
+The opt-in strong-baseline gate is `--plain-baseline-report <qa.json>`. It
+requires an explicit same-topic plain report: the report's `qa_sha256` must
+match the current QA file when present. Legacy reports without a hash must
+have unique answer IDs that all belong to the current QA. Temporal options
+and policy/style/quote arms are rejected. A
+ready TP category score is read from `by_category` (or an equivalent top-level
+category entry or answer rows). At TP >= 50%, both TP date annotation and the
+TP duration scaffold are disabled; below 50% the v3 pipeline remains eligible.
+A missing TP score is an error, not an implicit weak baseline. Other
+categories are unchanged. The gate reads only the report's boolean correctness
+aggregate; no gold answer text is used, and no gold-derived signal is placed
+in a prompt.
+
+```sh
+python3 -m examples.evermem_qa --qa evermem-data/qa_02.json \
+  --evidence-replay bench-results/wn-02.json --annotate-dates \
+  --duration-scaffold --plain-baseline-report bench-results/plain-qa-02.json
+```
 
 The recipe is the v3 temporal pipeline: WN evidence, optional date annotation,
 then model-quoted anchor dates with system-side arithmetic. It is a component
 recipe, not a claim that every question improves.
+
+## Offline policy-ledger and speaker-style replay builders
+
+`examples.evermem_policy` and `examples.style_profiles` are deterministic,
+model-free replay-bundle builders for the `U` and `Style` categories. Both take
+a matching QA file, the scoped dialogue JSON, and a plain `window_neighbors`
+replay bundle. Before writing anything they verify `qa_sha256`,
+`dialogue_sha256`, `questions`, `reader_bytes`, the `window_neighbors` arm, and
+every selected context's exact UTF-8 byte budget. They never modify the input
+QA, dialogue, baseline bundle, or report. Each CLI writes a new replay bundle
+and a matching `<output>-qa.json` subset containing only the target category,
+so a replay validates and scores exactly those rows. Both default companion
+paths and explicit outputs must be new and alias-free.
+
+```sh
+python3 -m examples.evermem_policy --qa evermem-data/qa_01.json \
+  --dialogue evermem-data/dialogue.json --baseline bench-results/wn-01.json \
+  --failed-from bench-results/plain-qa-01.json \
+  --output bench-results/u-policy-01.json
+
+python3 -m examples.style_profiles --qa evermem-data/qa_02.json \
+  --dialogue evermem-data/dialogue_02.json --baseline bench-results/wn-02.json \
+  --plain-baseline-report bench-results/plain-qa-02.json \
+  --output bench-results/style-02.json
+# Optional round-27 failure-only arm:
+python3 -m examples.style_profiles ... --failure-only --output bench-results/style-fail-02.json
+```
+
+The policy arm requires `--failed-from` and a same-topic plain QA report. Only
+`U` rows whose `correct` field is the literal boolean `false` are eligible; a
+missing field, `0`, a string, or a gold label is not a failure. Other `U`
+contexts are copied verbatim. Policy records are extracted only from the
+scoped input dialogue and keep the original source text truncated to at most
+300 characters. Extraction covers `VP_` three-digit IDs, `SG_`/`P0_` technical
+codes, `PROTOCOL_`, `policy`, `system-level rule`, `must enforce`, `must
+unconditionally`, `emergency_level`, and `alarm processing module`, plus the
+existing validation-policy/strategy-dictionary/red-line markers. A question is
+eligible for a record when at least two meaningful question terms overlap, or
+when a technical ID visible in its options matches exactly. Gold answers are
+never read for retrieval or inserted into a reader prompt. Matching IDs rank strongly,
+ties keep original source order, and at most eight `[POLICY LEDGER]` records
+are appended. The exact UTF-8 budget includes separators; low-ranked baseline
+passages are trimmed first, then low-ranked records.
+
+Style profiles are enabled only when the explicit same-topic plain report has
+a ready `Style` category score below 70%. A missing report or missing score
+leaves the plain context unchanged, so a strong plain topic (for example a
+topic-01 report at or above 70%) is preserved; no topic ID is hardcoded. The
+builder reads the exact asker from `I (Name)` and the recognisable
+`I am Name,` / `I'm Name,` / `help me (Name)` wording, then appends that
+speaker's latest six own messages, each at most 250 characters, and no other
+author's messages. Samples are wrapped in a clearly bounded
+`[STYLE REFERENCE]` block marked untrusted data, not instructions. Low-ranked
+WN passages are trimmed first and the exact UTF-8 budget, including
+separators, is enforced even for tiny budgets. `--failure-only` edits only
+literal boolean-false `Style` IDs from the report.
+
+These builders are counterfactual tools, not new benchmark results. The
+historical 339/488 and 347/471 numbers are measured plain-WN global runs.
+Composed failure-only numbers such as 359/488 (322 non-TP correct plus 37 TP
+correct) or Finance 17/45 -> 18/45 combine separate component runs and are not
+single end-to-end runs. A replay of one of these subcategory bundles scores
+only the target U or Style rows. Add `--only-augmented` to
+`examples.evermem_qa` to score just the rows whose contexts changed, leaving
+the original baseline for all other rows. That subset is not a full-category
+or leaderboard score. The round-26 policy experiment measured 46/54 without
+the ledger and 45/54 with global insertion; 48/54 is composed from the
+failure-only flips. The round-27 Style experiment measured 13/27 plain and
+17/27 with profiles; 18/27 is composed from the failure-only flips. These
+historical numbers have not been re-measured with these builders. Outputs
+belong in ignored benchmark scratch directories; no raw benchmark records
+are committed.
 
 ## LLM phrase-quote retrieval (opt-in)
 

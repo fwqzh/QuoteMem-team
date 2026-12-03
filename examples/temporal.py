@@ -86,8 +86,14 @@ def is_multiple_choice(question):
 
 
 def duration_intent(question):
-    """True only for natural-language duration/interval questions."""
-    return bool(DURATION_INTENT.search(question_text(question)))
+    """True for natural-language duration/interval questions.
+
+    Workday wording (``person-days``, ``working days``, ...) is itself a
+    duration signal even when the sentence does not contain an explicit
+    "how long" phrase, so it is accepted alongside ``DURATION_INTENT``.
+    """
+    text = question_text(question)
+    return bool(WORKDAY_HINT.search(text) or DURATION_INTENT.search(text))
 
 
 def final_segment(text):

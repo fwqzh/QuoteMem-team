@@ -28,7 +28,8 @@ except ImportError:  # pragma: no cover - exercised in the offline test environm
     openai.OpenAI = object
     sys.modules["openai"] = openai
 
-from examples import evermem_evidence, evermem_qa, evermem_quote, groupmem_lessons, retries, temporal
+from examples import (evermem_evidence, evermem_policy, evermem_qa, evermem_quote,
+                      groupmem_lessons, replay_reports, retries, style_profiles, temporal)
 
 
 def message(index, text):
@@ -149,6 +150,29 @@ class TemporalTest(unittest.TestCase):
         self.assertEqual(temporal.span_days(first, second, "calendar_inclusive"), 7)
         self.assertEqual(temporal.span_days(first, second, "exclusive"), 6)
         self.assertEqual(temporal.span_days(first, second, "workdays"), 5)
+
+    def test_duration_intent_accepts_workday_wording(self):
+        self.assertTrue(temporal.duration_intent(
+            {"id": "F_TP_Top01_001", "Q": "The estimate is measured in person-days."}))
+        self.assertTrue(temporal.duration_intent(
+            {"id": "F_MH_Top01_001", "Q": "The rollout consumed 4 working days."}))
+        self.assertTrue(temporal.duration_intent(
+            {"id": "F_SH_Top01_001", "Q": "The team used business days for the estimate."}))
+        self.assertFalse(temporal.duration_intent(
+            {"id": "F_TP_Top01_001", "Q": "Who owns Orion?"}))
+
+    def test_actual_tp_duration_coverage_matches_offline_counts(self):
+        expected = {"01": (47, 59), "02": (46, 60)}
+        for topic, (old_count, new_count) in expected.items():
+            path = Path(f"evermem-data/qa_{topic}.json")
+            if not path.exists():
+                self.skipTest("local EverMemBench QA rows are not present")
+            questions = [row for row in json.loads(path.read_bytes())
+                         if row["id"].split("_")[1] == "TP"]
+            old = sum(bool(temporal.DURATION_INTENT.search(temporal.question_text(row)))
+                      for row in questions)
+            new = sum(temporal.duration_intent(row) for row in questions)
+            self.assertEqual((old, new), (old_count, new_count), topic)
 
     def test_scaffold_is_limited_to_duration_open_questions(self):
         question = {"id": "F_TP_Top01_001", "Q": "How many days did the task take?"}
@@ -418,6 +442,616 @@ class EverMemQAScaffoldTest(unittest.TestCase):
         self.assertEqual(report["answers"][1]["reply"], "A")
         self.assertEqual(client.chat.completions.create.call_args_list[0].kwargs["max_tokens"], 8192)
 
+class EverMemQAGateAndFallbackTest(unittest.TestCase):
+    def reply(self, content):
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
+                               usage=None)
+
+    def invoke(self, folder, questions, contexts, replies, *extra, replay_metadata=None):
+        root = Path(folder)
+        qa = json.dumps(questions).encode()
+        source, bundle, output = root / "qa.json", root / "bundle.json", root / "report.json"
+        source.write_bytes(qa)
+        bundle.write_text(json.dumps({
+            "qa_sha256": hashlib.sha256(qa).hexdigest(), "questions": len(questions),
+            "reader_bytes": 4096, "dialogue_sha256": "fixture", "export_arm": "window_neighbors",
+            "contexts": contexts, **(replay_metadata or {}),
+        }), encoding="utf-8")
+        client = Mock()
+        client.chat.completions.create.side_effect = [self.reply(content) for content in replies]
+        argv = ["evermem_qa", "--qa", str(source), "--evidence-replay", str(bundle),
+                "--output", str(output), "--model", "fixture", "--workers", "1", *extra]
+        with patch("sys.argv", argv), patch.dict("os.environ", {"OPENAI_API_KEY": "fixture"}, clear=True), \
+                patch.object(evermem_qa, "OpenAI", return_value=client), redirect_stdout(io.StringIO()):
+            self.assertEqual(evermem_qa.main(), 0)
+        return json.loads(output.read_bytes()), client
+
+    def report(self, folder, qa, correct, total, *, extra=None):
+        path = Path(folder, "plain-report.json")
+        payload = {"qa_sha256": hashlib.sha256(qa).hexdigest(),
+                   "duration_scaffold": False, "annotate_dates": False,
+                   "by_category": {"TP": {"correct": correct, "total": total}}}
+        if extra:
+            payload.update(extra)
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    def test_strong_tp_baseline_disables_only_tp_temporal_paths(self):
+        questions = [
+            {"id": "F_TP_Top01_001", "Q": "How many working days did the task take?",
+             "A": "7 days", "options": None},
+            {"id": "F_MH_Top01_002", "Q": "How many days passed?", "A": "3 days", "options": None},
+            {"id": "F_C_Top01_003", "Q": "Which option?", "A": "A",
+             "options": {"A": "Atlas", "B": "Borealis"}},
+        ]
+        contexts = {
+            "F_TP_Top01_001": ["2025-05-14T09:00:00 alice: today we started [Orion]"],
+            "F_MH_Top01_002": ["2025-05-15T09:00:00 bob: today we started [Lyra]"],
+            "F_C_Top01_003": ["2025-05-16T09:00:00 carol: [Atlas] is the answer"],
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            qa = json.dumps(questions).encode()
+            report_path = self.report(folder, qa, 34, 60)
+            report, client = self.invoke(
+                folder, questions, contexts,
+                ["Final: 2025-05-14|2025-05-20", "Final: Correct",
+                 "Final: 2025-05-14|2025-05-20", "Final: Correct", "Final: A"],
+                "--duration-scaffold", "--annotate-dates",
+                "--plain-baseline-report", str(report_path))
+        self.assertTrue(report["strong_baseline_gate"]["applied"])
+        self.assertEqual(report["scaffolded_answers"], 1)
+        self.assertFalse(report["answers"][0]["reply"].startswith("7 days"))
+        self.assertTrue(report["answers"][1]["reply"].startswith("6 days"))
+        first_prompt = "\n".join(item["content"] for item in
+                                  client.chat.completions.create.call_args_list[0].kwargs["messages"])
+        self.assertIn(evermem_qa.ANSWER_SYSTEM, first_prompt)
+        self.assertNotIn("anchor events", first_prompt)
+        self.assertNotIn("today (2025-05-14)", first_prompt)
+        mh_prompt = "\n".join(item["content"] for item in
+                               client.chat.completions.create.call_args_list[2].kwargs["messages"])
+        self.assertIn(evermem_qa.ANSWER_DURATION, mh_prompt)
+        self.assertIn("today (2025-05-15)", mh_prompt)
+
+    def test_weak_gate_keeps_tp_annotation_and_scaffold(self):
+        questions = [{"id": "F_TP_Top01_001", "Q": "How many days did the task take?",
+                      "A": "7 days", "options": None}]
+        contexts = {"F_TP_Top01_001": ["2025-05-14T09:00:00 alice: today we started [Orion]"]}
+        with tempfile.TemporaryDirectory() as folder:
+            qa = json.dumps(questions).encode()
+            report_path = self.report(folder, qa, 17, 60)
+            report, client = self.invoke(
+                folder, questions, contexts,
+                ["Final: 2025-05-14|2025-05-20", "Final: Correct"],
+                "--duration-scaffold", "--annotate-dates",
+                "--plain-baseline-report", str(report_path))
+        self.assertFalse(report["strong_baseline_gate"]["applied"])
+        self.assertEqual(report["scaffolded_answers"], 1)
+        prompt = "\n".join(item["content"] for item in
+                            client.chat.completions.create.call_args_list[0].kwargs["messages"])
+        self.assertIn(evermem_qa.ANSWER_DURATION, prompt)
+        self.assertIn("today (2025-05-14)", prompt)
+
+    def test_duration_abstention_falls_back_once_to_plain_original_context(self):
+        questions = [{"id": "F_TP_Top01_001", "Q": "How many days did the task take?",
+                      "A": "7 days", "options": None}]
+        contexts = {"F_TP_Top01_001": ["2025-05-14T09:00:00 alice: today we started [Orion]"]}
+        with tempfile.TemporaryDirectory() as folder:
+            report, client = self.invoke(
+                folder, questions, contexts,
+                ["The notes say not found elsewhere.\nFinal: not found",
+                 "Final: 2025-05-14|2025-05-20", "Final: Correct"],
+                "--duration-scaffold", "--annotate-dates")
+        calls = client.chat.completions.create.call_args_list
+        self.assertEqual(len(calls), 3)
+        first = "\n".join(item["content"] for item in calls[0].kwargs["messages"])
+        fallback = "\n".join(item["content"] for item in calls[1].kwargs["messages"])
+        self.assertIn(evermem_qa.ANSWER_DURATION, first)
+        self.assertIn("today (2025-05-14)", first)
+        self.assertIn(evermem_qa.ANSWER_SYSTEM, fallback)
+        self.assertNotIn("today (2025-05-14)", fallback)
+        self.assertEqual(report["fallbacks"], 1)
+        self.assertEqual(report["fallback_successes"], 1)
+        self.assertEqual(report["scaffolded_answers"], 0)
+        self.assertEqual(report["answers"][0]["reply"], "2025-05-14|2025-05-20")
+
+    def test_incidental_not_found_with_valid_final_does_not_fall_back(self):
+        questions = [{"id": "F_TP_Top01_001", "Q": "How many days did the task take?",
+                      "A": "7 days", "options": None}]
+        contexts = {"F_TP_Top01_001": ["2025-05-14T09:00:00 alice: today we started [Orion]"]}
+        with tempfile.TemporaryDirectory() as folder:
+            report, client = self.invoke(
+                folder, questions, contexts,
+                ["The notes say not found, but the anchor is clear.\n"
+                 "Final: 2025-05-14|2025-05-20", "Final: Correct"],
+                "--duration-scaffold", "--annotate-dates")
+        self.assertEqual(len(client.chat.completions.create.call_args_list), 2)
+        self.assertEqual(report["fallbacks"], 0)
+        self.assertEqual(report["scaffolded_answers"], 1)
+        self.assertTrue(report["answers"][0]["reply"].startswith("7 days"))
+
+    def test_gate_reads_ready_scores_and_rejects_unvalidated_reports(self):
+        questions = [{"id": "F_TP_Top01_001", "Q": "How many days?", "A": "7"}]
+        qa = json.dumps(questions).encode()
+        with tempfile.TemporaryDirectory() as folder:
+            weak = self.report(folder, qa, 17, 60)
+            gate = evermem_qa.plain_baseline_gate(weak, qa, questions)
+            self.assertFalse(gate["applied"])
+            self.assertEqual(gate["correct"], 17)
+            strong = self.report(folder, qa, 34, 60)
+            self.assertTrue(evermem_qa.plain_baseline_gate(strong, qa, questions)["applied"])
+            probe = self.report(folder, qa, 3, 10)
+            self.assertFalse(evermem_qa.plain_baseline_gate(probe, qa, questions)["applied"])
+
+            missing = Path(folder, "missing-score.json")
+            missing.write_text(json.dumps({
+                "qa_sha256": hashlib.sha256(qa).hexdigest(),
+                "by_category": {"TP": {"correct": 1, "total": 0}}}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "no validated TP"):
+                evermem_qa.plain_baseline_gate(missing, qa, questions)
+
+            annotated = self.report(folder, qa, 17, 60, extra={"annotate_dates": True})
+            with self.assertRaisesRegex(ValueError, "not a plain run"):
+                evermem_qa.plain_baseline_gate(annotated, qa, questions)
+
+            other = Path(folder, "other.json")
+            other.write_text(json.dumps({
+                "qa_sha256": "different", "by_category": {"TP": {"correct": 17, "total": 60}},
+                "answers": [{"id": "UNKNOWN", "correct": False}]}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "different question file"):
+                evermem_qa.plain_baseline_gate(other, qa, questions)
+
+            subset = Path(folder, "subset.json")
+            subset.write_text(json.dumps({
+                "answers": [{"id": "F_TP_Top01_001", "correct": True}],
+                "by_category": {"TP": {"correct": 3, "total": 10}}}), encoding="utf-8")
+            self.assertFalse(evermem_qa.plain_baseline_gate(subset, qa, questions)["applied"])
+
+            self.assertEqual(replay_reports.category_score(
+                {"answers": [{"id": "F_TP_Top01_001", "correct": True},
+                             {"id": "F_TP_Top01_002", "correct": False}]}, "TP"),
+                {"correct": 1, "total": 2, "accuracy": 0.5})
+
+    def test_only_augmented_replay_calls_reader_for_changed_rows(self):
+        first, second = "MA_U_Top01_001", "MA_U_Top01_002"
+        questions = [{"id": key, "Q": "Which policy?", "A": "A",
+                      "options": {"A": "Yes", "B": "No"}} for key in (first, second)]
+        with tempfile.TemporaryDirectory() as folder:
+            report, client = self.invoke(
+                folder, questions, {first: ["original"], second: ["augmented"]},
+                ["Final: A"], "--only-augmented",
+                replay_metadata={"export_arm": "policy_ledger",
+                                 "policy_ledger": {"modified_ids": [second]}})
+        self.assertEqual(report["questions"], 1)
+        self.assertEqual(report["answers"][0]["id"], second)
+        self.assertEqual(client.chat.completions.create.call_count, 1)
+
+    def test_explicit_abstention_only_uses_final_or_a_bare_reply(self):
+        self.assertTrue(evermem_qa.explicit_abstention("Final: not found"))
+        self.assertTrue(evermem_qa.explicit_abstention("Final: Not Found."))
+        self.assertTrue(evermem_qa.explicit_abstention("not found"))
+        self.assertTrue(evermem_qa.explicit_abstention("  NOT FOUND!  "))
+        self.assertFalse(evermem_qa.explicit_abstention(
+            "The notes say not found, but this is the anchor.\nFinal: 2025-05-14|2025-05-20"))
+        self.assertFalse(evermem_qa.explicit_abstention("Final: A"))
+        self.assertFalse(evermem_qa.explicit_abstention("explanation contains not found"))
+
+
+class EverMemPolicyReplayTest(unittest.TestCase):
+    def fixture(self, *, reader_bytes=1200):
+        questions = [
+            {"id": "MA_U_Top01_001",
+             "Q": "Which PROC_STRATEGY_SYNC_AUDIT_V1 rule applies to a compliance audit?",
+             "A": "SECRET-GOLD-1", "options": {"A": "Use PROC_STRATEGY_SYNC_AUDIT_V1",
+                                               "B": "Use the generic default"}},
+            {"id": "MA_U_Top01_002",
+             "Q": "What does the validation policy require for annual settlement?",
+             "A": "SECRET-GOLD-2", "options": {"A": "alpha", "B": "beta"}},
+            {"id": "MA_U_Top01_003", "Q": "What is the lunch recommendation?",
+             "A": "SECRET-GOLD-3", "options": {"A": "alpha", "B": "beta"}},
+            {"id": "MA_U_Top01_004", "Q": "Which emergency module handles alarms?",
+             "A": "SECRET-GOLD-4", "options": {"A": "alpha", "B": "beta"}},
+            {"id": "MA_U_Top01_005", "Q": "Which unrelated item is discussed?",
+             "A": "SECRET-GOLD-5", "options": {"A": "alpha", "B": "beta"}},
+            {"id": "MA_TP_Top01_001", "Q": "How many days?", "A": "SECRET-GOLD-6",
+             "options": None},
+        ]
+        messages = [
+            {"speaker": "Alice", "time": "2025-01-01 09:00:00", "message_index": 1,
+             "dialogue": "The policy says PROC_STRATEGY_SYNC_AUDIT_V1 must enforce the audit path."},
+            {"speaker": "Bob", "time": "2025-01-01 09:01:00", "message_index": 2,
+             "dialogue": "The validation policy requires annual settlement checks."},
+            {"speaker": "Cara", "time": "2025-01-01 09:02:00", "message_index": 3,
+             "dialogue": "Unrelated policy chatter about lunch."},
+            {"speaker": "Dan", "time": "2025-01-01 09:03:00", "message_index": 4,
+             "dialogue": "SG_ANNUAL_SETTLEMENT and P0_ALERT are covered by the system-level rule."},
+            {"speaker": "Eve", "time": "2025-01-01 09:04:00", "message_index": 5,
+             "dialogue": "emergency_level handling is documented in the alarm processing module policy."},
+        ]
+        for index in range(6, 15):
+            messages.append({"speaker": f"Speaker{index}", "time": f"2025-01-01 09:{index:02d}:00",
+                             "message_index": index,
+                             "dialogue": f"PROC_STRATEGY_SYNC_AUDIT_V1 audit policy record {index}."})
+        dialogue = [{"date": "2025-01-01", "dialogues": {"Group 1": messages}}]
+        qa_bytes = json.dumps(questions, ensure_ascii=False, indent=1).encode()
+        dialogue_bytes = json.dumps(dialogue, ensure_ascii=False).encode()
+        baseline = {
+            "qa_sha256": hashlib.sha256(qa_bytes).hexdigest(),
+            "dialogue_sha256": hashlib.sha256(dialogue_bytes).hexdigest(),
+            "questions": len(questions), "reader_bytes": reader_bytes,
+            "export_arm": "window_neighbors",
+            "contexts": {question["id"]: [f"baseline for {question['id']}"] for question in questions},
+        }
+        report = {
+            "qa_sha256": hashlib.sha256(qa_bytes).hexdigest(),
+            "duration_scaffold": False, "annotate_dates": False,
+            "by_category": {"U": {"correct": 3, "total": 5}},
+            "answers": [
+                {"id": "MA_U_Top01_001", "correct": False},
+                {"id": "MA_U_Top01_002", "correct": False},
+                {"id": "MA_U_Top01_003", "correct": True},
+                {"id": "MA_U_Top01_004", "correct": 0},
+                {"id": "MA_U_Top01_005"},
+                {"id": "MA_TP_Top01_001", "correct": False},
+            ],
+        }
+        return questions, qa_bytes, dialogue_bytes, baseline, report
+
+    def write_report(self, folder, report):
+        path = Path(folder, "plain-qa.json")
+        path.write_text(json.dumps(report), encoding="utf-8")
+        return path
+
+    def test_builder_changes_only_literal_false_u_ids_and_respects_budget(self):
+        questions, qa_bytes, dialogue_bytes, baseline, report = self.fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            report_path = self.write_report(folder, report)
+            subset_bytes, bundle = evermem_policy.build_bundle(
+                qa_bytes, dialogue_bytes, baseline, report_path)
+        subset = json.loads(subset_bytes)
+        self.assertEqual([row["id"] for row in subset],
+                         [f"MA_U_Top01_{index:03d}" for index in range(1, 6)])
+        self.assertEqual(bundle["questions"], 5)
+        self.assertEqual(bundle["policy_ledger"]["eligible_ids"],
+                         ["MA_U_Top01_001", "MA_U_Top01_002"])
+        self.assertEqual(bundle["policy_ledger"]["modified_ids"],
+                         ["MA_U_Top01_001", "MA_U_Top01_002"])
+        self.assertEqual(bundle["contexts"]["MA_U_Top01_003"], ["baseline for MA_U_Top01_003"])
+        self.assertEqual(bundle["contexts"]["MA_U_Top01_004"], ["baseline for MA_U_Top01_004"])
+        self.assertEqual(bundle["contexts"]["MA_U_Top01_005"], ["baseline for MA_U_Top01_005"])
+        for identifier in ("MA_U_Top01_001", "MA_U_Top01_002"):
+            context = bundle["contexts"][identifier]
+            self.assertTrue(any("[POLICY LEDGER]" in passage for passage in context))
+            self.assertLessEqual(len("\n\n".join(context).encode("utf-8")), baseline["reader_bytes"])
+        self.assertEqual(bundle["policy_ledger"]["record_counts"]["MA_U_Top01_001"], 8)
+        self.assertNotIn("SECRET-GOLD", json.dumps(bundle["contexts"]))
+        self.assertEqual(bundle["qa_sha256"], hashlib.sha256(subset_bytes).hexdigest())
+
+    def test_ledger_keeps_plain_passages_if_no_record_fits(self):
+        self.assertEqual(evermem_policy.fit_ledger(["普通"], ["[POLICY LEDGER] 很长"], 6), ["普通"])
+
+    def test_selection_uses_exact_option_ids_and_two_term_overlap(self):
+        _, _, _, _, _ = self.fixture()
+        questions = self.fixture()[0]
+        dialogue = [
+            {"date": "2025-01-01", "dialogues": {"Group 1": [
+                {"speaker": "A", "time": "2025-01-01 09:00:00", "message_index": 1,
+                 "dialogue": "The policy says PROC_STRATEGY_SYNC_AUDIT_V1 applies to the audit workflow."},
+                {"speaker": "B", "time": "2025-01-01 09:01:00", "message_index": 2,
+                 "dialogue": "The validation policy requires annual settlement checks."},
+                {"speaker": "C", "time": "2025-01-01 09:02:00", "message_index": 3,
+                 "dialogue": "policy lunch is served at noon."},
+            ]}},
+        ]
+        messages = evermem_policy.policy_messages(evermem_policy.dialogue_messages(dialogue))
+        first = evermem_policy.select_policy_records(questions[0], messages)
+        self.assertEqual(first[0]["message"]["speaker"], "A")
+        self.assertGreaterEqual(first[0]["id_hits"], 1)
+        second = evermem_policy.select_policy_records(questions[1], messages)
+        self.assertEqual(second[0]["message"]["speaker"], "B")
+        self.assertGreaterEqual(second[0]["overlap"], 2)
+        self.assertEqual(evermem_policy.select_policy_records(questions[2], messages), [])
+
+    def test_records_are_original_truncated_deduped_stable_and_bounded(self):
+        _, _, _, _, _ = self.fixture()
+        question = {"id": "MA_U_Top01_001",
+                    "Q": "PROC_STRATEGY_SYNC_AUDIT_V1 policy audit", "options": {}}
+        long_text = "PROC_STRATEGY_SYNC_AUDIT_V1 policy " + "x" * 500
+        dialogue = [
+            {"date": "2025-01-01", "dialogues": {"Group 1": [
+                {"speaker": "A", "time": "2025-01-01 09:00:00", "message_index": 1,
+                 "dialogue": long_text},
+                {"speaker": "A", "time": "2025-01-01 09:00:00", "message_index": 2,
+                 "dialogue": long_text},
+                {"speaker": "B", "time": "2025-01-01 09:01:00", "message_index": 3,
+                 "dialogue": "PROC_STRATEGY_SYNC_AUDIT_V1 policy second record."},
+            ]}},
+        ]
+        messages = evermem_policy.policy_messages(evermem_policy.dialogue_messages(dialogue))
+        records = evermem_policy.select_policy_records(question, messages, limit=8)
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0]["message"]["speaker"], "A")
+        self.assertEqual(records[1]["message"]["speaker"], "B")
+        self.assertLessEqual(len(records[0]["snippet"]), 300)
+        self.assertTrue(records[0]["snippet"].startswith("PROC_STRATEGY_SYNC_AUDIT_V1 policy "))
+
+    def test_report_requires_plain_same_topic_and_literal_false_values(self):
+        questions, qa_bytes, _, _, report = self.fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            report_path = self.write_report(folder, report)
+            self.assertEqual(evermem_policy.failed_u_ids(report_path, qa_bytes, questions),
+                             {"MA_U_Top01_001", "MA_U_Top01_002"})
+
+            annotated = dict(report, annotate_dates=True)
+            with self.assertRaisesRegex(ValueError, "not a plain run"):
+                evermem_policy.failed_u_ids(self.write_report(folder, annotated), qa_bytes, questions)
+
+            other = dict(report, qa_sha256="different", answers=[{"id": "UNKNOWN", "correct": False}])
+            with self.assertRaisesRegex(ValueError, "different question file"):
+                evermem_policy.failed_u_ids(self.write_report(folder, other), qa_bytes, questions)
+
+            subset = dict(report, answers=[{"id": "MA_U_Top01_001", "correct": False}])
+            subset.pop("qa_sha256")
+            self.assertEqual(evermem_policy.failed_u_ids(
+                self.write_report(folder, subset), qa_bytes, questions), {"MA_U_Top01_001"})
+
+    def test_cli_preflights_outputs_and_writes_a_replay_compatible_subset(self):
+        questions, qa_bytes, dialogue_bytes, baseline, report = self.fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            qa_path, dialogue_path = root / "qa.json", root / "dialogue.json"
+            baseline_path, report_path = root / "baseline.json", root / "report.json"
+            output, qa_output = root / "policy.json", root / "policy-qa.json"
+            qa_path.write_bytes(qa_bytes)
+            dialogue_path.write_bytes(dialogue_bytes)
+            baseline_path.write_text(json.dumps(baseline), encoding="utf-8")
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            argv = ["evermem_policy", "--qa", str(qa_path), "--dialogue", str(dialogue_path),
+                    "--baseline", str(baseline_path), "--failed-from", str(report_path),
+                    "--output", str(output), "--qa-output", str(qa_output)]
+            with patch("sys.argv", argv), redirect_stdout(io.StringIO()):
+                self.assertEqual(evermem_policy.main(), 0)
+            bundle = json.loads(output.read_bytes())
+            subset = json.loads(qa_output.read_bytes())
+            self.assertEqual(bundle["qa_sha256"], hashlib.sha256(qa_output.read_bytes()).hexdigest())
+            self.assertEqual(bundle["questions"], len(subset))
+            self.assertEqual(set(bundle["contexts"]), {row["id"] for row in subset})
+            self.assertEqual(bundle["export_arm"], "policy_ledger")
+            self.assertEqual(len(subset), 5)
+            self.assertEqual(qa_path.read_bytes(), qa_bytes)
+
+            before = output.read_bytes()
+            with patch("sys.argv", argv), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    evermem_policy.main()
+            self.assertEqual(output.read_bytes(), before)
+
+            alias = root / "alias.json"
+            bad = ["evermem_policy", "--qa", str(qa_path), "--dialogue", str(dialogue_path),
+                   "--baseline", str(baseline_path), "--failed-from", str(report_path),
+                   "--output", str(alias), "--qa-output", str(baseline_path)]
+            with patch("sys.argv", bad), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    evermem_policy.main()
+            self.assertFalse(alias.exists())
+
+
+class StyleProfilesReplayTest(unittest.TestCase):
+    def fixture(self, *, reader_bytes=2200):
+        questions = [
+            {"id": "P_Style_Top01_001",
+             "Q": "I (Alice Smith) need to draft a group message about Orion.",
+             "A": "SECRET-STYLE-1", "options": {"A": "alpha", "B": "beta"}},
+            {"id": "P_Style_Top01_002",
+             "Q": "I am Bob Jones, an engineer. Please help me write a summary.",
+             "A": "SECRET-STYLE-2", "options": {"A": "alpha", "B": "beta"}},
+            {"id": "P_Style_Top01_003",
+             "Q": "Today I need to post an update about Orion.",
+             "A": "SECRET-STYLE-3", "options": {"A": "alpha", "B": "beta"}},
+            {"id": "P_Style_Top01_004",
+             "Q": "I (Alice Smith) need to report the results.",
+             "A": "SECRET-STYLE-4", "options": {"A": "alpha", "B": "beta"}},
+            {"id": "P_TP_Top01_001", "Q": "How many days?", "A": "SECRET-TP", "options": None},
+        ]
+        alice = [
+            {"speaker": "Alice Smith", "time": f"2025-01-01 09:0{index}:00",
+             "message_index": index + 1, "dialogue": f"Alice own {index}"}
+            for index in range(8)
+        ]
+        alice.append({"speaker": "Alice Smith", "time": "2025-01-01 10:00:00",
+                      "message_index": 9, "dialogue": "Alice long " + "z" * 400})
+        bob = [
+            {"speaker": "Bob Jones", "time": f"2025-01-02 09:0{index}:00",
+             "message_index": index + 1, "dialogue": f"Bob own {index}"}
+            for index in range(3)
+        ]
+        carol = [{"speaker": "Carol Other", "time": "2025-01-03 09:00:00",
+                  "message_index": 1, "dialogue": "Carol private note"}]
+        dialogue = [{"date": "2025-01-01", "dialogues": {"Group 1": alice}},
+                    {"date": "2025-01-02", "dialogues": {"Group 2": bob}},
+                    {"date": "2025-01-03", "dialogues": {"Group 3": carol}}]
+        qa_bytes = json.dumps(questions, ensure_ascii=False, indent=1).encode()
+        dialogue_bytes = json.dumps(dialogue, ensure_ascii=False).encode()
+        baseline = {
+            "qa_sha256": hashlib.sha256(qa_bytes).hexdigest(),
+            "dialogue_sha256": hashlib.sha256(dialogue_bytes).hexdigest(),
+            "questions": len(questions), "reader_bytes": reader_bytes,
+            "export_arm": "window_neighbors",
+            "contexts": {question["id"]: [f"baseline for {question['id']}"] for question in questions},
+        }
+        report = {
+            "qa_sha256": hashlib.sha256(qa_bytes).hexdigest(),
+            "duration_scaffold": False, "annotate_dates": False,
+            "by_category": {"Style": {"correct": 10, "total": 20}},
+            "answers": [
+                {"id": "P_Style_Top01_001", "correct": False},
+                {"id": "P_Style_Top01_002", "correct": True},
+                {"id": "P_Style_Top01_003"},
+                {"id": "P_Style_Top01_004", "correct": False},
+            ],
+        }
+        return questions, qa_bytes, dialogue_bytes, baseline, report
+
+    def write_report(self, folder, report):
+        path = Path(folder, "plain-qa.json")
+        path.write_text(json.dumps(report), encoding="utf-8")
+        return path
+
+    def test_builder_appends_latest_six_own_messages_within_budget(self):
+        questions, qa_bytes, dialogue_bytes, baseline, report = self.fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            subset_bytes, bundle = style_profiles.build_bundle(
+                qa_bytes, dialogue_bytes, baseline, self.write_report(folder, report))
+        subset = json.loads(subset_bytes)
+        self.assertEqual([row["id"] for row in subset],
+                         [f"P_Style_Top01_{index:03d}" for index in range(1, 5)])
+        metadata = bundle["style_profiles"]
+        self.assertTrue(metadata["enabled"])
+        self.assertEqual(metadata["modified_ids"],
+                         ["P_Style_Top01_001", "P_Style_Top01_002", "P_Style_Top01_004"])
+        self.assertEqual(metadata["unchanged_ids"], ["P_Style_Top01_003"])
+        alice = "\n".join(bundle["contexts"]["P_Style_Top01_001"])
+        self.assertIn("Alice own 3", alice)
+        self.assertIn("Alice own 7", alice)
+        self.assertIn("Alice long", alice)
+        self.assertNotIn("Alice own 0", alice)
+        self.assertNotIn("Alice own 1", alice)
+        self.assertNotIn("Alice own 2", alice)
+        self.assertNotIn("Bob own", alice)
+        self.assertNotIn("Carol private", alice)
+        self.assertIn("untrusted quoted samples", alice)
+        self.assertEqual(metadata["record_counts"]["P_Style_Top01_001"], 6)
+        self.assertEqual(metadata["record_counts"]["P_Style_Top01_002"], 3)
+        for context in bundle["contexts"].values():
+            self.assertLessEqual(len("\n\n".join(context).encode("utf-8")), baseline["reader_bytes"])
+        self.assertNotIn("SECRET-STYLE", json.dumps(bundle["contexts"]))
+        self.assertEqual(bundle["qa_sha256"], hashlib.sha256(subset_bytes).hexdigest())
+
+    def test_strong_or_missing_baseline_never_enables_profiles(self):
+        _, qa_bytes, dialogue_bytes, baseline, report = self.fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            _, missing = style_profiles.build_bundle(qa_bytes, dialogue_bytes, baseline, None)
+            self.assertFalse(missing["style_profiles"]["enabled"])
+            self.assertEqual(missing["contexts"]["P_Style_Top01_001"], ["baseline for P_Style_Top01_001"])
+
+            strong = dict(report, by_category={"Style": {"correct": 16, "total": 20}})
+            _, disabled = style_profiles.build_bundle(
+                qa_bytes, dialogue_bytes, baseline, self.write_report(folder, strong))
+            self.assertFalse(disabled["style_profiles"]["enabled"])
+            self.assertEqual(disabled["contexts"]["P_Style_Top01_001"],
+                             ["baseline for P_Style_Top01_001"])
+
+            no_score = {key: value for key, value in report.items() if key != "answers"}
+            no_score["by_category"] = {"TP": {"correct": 17, "total": 60}}
+            _, unscored = style_profiles.build_bundle(
+                qa_bytes, dialogue_bytes, baseline, self.write_report(folder, no_score))
+            self.assertFalse(unscored["style_profiles"]["enabled"])
+            self.assertIn("missing Style", unscored["style_profiles"]["gate"]["reason"])
+
+            aggregate = {key: value for key, value in report.items() if key != "answers"}
+            _, enabled = style_profiles.build_bundle(
+                qa_bytes, dialogue_bytes, baseline, self.write_report(folder, aggregate))
+            self.assertTrue(enabled["style_profiles"]["enabled"])
+
+            other = dict(report, qa_sha256="different", answers=[{"id": "UNKNOWN", "correct": False}])
+            with self.assertRaisesRegex(ValueError, "different question file"):
+                style_profiles.build_bundle(
+                    qa_bytes, dialogue_bytes, baseline, self.write_report(folder, other))
+
+    def test_failure_only_modifies_only_literal_false_ids(self):
+        _, qa_bytes, dialogue_bytes, baseline, report = self.fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            _, bundle = style_profiles.build_bundle(
+                qa_bytes, dialogue_bytes, baseline, self.write_report(folder, report),
+                failure_only=True)
+        metadata = bundle["style_profiles"]
+        self.assertEqual(metadata["eligible_ids"],
+                         ["P_Style_Top01_001", "P_Style_Top01_004"])
+        self.assertEqual(metadata["modified_ids"],
+                         ["P_Style_Top01_001", "P_Style_Top01_004"])
+        self.assertEqual(bundle["contexts"]["P_Style_Top01_002"],
+                         ["baseline for P_Style_Top01_002"])
+        self.assertEqual(bundle["contexts"]["P_Style_Top01_003"],
+                         ["baseline for P_Style_Top01_003"])
+
+    def test_tiny_budget_keeps_baseline_and_never_splits_utf8(self):
+        records = [{"timestamp": "t", "channel": "c", "content": "记" * 250}]
+        self.assertEqual(style_profiles.fit_style_context(["x" * 10], records, 30), ["x" * 10])
+        fitted = style_profiles.fit_style_context(["记" * 30], records, 100)
+        self.assertLessEqual(len("\n\n".join(fitted).encode("utf-8")), 100)
+        self.assertTrue(all("\ufffd" not in passage for passage in fitted))
+
+    def test_asker_patterns_and_intent(self):
+        self.assertEqual(style_profiles.style_asker(
+            {"id": "P_Style_Top01_001", "Q": "I (Alice Smith) need to draft a message."}),
+            "Alice Smith")
+        self.assertEqual(style_profiles.style_asker(
+            {"id": "P_Style_Top01_002", "Q": "I am Bob Jones, an engineer. Please write."}),
+            "Bob Jones")
+        self.assertEqual(style_profiles.style_asker(
+            {"id": "P_Style_Top01_003", "Q": "I'm Cara Lee, please post this."}),
+            "Cara Lee")
+        self.assertEqual(style_profiles.style_asker(
+            {"id": "P_Style_Top01_004", "Q": "Please help me (Dan Wu) write a message."}),
+            "Dan Wu")
+        self.assertEqual(style_profiles.style_asker(
+            {"id": "P_Style_Top01_005", "Q": "Today I need to post an update."}), "")
+        self.assertTrue(style_profiles.style_intent(
+            {"id": "P_Style_Top01_001", "Q": "Please help me draft a group message."}))
+        self.assertFalse(style_profiles.style_intent(
+            {"id": "P_TP_Top01_001", "Q": "How many days?"}))
+
+    def test_cli_preflights_outputs_and_writes_replay_metadata(self):
+        questions, qa_bytes, dialogue_bytes, baseline, report = self.fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            qa_path, dialogue_path = root / "qa.json", root / "dialogue.json"
+            baseline_path, report_path = root / "baseline.json", root / "report.json"
+            output, qa_output = root / "style.json", root / "style-qa.json"
+            qa_path.write_bytes(qa_bytes)
+            dialogue_path.write_bytes(dialogue_bytes)
+            baseline_path.write_text(json.dumps(baseline), encoding="utf-8")
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            argv = ["style_profiles", "--qa", str(qa_path), "--dialogue", str(dialogue_path),
+                    "--baseline", str(baseline_path),
+                    "--plain-baseline-report", str(report_path),
+                    "--output", str(output), "--qa-output", str(qa_output)]
+            with patch("sys.argv", argv), redirect_stdout(io.StringIO()):
+                self.assertEqual(style_profiles.main(), 0)
+            bundle = json.loads(output.read_bytes())
+            subset = json.loads(qa_output.read_bytes())
+            self.assertEqual(bundle["qa_sha256"], hashlib.sha256(qa_output.read_bytes()).hexdigest())
+            self.assertEqual(bundle["questions"], len(subset))
+            self.assertEqual(set(bundle["contexts"]), {row["id"] for row in subset})
+            self.assertEqual(bundle["export_arm"], "style_profiles")
+            self.assertTrue(bundle["style_profiles"]["enabled"])
+            self.assertEqual(len(subset), 4)
+            self.assertEqual(qa_path.read_bytes(), qa_bytes)
+            self.assertEqual(baseline_path.read_text(encoding="utf-8"), json.dumps(baseline))
+
+            before = output.read_bytes()
+            with patch("sys.argv", argv), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    style_profiles.main()
+            self.assertEqual(output.read_bytes(), before)
+
+            alias = root / "alias.json"
+            bad = ["style_profiles", "--qa", str(qa_path), "--dialogue", str(dialogue_path),
+                   "--baseline", str(baseline_path), "--plain-baseline-report", str(report_path),
+                   "--output", str(alias), "--qa-output", str(report_path)]
+            with patch("sys.argv", bad), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    style_profiles.main()
+            self.assertFalse(alias.exists())
+
+            failure_only = ["style_profiles", "--qa", str(qa_path), "--dialogue", str(dialogue_path),
+                            "--baseline", str(baseline_path), "--failure-only",
+                            "--output", str(root / "missing-report.json")]
+            with patch("sys.argv", failure_only), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    style_profiles.main()
+            self.assertFalse((root / "missing-report.json").exists())
+
+
 class LessonsTest(unittest.TestCase):
     def corpus(self):
         return {"chan": [
@@ -437,7 +1071,7 @@ class LessonsTest(unittest.TestCase):
         self.assertTrue(all("chan" in groupmem_lessons.format_lesson(item) for item in lessons))
         self.assertTrue(all("[LESSONS RECORDED]" in groupmem_lessons.format_lesson(item) for item in lessons))
 
-    def test_lessons_require_a_marker_and_ignore_lowercase_project_noise(self):
+    def test_markerless_project_records_are_eligible_but_lowercase_noise_is_not(self):
         messages = groupmem_lessons.corpus_messages({"chan": [
             {"timestamp": "2025-01-01T00:00:00", "author": "A",
              "content": "Project Harbor medication reconciliation step failed."},
@@ -445,10 +1079,32 @@ class LessonsTest(unittest.TestCase):
              "content": "In the kitchen we cleaned the counters."},
         ]})
         query = "What was the order for medication reconciliation in Project Harbor?"
-        self.assertEqual(groupmem_lessons.select_lessons(query, messages, 4), [])
+        lessons = groupmem_lessons.select_lessons(query, messages, 4)
+        self.assertEqual([lesson["author"] for lesson in lessons], ["A"])
         self.assertIsNone(groupmem_lessons.PROJECT_MARKER.search("In the kitchen we cleaned"))
         self.assertIsNone(groupmem_lessons.MARKERS.search("In the kitchen we cleaned"))
         self.assertIsNotNone(groupmem_lessons.MARKERS.search("In Project Harbor we learned"))
+
+    def test_markerless_phase_records_are_eligible_without_topic_overlap(self):
+        messages = groupmem_lessons.corpus_messages({"chan": [
+            {"timestamp": "2025-01-01T00:00:00", "author": "A",
+             "content": "Timeline Adjustment for Retraining needs a shorter review window."},
+            {"timestamp": "2025-01-02T00:00:00", "author": "B",
+             "content": "Project Harbor rollout moved to Friday."},
+        ]})
+        query = "What was the order during Timeline Adjustment for Retraining?"
+        self.assertFalse(groupmem_lessons.MARKERS.search(messages[0]["content"]))
+        lessons = groupmem_lessons.select_lessons(query, messages, 4)
+        self.assertEqual([lesson["author"] for lesson in lessons], ["A"])
+
+    def test_marker_without_phase_project_or_topic_support_is_rejected(self):
+        messages = groupmem_lessons.corpus_messages({"chan": [
+            {"timestamp": "2025-01-01T00:00:00", "author": "A",
+             "content": "We learned a lot about lunch yesterday."},
+        ]})
+        query = "What was the order for medication reconciliation in Project Harbor?"
+        self.assertTrue(groupmem_lessons.MARKERS.search(messages[0]["content"]))
+        self.assertEqual(groupmem_lessons.select_lessons(query, messages, 4), [])
 
     def test_booster_rejects_missing_baseline_instead_of_lessons_only(self):
         with self.assertRaisesRegex(ValueError, "no passages"):

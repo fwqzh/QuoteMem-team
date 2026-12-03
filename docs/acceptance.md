@@ -464,11 +464,15 @@ python3 -m examples.groupmem_lessons --corpus <domain-corpus.json> \
 It selects only explicitly failed judged cases, keeps the strongest baseline
 arm's first six passages, appends at most four de-duplicated lesson records
 with original channel/timestamp/author citations, and never exceeds ten
-passages. A lesson record must contain a bounded retrospective marker before
-either phase/project or topic selection; the capitalized project anchor is
-case-sensitive so ordinary lowercase phrases do not qualify. Lesson retrieval
-uses phase/project names, topic terms and domain abbreviations; it never reads
-the case's answer or gold labels. The report preserves the baseline bundle's
+passages. Topic-family lesson records require a bounded retrospective marker;
+a named phase/project record is itself a retrieval anchor and may qualify
+without a marker. A marker-only record still needs at least three term
+overlaps or a domain abbreviation. The capitalized project anchor remains
+case-sensitive so ordinary lowercase phrases do not qualify, and the marker
+bonus keeps marker-bearing phase/project records ahead in ranking without
+filtering markerless ones. Lesson retrieval uses phase/project names, topic
+terms and domain abbreviations; it never reads the case's answer or gold
+labels. The report preserves the baseline bundle's
 revision, domain and per-type coverage; `--domain`, when supplied, must match
 the bundle. Every requested failed case must have baseline passages, so a
 missing baseline is an error rather than a lessons-only replacement. Both the
