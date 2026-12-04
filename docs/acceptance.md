@@ -564,8 +564,16 @@ token cap. Cases with identical evidence reuse the same answer and verdict.
 Eleven questions went from incorrect to correct and four went from correct
 to incorrect (exact two-sided McNemar p = 0.118). The earlier standalone
 DeepSeek replay answered 46 of these questions correctly. The paired runs
-cost at most CNY 2.44 before cache discounts. The result is a category-level
-assessment. The effect on the complete 715-question set is still unknown.
+for knowledge updates cost at most CNY 2.44 before cache discounts.
+
+A follow-up scored the 59 questions in the other categories whose evidence
+the text router changed. In those pairs, the control answered 32 correctly
+and the modified retrieval answered 36 correctly. The combined replay covers
+all 157 questions with changed evidence plus nine unchanged knowledge-update
+questions. It moved from 72/166 to 83/166, with 17 rescues and six regressions.
+The combined cost was at most CNY 4.03 before cache discounts. These pairs
+measure the routed changes. A fresh 715-question end-to-end result is still
+needed to report accuracy for this arm.
 
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
