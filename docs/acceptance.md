@@ -600,6 +600,26 @@ answering. The deterministic export is accepted by `groupmem_judge --arm
 bridge_quotes` and uses the original byte limit. The paid comparison also
 enforced the token limit after packing.
 
+On December 4, the paired replay scored all 182 multi-hop questions with
+`deepseek-v4-flash-0731` answering and judging. The first 64 used 16 randomly
+selected questions per domain (seed 120605). The remaining 118 reused the
+same retrieval and selection rules. Six pairs interrupted by quota errors
+completed after retrying at lower concurrency.
+
+| Questions | Original retrieval | Deterministic quotes | Flash source selection |
+| --- | ---: | ---: | ---: |
+| First 64 | 31 / 64 | 28 / 64 | 37 / 64 |
+| Remaining 118 | 60 / 118 | 61 / 118 | 69 / 118 |
+| All multi-hop | 91 / 182 (50.0%) | 89 / 182 (48.9%) | 106 / 182 (58.2%) |
+
+Flash selection rescued 24 questions and regressed nine against the original
+retrieval (two-sided exact McNemar p = 0.014 across both batches, p = 0.064 for
+the 118-question follow-up). Finance moved from 32/48 to 28/48. The other
+three domains each gained, with the largest increase in Manufacturing
+(19/45 to 28/45). Mean reader evidence fell from 3,205 to 3,133 tokens.
+The selector still reads its additional candidates in a separate call. The
+experimental cost was at most CNY 8.72 before cache discounts.
+
 `examples.groupmem_drilldown` can instead append source windows. It keeps
 all initial evidence. The short policy takes chronological neighbors and
 reply quotes around lexical anchors, within a total budget of 12,000
@@ -634,6 +654,18 @@ tokens, respectively. All three arms cost at most CNY 3.24 before cache
 discounts. This balanced pilot measures retrieval changes on the selected
 questions. The repository's full 715-question benchmark is weighted by its
 original mix of question types.
+
+The next comparison drew up to four questions per domain and type after
+excluding both earlier pilots, yielding 90 questions. All pairs completed,
+including nine recovered after the provider returned `insufficient_quota`.
+The original retrieval scored 52/90, short windows scored 53/90, and wide
+channel-day slices scored 56/90. Wide versus original produced nine rescues
+and five regressions (two-sided exact McNemar p = 0.424). Wide slices gained
+four of the 16 knowledge-update questions and lost two of the 16 abstention
+questions. Mean evidence tokens were 3,124 for original recall, 10,911 for
+short windows, and 40,847 for wide slices. The upper cost was CNY 10.58
+before cache discounts. These measurements support keeping both expansions
+as explicit benchmark arms.
 
 An offline probe checked short verbatim answer strings on 86 historical
 multi-hop failures. The original evidence contained ten. Its union with the
