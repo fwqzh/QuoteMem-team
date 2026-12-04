@@ -18,19 +18,12 @@ from threading import Lock
 
 from openai import OpenAI
 
-from examples.replay_reports import category_score, plain_report, report_matches_qa
+from examples import understand
+from examples.evaluation_adapter import count_pairs
+from examples.replay_reports import plain_report, report_matches_qa, report_rows
 from examples.retries import call_with_retries
-from examples.temporal import (
-    DATE_PAIR,
-    TEMPORAL_RECIPE,
-    WORKDAY_HINT,
-    annotate_within_budget,
-    apply_duration_scaffold,
-    duration_intent,
-    final_pairs,
-    final_segment,
-    span_days,
-)
+from examples.temporal import (TEMPORAL_RECIPE, annotate_within_budget,
+                               apply_duration_scaffold, duration_intent, final_pairs, final_segment)
 from quotemem_team import semantic
 from quotemem_team.store import Store
 
@@ -116,31 +109,45 @@ def final(text):
 TP_BASELINE_GATE = 0.50
 
 
-def plain_baseline_gate(path, qa_bytes, questions, category_name="TP",
-                        threshold=TP_BASELINE_GATE):
-    """Build the opt-in strong-plain-baseline gate for one category.
+def plain_baseline_gate(path, qa_bytes, questions, category_name=None,
+                        threshold=TP_BASELINE_GATE, *, intent="temporal"):
+    """Build the opt-in strong-baseline gate from per-question corrections.
 
-    Only an explicit plain QA report with a ready category score can enable
-    this gate. A report with temporal annotation, a duration scaffold, or a
-    policy/style/quote arm is not a plain baseline. A missing score is an
-    error rather than an implicit weak-baseline decision. The gate never
-    reads or rewrites gold answer fields; it only consumes the report's
-    boolean correctness aggregate.
+    The gate must consume a same-topic plain QA report. It selects rows whose
+    question *text* classifies as ``intent`` and whose ``correct`` field is a
+    genuine boolean, then applies the threshold to that sample. The legacy
+    per-category aggregate is deliberately not consulted: a report with only
+    ``by_category`` totals has no valid per-question temporal sample and the
+    gate stays disabled (fail-closed) instead of guessing.
+
+    A report with temporal annotation, a duration scaffold, or a policy/style/
+    quote arm is not a plain baseline. Gold answers are never read here.
+    ``category_name`` is accepted only for call compatibility and is ignored.
     """
-    payload = json.loads(Path(path).read_bytes())
+    del category_name  # Legacy label; routing is by question text only.
+    payload, rows = report_rows(path)
     if not isinstance(payload, dict):
         raise ValueError("Baseline report must be a JSON object")
     plain_report(payload)
-    rows = payload.get("answers", [])
-    if not isinstance(rows, list):
-        raise ValueError("Baseline report answers must be a list")
     report_matches_qa(payload, rows, qa_bytes, questions)
-    score = category_score(payload, category_name)
-    if score is None:
-        raise ValueError(f"Baseline report has no validated {category_name} category score")
-    return {"category": category_name, "threshold": threshold,
-            "correct": score["correct"], "total": score["total"], "accuracy": score["accuracy"],
-            "applied": score["accuracy"] >= threshold}
+    by_id = {question["id"]: question for question in questions}
+    correct = total = 0
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("correct"), bool):
+            continue
+        question = by_id.get(row.get("id"))
+        if not isinstance(question, dict) or understand.classify(question) != intent:
+            continue
+        total += 1
+        correct += int(row["correct"])
+    if total == 0:
+        return {"category": intent, "intent": intent, "threshold": threshold,
+                "correct": 0, "total": 0, "accuracy": None, "applied": False,
+                "reason": "no valid per-question samples for the intent"}
+    accuracy = correct / total
+    return {"category": intent, "intent": intent, "threshold": threshold,
+            "correct": correct, "total": total, "accuracy": accuracy,
+            "applied": accuracy >= threshold}
 
 
 def explicit_abstention(reply):
@@ -237,13 +244,22 @@ def main():
     parser.add_argument("--no-semantic", action="store_true",
                         help="Keyword-only recall; needs no embedding provider")
     parser.add_argument("--duration-scaffold", action="store_true",
-                        help="Opt-in: duration/interval questions quote anchor dates; the system computes spans")
+                        help="Opt-in: duration/interval questions quote anchor dates; output is a normalized interval")
     parser.add_argument("--annotate-dates", action="store_true",
-                        help="Opt-in: TP/duration contexts get weekday labels and resolved relative dates")
+                        help="Opt-in: temporal-intent contexts get weekday labels and resolved relative dates")
     parser.add_argument("--plain-baseline-report", type=Path,
-                        help="Opt-in strong-baseline gate: same-topic plain QA JSON; TP >=50%% "
-                             "disables TP annotation and the duration scaffold")
+                        help="Opt-in strong-baseline gate: same-topic plain QA JSON with per-question "
+                             "correct values; >=50%% on pure-text temporal intent disables temporal "
+                             "annotation and the duration scaffold")
+    parser.add_argument("--ungated-temporal", action="store_true",
+                        help="Experimental override: allow temporal augmentation without a baseline")
+    parser.add_argument("--source-dialogue", type=Path,
+                        help="Opt in to source-grounded record append from the exact replay dialogue")
     args = parser.parse_args()
+    if args.source_dialogue and not args.evidence_replay:
+        parser.error("--source-dialogue requires --evidence-replay")
+    if args.ungated_temporal and args.plain_baseline_report:
+        parser.error("--ungated-temporal cannot override a supplied baseline report")
     if args.only_augmented and (not args.evidence_replay or args.per_category):
         parser.error("--only-augmented requires --evidence-replay without --per-category")
     CONTEXT.update(items=args.max_items, bytes=args.budget_bytes)
@@ -256,7 +272,8 @@ def main():
             gate = plain_baseline_gate(args.plain_baseline_report, qa, full_questions)
         except (OSError, ValueError, json.JSONDecodeError) as error:
             parser.error(str(error))
-    tp_temporal_disabled = bool(gate and gate["applied"])
+    tp_temporal_disabled = (not args.ungated_temporal if gate is None
+                            else not gate["total"] or gate["applied"])
     if args.evidence_replay:
         try:
             contexts, retrieval = replay_contexts(
@@ -278,15 +295,36 @@ def main():
                     contexts = {q["id"]: retrieve(store, authorization, embed, q) for q in questions}
         retrieval = {"max_items": args.max_items, "wire_bytes": args.budget_bytes, "no_semantic": args.no_semantic}
 
+    if args.source_dialogue:
+        from examples.memory_ingest import ingest_dialogue, source_index
+        from examples.memory_synthesize import compose_context
+        dialogue_bytes = args.source_dialogue.read_bytes()
+        if hashlib.sha256(dialogue_bytes).hexdigest() != retrieval["dialogue_sha256"]:
+            parser.error("--source-dialogue does not match the replay dialogue hash")
+        dialogue = json.loads(dialogue_bytes)
+        records = ingest_dialogue(dialogue)
+        sources = source_index(dialogue)
+        appended = 0
+        for question in questions:
+            key = question["id"]
+            result = compose_context(contexts[key], records.store, question,
+                                     retrieval["reader_bytes"], source_lookup=sources,
+                                     min_support=2)
+            contexts[key] = list(result.passages)
+            appended += result.appended
+        retrieval = {**retrieval, "source_grounded_questions": appended}
+
     # The duration-abstention fallback reads the unannotated passages, so keep
     # an immutable copy before the opt-in annotation step mutates `contexts`.
     original_contexts = {key: list(value) for key, value in contexts.items()}
     if args.annotate_dates:
         budget = retrieval.get("reader_bytes", args.budget_bytes)
         for question in questions:
-            if tp_temporal_disabled and category(question) == "TP":
+            temporal = (understand.classify(question) == "temporal"
+                        or duration_intent(question))
+            if tp_temporal_disabled and temporal:
                 continue
-            if category(question) == "TP" or duration_intent(question):
+            if temporal:
                 contexts[question["id"]] = annotate_within_budget(contexts[question["id"]], budget)
         retrieval = {**retrieval, "annotated_dates": True}
 
@@ -315,7 +353,8 @@ def main():
         runner = judge_client if judge else client
         model = (args.judge_model or args.model) if judge else args.model
         response = call_with_retries(
-            lambda: runner.chat.completions.create(model=model, messages=messages, max_tokens=limit, **extra))
+            lambda: runner.chat.completions.create(model=model, messages=messages, max_tokens=limit,
+                                                   temperature=0, **extra))
         data = response.usage
         with usage_lock:
             totals = usage["judge" if judge else "reader"]
@@ -363,9 +402,10 @@ def main():
         else:
             prompt = render_prompt(memory, question, option_text)
             duration = args.duration_scaffold and not options and duration_intent(question)
-            if duration and tp_temporal_disabled and category(question) == "TP":
+            if duration and tp_temporal_disabled:
                 duration = False
             raw = answer_text(ANSWER_DURATION if duration else ANSWER_SYSTEM, prompt)
+            judge_pairs = ()
             if duration and explicit_abstention(raw):
                 # One plain retry over the original passages, not an extra
                 # judge: the normal judge below scores whatever comes back.
@@ -378,8 +418,9 @@ def main():
                     with scaffold_lock:
                         fallback_successes += 1
             elif duration:
-                scaffolded_reply = apply_duration_scaffold(raw, question, category(question))
+                scaffolded_reply = apply_duration_scaffold(raw, question)
                 if scaffolded_reply != raw:
+                    judge_pairs = final_pairs(final_segment(raw))
                     with scaffold_lock:
                         scaffolded += 1
                 raw = scaffolded_reply
@@ -389,8 +430,10 @@ def main():
             else:
                 if not reply:
                     return category(question), False, reply
+                judge_reply = (f"{reply} ({count_pairs(judge_pairs)} calendar days, inclusive)"
+                               if judge_pairs else reply)
                 judged = final(call(JUDGE_SYSTEM, f"Question:\n{question['Q']}\n\nGold Answer:\n"
-                                                  f"{question['A']}\n\nAgent Answer:\n{reply}",
+                                                  f"{question['A']}\n\nAgent Answer:\n{judge_reply}",
                                     args.judge_max_tokens, thinking=False, judge=True))
                 correct = "correct" in judged.lower() and "incorrect" not in judged.lower()
         return category(question), correct, reply
@@ -407,7 +450,8 @@ def main():
         by_category[name][1] += 1
         by_category[name][0] += correct
     report = {"model": args.model, "prompt_style": args.prompt_style, "questions": len(rows),
-              "judge_model": args.judge_model or args.model, "usage": usage, "retrieval": retrieval,
+              "judge_model": args.judge_model or args.model, "temperature": 0,
+              "usage": usage, "retrieval": retrieval,
               "qa_sha256": hashlib.sha256(qa).hexdigest(),
               "answer_max_tokens": args.answer_max_tokens, "judge_max_tokens": args.judge_max_tokens,
               "duration_scaffold": args.duration_scaffold,

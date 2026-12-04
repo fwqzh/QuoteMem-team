@@ -82,9 +82,12 @@ class RetryTest(unittest.TestCase):
     class Connection(Exception):
         pass
 
+    class ServerError(Exception):
+        pass
+
     def setUp(self):
         self.patch = patch.object(retries, "_transient_errors",
-                                  return_value=(self.RateLimit, self.Connection))
+                                  return_value=(self.RateLimit, self.Connection, self.ServerError))
         self.patch.start()
         self.addCleanup(self.patch.stop)
 
@@ -110,6 +113,18 @@ class RetryTest(unittest.TestCase):
 
         with patch.object(retries.time, "sleep", side_effect=sleeps.append):
             with self.assertRaises(self.Connection):
+                retries.call_with_retries(operation, attempts=3)
+        self.assertEqual(sleeps, [10, 15])
+
+    def test_server_error_uses_linear_backoff(self):
+        attempts, sleeps = [], []
+
+        def operation():
+            attempts.append(1)
+            raise self.ServerError("504")
+
+        with patch.object(retries.time, "sleep", side_effect=sleeps.append):
+            with self.assertRaises(self.ServerError):
                 retries.call_with_retries(operation, attempts=3)
         self.assertEqual(sleeps, [10, 15])
 
@@ -142,6 +157,7 @@ class RetryTest(unittest.TestCase):
     def test_delay_is_capped(self):
         self.assertEqual(retries.retry_delay(self.RateLimit("429"), 20), 300)
         self.assertEqual(retries.retry_delay(self.Connection("drop"), 200), 300)
+        self.assertEqual(retries.retry_delay(self.ServerError("504"), 200), 300)
 
 
 class TemporalTest(unittest.TestCase):
@@ -178,20 +194,29 @@ class TemporalTest(unittest.TestCase):
         question = {"id": "F_TP_Top01_001", "Q": "How many days did the task take?"}
         reply = "reasoning\nFinal: 2025-05-14|2025-05-20"
         self.assertEqual(temporal.apply_duration_scaffold(reply, question),
-                         "7 days (2025-05-14 to 2025-05-20)")
+                         "2025-05-14 → 2025-05-20")
 
-    def test_scaffold_uses_workday_and_category_conventions(self):
+    def test_scaffold_emits_interval_and_category_never_changes_output(self):
         working = {"id": "F_TP_Top01_001", "Q": "How many working days did it take?"}
-        self.assertTrue(temporal.apply_duration_scaffold(
-            "Final: 2025-05-14|2025-05-20", working).startswith("5 working days"))
+        self.assertEqual(temporal.apply_duration_scaffold(
+            "Final: 2025-05-14|2025-05-20", working), "2025-05-14 → 2025-05-20")
         mh = {"id": "F_MH_Top01_001", "Q": "How many days passed?"}
+        self.assertEqual(temporal.apply_duration_scaffold(
+            "Final: 2025-05-14|2025-05-20", mh), "2025-05-14 → 2025-05-20")
+        self.assertEqual(temporal.apply_duration_scaffold(
+            "Final: 2025-05-14|2025-05-20", mh, category_name="TP"),
+            "2025-05-14 → 2025-05-20")
+        # Archived experiment convention remains available only explicitly.
         self.assertTrue(temporal.apply_duration_scaffold(
-            "Final: 2025-05-14|2025-05-20", mh).startswith("6 days"))
+            "Final: 2025-05-14|2025-05-20", working, legacy=True).startswith("5 working days"))
+        self.assertTrue(temporal.apply_duration_scaffold(
+            "Final: 2025-05-14|2025-05-20", mh, legacy=True).startswith("6 days"))
 
     def test_scaffold_sums_pairs_but_does_not_rewrite_unrelated_answers(self):
         question = {"id": "F_TP_Top01_001", "Q": "How many days did the two tasks take?"}
         reply = "Final: 2025-05-14|2025-05-20; 2025-06-01|2025-06-02"
-        self.assertTrue(temporal.apply_duration_scaffold(reply, question).startswith("9 days"))
+        self.assertEqual(temporal.apply_duration_scaffold(reply, question),
+                         "2025-05-14 → 2025-05-20; 2025-06-01 → 2025-06-02")
         self.assertEqual(temporal.apply_duration_scaffold(
             "Final: 2025-05-14|2025-05-20", {"id": "F_TP_Top01_002", "Q": "Who owns Orion?"}),
             "Final: 2025-05-14|2025-05-20")
@@ -224,6 +249,10 @@ class TemporalTest(unittest.TestCase):
         self.assertEqual(temporal.apply_duration_scaffold(
             "Final: 9999-12-27|9999-12-31",
             {"id": "F_TP_Top01_001", "Q": "How many working days?"}),
+            "9999-12-27 → 9999-12-31")
+        self.assertEqual(temporal.apply_duration_scaffold(
+            "Final: 9999-12-27|9999-12-31",
+            {"id": "F_TP_Top01_001", "Q": "How many working days?"}, legacy=True),
             "5 working days (9999-12-27 to 9999-12-31)")
 
     def test_annotation_is_utf8_bounded_and_whole_passage_only(self):
@@ -427,20 +456,21 @@ class EverMemQAScaffoldTest(unittest.TestCase):
             }), encoding="utf-8")
             argv = ["evermem_qa", "--qa", str(source), "--evidence-replay", str(bundle),
                     "--output", str(output), "--model", "fixture", "--workers", "1",
-                    "--duration-scaffold", "--annotate-dates"]
+                    "--duration-scaffold", "--annotate-dates", "--ungated-temporal"]
             env = {"OPENAI_API_KEY": "fixture"}
             with patch("sys.argv", argv), patch.dict("os.environ", env, clear=True), \
                     patch.object(evermem_qa, "OpenAI", return_value=client), redirect_stdout(io.StringIO()):
                 self.assertEqual(evermem_qa.main(), 0)
             report = json.loads(output.read_bytes())
         self.assertEqual(report["scaffolded_answers"], 1)
-        self.assertEqual(report["temporal_recipe"], "v3")
+        self.assertEqual(report["temporal_recipe"], "v4-date-interval")
         first_prompt = "\n".join(item["content"] for item in
                                     client.chat.completions.create.call_args_list[0].kwargs["messages"])
         self.assertIn("[Wed]", first_prompt)
-        self.assertTrue(report["answers"][0]["reply"].startswith("7 days"))
+        self.assertEqual(report["answers"][0]["reply"], "2025-05-14 → 2025-05-20")
         self.assertEqual(report["answers"][1]["reply"], "A")
         self.assertEqual(client.chat.completions.create.call_args_list[0].kwargs["max_tokens"], 8192)
+        self.assertEqual(client.chat.completions.create.call_args_list[0].kwargs["temperature"], 0)
 
 class EverMemQAGateAndFallbackTest(unittest.TestCase):
     def reply(self, content):
@@ -466,17 +496,53 @@ class EverMemQAGateAndFallbackTest(unittest.TestCase):
             self.assertEqual(evermem_qa.main(), 0)
         return json.loads(output.read_bytes()), client
 
-    def report(self, folder, qa, correct, total, *, extra=None):
+    def report(self, folder, qa, correct, total, *, rows=None, extra=None):
         path = Path(folder, "plain-report.json")
         payload = {"qa_sha256": hashlib.sha256(qa).hexdigest(),
                    "duration_scaffold": False, "annotate_dates": False,
                    "by_category": {"TP": {"correct": correct, "total": total}}}
+        if rows is not None:
+            payload["answers"] = rows
         if extra:
             payload.update(extra)
         path.write_text(json.dumps(payload), encoding="utf-8")
         return path
 
-    def test_strong_tp_baseline_disables_only_tp_temporal_paths(self):
+    def test_temporal_augmentation_is_off_without_baseline(self):
+        key = "F_TP_example_001"
+        questions = [{"id": key, "Q": "How many days did the task take?", "A": "7 days"}]
+        with tempfile.TemporaryDirectory() as folder:
+            report, client = self.invoke(
+                folder, questions, {key: ["2025-05-14T09:00:00 alice: today we started"]},
+                ["Final: 7 days", "Final: Correct"], "--duration-scaffold", "--annotate-dates")
+        self.assertEqual(report["scaffolded_answers"], 0)
+        first = client.chat.completions.create.call_args_list[0].kwargs["messages"]
+        self.assertEqual(first[0]["content"], evermem_qa.ANSWER_SYSTEM)
+        self.assertNotIn("today (2025-05-14)", first[1]["content"])
+
+    def test_source_dialogue_is_verified_and_appended_in_reader(self):
+        key = "F_other_example_001"
+        q = {"id": key, "Q": "I (Alice Smith) need to draft a message for the team.",
+             "A": "A", "options": {"A": "example", "B": "other"}}
+        data = json.dumps([{"date": "2025-01-01", "dialogues": {"Group 1": [{
+            "speaker": "Alice Smith", "time": "2025-01-01 09:00:00",
+            "message_index": 1, "dialogue": "Good morning, everyone."
+        }]}}]).encode()
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "dialogue.json"
+            source.write_bytes(data)
+            meta = {"dialogue_sha256": hashlib.sha256(data).hexdigest()}
+            report, client = self.invoke(
+                folder, [q], {key: ["window evidence"]}, ["Final: A"],
+                "--source-dialogue", str(source), replay_metadata=meta)
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.invoke(folder, [q], {key: ["window evidence"]}, [],
+                            "--source-dialogue", str(source))
+        self.assertEqual(report["retrieval"]["source_grounded_questions"], 1)
+        prompt = client.chat.completions.create.call_args.kwargs["messages"][-1]["content"]
+        self.assertLess(prompt.index("window evidence"), prompt.index("Good morning, everyone."))
+
+    def test_strong_temporal_baseline_disables_temporal_paths(self):
         questions = [
             {"id": "F_TP_Top01_001", "Q": "How many working days did the task take?",
              "A": "7 days", "options": None},
@@ -491,7 +557,10 @@ class EverMemQAGateAndFallbackTest(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as folder:
             qa = json.dumps(questions).encode()
-            report_path = self.report(folder, qa, 34, 60)
+            report_path = self.report(folder, qa, 34, 60, rows=[
+                {"id": "F_TP_Top01_001", "correct": True},
+                {"id": "F_MH_Top01_002", "correct": True},
+            ])
             report, client = self.invoke(
                 folder, questions, contexts,
                 ["Final: 2025-05-14|2025-05-20", "Final: Correct",
@@ -499,9 +568,11 @@ class EverMemQAGateAndFallbackTest(unittest.TestCase):
                 "--duration-scaffold", "--annotate-dates",
                 "--plain-baseline-report", str(report_path))
         self.assertTrue(report["strong_baseline_gate"]["applied"])
-        self.assertEqual(report["scaffolded_answers"], 1)
-        self.assertFalse(report["answers"][0]["reply"].startswith("7 days"))
-        self.assertTrue(report["answers"][1]["reply"].startswith("6 days"))
+        self.assertEqual(report["strong_baseline_gate"]["intent"], "temporal")
+        self.assertEqual(report["strong_baseline_gate"]["total"], 2)
+        self.assertEqual(report["scaffolded_answers"], 0)
+        self.assertEqual(report["answers"][0]["reply"], "2025-05-14|2025-05-20")
+        self.assertEqual(report["answers"][1]["reply"], "2025-05-14|2025-05-20")
         first_prompt = "\n".join(item["content"] for item in
                                   client.chat.completions.create.call_args_list[0].kwargs["messages"])
         self.assertIn(evermem_qa.ANSWER_SYSTEM, first_prompt)
@@ -509,8 +580,9 @@ class EverMemQAGateAndFallbackTest(unittest.TestCase):
         self.assertNotIn("today (2025-05-14)", first_prompt)
         mh_prompt = "\n".join(item["content"] for item in
                                client.chat.completions.create.call_args_list[2].kwargs["messages"])
-        self.assertIn(evermem_qa.ANSWER_DURATION, mh_prompt)
-        self.assertIn("today (2025-05-15)", mh_prompt)
+        self.assertIn(evermem_qa.ANSWER_SYSTEM, mh_prompt)
+        self.assertNotIn("anchor events", mh_prompt)
+        self.assertNotIn("today (2025-05-15)", mh_prompt)
 
     def test_weak_gate_keeps_tp_annotation_and_scaffold(self):
         questions = [{"id": "F_TP_Top01_001", "Q": "How many days did the task take?",
@@ -518,7 +590,8 @@ class EverMemQAGateAndFallbackTest(unittest.TestCase):
         contexts = {"F_TP_Top01_001": ["2025-05-14T09:00:00 alice: today we started [Orion]"]}
         with tempfile.TemporaryDirectory() as folder:
             qa = json.dumps(questions).encode()
-            report_path = self.report(folder, qa, 17, 60)
+            report_path = self.report(folder, qa, 17, 60, rows=[
+                {"id": "F_TP_Top01_001", "correct": False}])
             report, client = self.invoke(
                 folder, questions, contexts,
                 ["Final: 2025-05-14|2025-05-20", "Final: Correct"],
@@ -540,7 +613,7 @@ class EverMemQAGateAndFallbackTest(unittest.TestCase):
                 folder, questions, contexts,
                 ["The notes say not found elsewhere.\nFinal: not found",
                  "Final: 2025-05-14|2025-05-20", "Final: Correct"],
-                "--duration-scaffold", "--annotate-dates")
+                "--duration-scaffold", "--annotate-dates", "--ungated-temporal")
         calls = client.chat.completions.create.call_args_list
         self.assertEqual(len(calls), 3)
         first = "\n".join(item["content"] for item in calls[0].kwargs["messages"])
@@ -563,33 +636,43 @@ class EverMemQAGateAndFallbackTest(unittest.TestCase):
                 folder, questions, contexts,
                 ["The notes say not found, but the anchor is clear.\n"
                  "Final: 2025-05-14|2025-05-20", "Final: Correct"],
-                "--duration-scaffold", "--annotate-dates")
+                "--duration-scaffold", "--annotate-dates", "--ungated-temporal")
         self.assertEqual(len(client.chat.completions.create.call_args_list), 2)
         self.assertEqual(report["fallbacks"], 0)
         self.assertEqual(report["scaffolded_answers"], 1)
-        self.assertTrue(report["answers"][0]["reply"].startswith("7 days"))
+        self.assertEqual(report["answers"][0]["reply"], "2025-05-14 → 2025-05-20")
 
-    def test_gate_reads_ready_scores_and_rejects_unvalidated_reports(self):
+    def test_gate_uses_per_question_intent_and_rejects_unvalidated_reports(self):
         questions = [{"id": "F_TP_Top01_001", "Q": "How many days?", "A": "7"}]
         qa = json.dumps(questions).encode()
         with tempfile.TemporaryDirectory() as folder:
-            weak = self.report(folder, qa, 17, 60)
+            # A legacy category aggregate is not a valid per-question sample.
+            aggregate = self.report(folder, qa, 34, 60)
+            gate = evermem_qa.plain_baseline_gate(aggregate, qa, questions)
+            self.assertFalse(gate["applied"])
+            self.assertEqual(gate["total"], 0)
+            self.assertIn("no valid per-question", gate["reason"])
+
+            weak = self.report(folder, qa, 17, 60,
+                               rows=[{"id": "F_TP_Top01_001", "correct": False}])
             gate = evermem_qa.plain_baseline_gate(weak, qa, questions)
             self.assertFalse(gate["applied"])
-            self.assertEqual(gate["correct"], 17)
-            strong = self.report(folder, qa, 34, 60)
+            self.assertEqual((gate["correct"], gate["total"]), (0, 1))
+            strong = self.report(folder, qa, 34, 60,
+                                 rows=[{"id": "F_TP_Top01_001", "correct": True}])
             self.assertTrue(evermem_qa.plain_baseline_gate(strong, qa, questions)["applied"])
-            probe = self.report(folder, qa, 3, 10)
+            probe = self.report(folder, qa, 3, 10,
+                                rows=[{"id": "F_TP_Top01_001", "correct": False}])
             self.assertFalse(evermem_qa.plain_baseline_gate(probe, qa, questions)["applied"])
 
             missing = Path(folder, "missing-score.json")
             missing.write_text(json.dumps({
                 "qa_sha256": hashlib.sha256(qa).hexdigest(),
                 "by_category": {"TP": {"correct": 1, "total": 0}}}), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "no validated TP"):
-                evermem_qa.plain_baseline_gate(missing, qa, questions)
+            self.assertFalse(evermem_qa.plain_baseline_gate(missing, qa, questions)["applied"])
 
-            annotated = self.report(folder, qa, 17, 60, extra={"annotate_dates": True})
+            annotated = self.report(folder, qa, 17, 60, rows=[
+                {"id": "F_TP_Top01_001", "correct": False}], extra={"annotate_dates": True})
             with self.assertRaisesRegex(ValueError, "not a plain run"):
                 evermem_qa.plain_baseline_gate(annotated, qa, questions)
 
@@ -604,7 +687,23 @@ class EverMemQAGateAndFallbackTest(unittest.TestCase):
             subset.write_text(json.dumps({
                 "answers": [{"id": "F_TP_Top01_001", "correct": True}],
                 "by_category": {"TP": {"correct": 3, "total": 10}}}), encoding="utf-8")
-            self.assertFalse(evermem_qa.plain_baseline_gate(subset, qa, questions)["applied"])
+            self.assertTrue(evermem_qa.plain_baseline_gate(subset, qa, questions)["applied"])
+
+            # Same text with different ID/options/gold cannot change the gate.
+            variants = [
+                {"id": "F_TP_Top01_001", "Q": "How many days?", "A": "7",
+                 "options": None},
+                {"id": "F_MH_Top01_002", "Q": "How many days?",
+                 "A": "SECRET", "options": {"A": "one", "B": "two"}},
+            ]
+            variant_qa = json.dumps(variants).encode()
+            variant_report = Path(folder, "variants.json")
+            variant_report.write_text(json.dumps({
+                "qa_sha256": hashlib.sha256(variant_qa).hexdigest(),
+                "answers": [{"id": "F_TP_Top01_001", "correct": False},
+                            {"id": "F_MH_Top01_002", "correct": False}]}), encoding="utf-8")
+            gate = evermem_qa.plain_baseline_gate(variant_report, variant_qa, variants)
+            self.assertEqual((gate["correct"], gate["total"], gate["applied"]), (0, 2, False))
 
             self.assertEqual(replay_reports.category_score(
                 {"answers": [{"id": "F_TP_Top01_001", "correct": True},
@@ -709,16 +808,19 @@ class EverMemPolicyReplayTest(unittest.TestCase):
             subset_bytes, bundle = evermem_policy.build_bundle(
                 qa_bytes, dialogue_bytes, baseline, report_path)
         subset = json.loads(subset_bytes)
+        # Pure-text policy intent selects 001, 002, and the emergency-module
+        # policy question 004; unrelated lunch/other rows are not included.
         self.assertEqual([row["id"] for row in subset],
-                         [f"MA_U_Top01_{index:03d}" for index in range(1, 6)])
-        self.assertEqual(bundle["questions"], 5)
+                         ["MA_U_Top01_001", "MA_U_Top01_002", "MA_U_Top01_004"])
+        self.assertEqual(bundle["questions"], 3)
+        self.assertEqual(bundle["policy_ledger"]["intent"], "policy")
         self.assertEqual(bundle["policy_ledger"]["eligible_ids"],
                          ["MA_U_Top01_001", "MA_U_Top01_002"])
         self.assertEqual(bundle["policy_ledger"]["modified_ids"],
                          ["MA_U_Top01_001", "MA_U_Top01_002"])
-        self.assertEqual(bundle["contexts"]["MA_U_Top01_003"], ["baseline for MA_U_Top01_003"])
+        self.assertNotIn("MA_U_Top01_003", bundle["contexts"])
         self.assertEqual(bundle["contexts"]["MA_U_Top01_004"], ["baseline for MA_U_Top01_004"])
-        self.assertEqual(bundle["contexts"]["MA_U_Top01_005"], ["baseline for MA_U_Top01_005"])
+        self.assertNotIn("MA_U_Top01_005", bundle["contexts"])
         for identifier in ("MA_U_Top01_001", "MA_U_Top01_002"):
             context = bundle["contexts"][identifier]
             self.assertTrue(any("[POLICY LEDGER]" in passage for passage in context))
@@ -730,7 +832,7 @@ class EverMemPolicyReplayTest(unittest.TestCase):
     def test_ledger_keeps_plain_passages_if_no_record_fits(self):
         self.assertEqual(evermem_policy.fit_ledger(["普通"], ["[POLICY LEDGER] 很长"], 6), ["普通"])
 
-    def test_selection_uses_exact_option_ids_and_two_term_overlap(self):
+    def test_selection_uses_question_ids_and_ignores_option_ids(self):
         questions = self.fixture()[0]
         dialogue = [
             {"date": "2025-01-01", "dialogues": {"Group 1": [
@@ -743,9 +845,14 @@ class EverMemPolicyReplayTest(unittest.TestCase):
             ]}},
         ]
         messages = evermem_policy.policy_messages(evermem_policy.dialogue_messages(dialogue))
-        self.assertEqual(evermem_policy.option_technical_ids(
-            {"options": {"A": "Check `report_type` and PROC_STRATEGY_SYNC_AUDIT_V1."}}),
-            {"report_type", "PROC_STRATEGY_SYNC_AUDIT_V1"})
+        self.assertEqual(evermem_policy.question_technical_ids(
+            {"Q": "Which PROC_STRATEGY_SYNC_AUDIT_V1 rule?",
+             "options": {"A": "Check `report_type`."}}),
+            {"PROC_STRATEGY_SYNC_AUDIT_V1"})
+        # An option-only identifier cannot enter the routing decision.
+        self.assertEqual(evermem_policy.question_technical_ids(
+            {"Q": "Which rule applies?", "options": {"A": "PROC_STRATEGY_SYNC_AUDIT_V1"}}),
+            set())
         first = evermem_policy.select_policy_records(questions[0], messages)
         self.assertEqual(first[0]["message"]["speaker"], "A")
         self.assertGreaterEqual(first[0]["id_hits"], 1)
@@ -753,6 +860,12 @@ class EverMemPolicyReplayTest(unittest.TestCase):
         self.assertEqual(second[0]["message"]["speaker"], "B")
         self.assertGreaterEqual(second[0]["overlap"], 2)
         self.assertEqual(evermem_policy.select_policy_records(questions[2], messages), [])
+        plain = {"id": "ANY", "Q": "Which PROC_STRATEGY_SYNC_AUDIT_V1 rule applies?",
+                 "options": {"A": "alpha", "B": "beta"}}
+        altered = {**plain, "options": {"A": "PROC_STRATEGY_SYNC_AUDIT_V1", "B": "other"}}
+        self.assertEqual(
+            [item["message"]["speaker"] for item in evermem_policy.select_policy_records(plain, messages)],
+            [item["message"]["speaker"] for item in evermem_policy.select_policy_records(altered, messages)])
 
     def test_records_are_original_truncated_deduped_stable_and_bounded(self):
         question = {"id": "MA_U_Top01_001",
@@ -787,6 +900,8 @@ class EverMemPolicyReplayTest(unittest.TestCase):
         questions, qa_bytes, _, _, report = self.fixture()
         with tempfile.TemporaryDirectory() as folder:
             report_path = self.write_report(folder, report)
+            self.assertEqual(evermem_policy.failed_policy_ids(report_path, qa_bytes, questions),
+                             {"MA_U_Top01_001", "MA_U_Top01_002"})
             self.assertEqual(evermem_policy.failed_u_ids(report_path, qa_bytes, questions),
                              {"MA_U_Top01_001", "MA_U_Top01_002"})
 
@@ -825,7 +940,7 @@ class EverMemPolicyReplayTest(unittest.TestCase):
             self.assertEqual(bundle["questions"], len(subset))
             self.assertEqual(set(bundle["contexts"]), {row["id"] for row in subset})
             self.assertEqual(bundle["export_arm"], "policy_ledger")
-            self.assertEqual(len(subset), 5)
+            self.assertEqual(len(subset), 3)
             self.assertEqual(qa_path.read_bytes(), qa_bytes)
 
             before = output.read_bytes()
@@ -911,13 +1026,16 @@ class StyleProfilesReplayTest(unittest.TestCase):
             subset_bytes, bundle = style_profiles.build_bundle(
                 qa_bytes, dialogue_bytes, baseline, self.write_report(folder, report))
         subset = json.loads(subset_bytes)
+        # Persona intent selects 001/002/004 from question text; 003 is a
+        # Style-category row but has no persona wording, so it is not routed.
         self.assertEqual([row["id"] for row in subset],
-                         [f"P_Style_Top01_{index:03d}" for index in range(1, 5)])
+                         ["P_Style_Top01_001", "P_Style_Top01_002", "P_Style_Top01_004"])
         metadata = bundle["style_profiles"]
         self.assertTrue(metadata["enabled"])
+        self.assertEqual(metadata["intent"], "persona")
         self.assertEqual(metadata["modified_ids"],
                          ["P_Style_Top01_001", "P_Style_Top01_002", "P_Style_Top01_004"])
-        self.assertEqual(metadata["unchanged_ids"], ["P_Style_Top01_003"])
+        self.assertEqual(metadata["unchanged_ids"], [])
         alice = "\n".join(bundle["contexts"]["P_Style_Top01_001"])
         self.assertIn("Alice own 3", alice)
         self.assertIn("Alice own 7", alice)
@@ -935,31 +1053,31 @@ class StyleProfilesReplayTest(unittest.TestCase):
         self.assertNotIn("SECRET-STYLE", json.dumps(bundle["contexts"]))
         self.assertEqual(bundle["qa_sha256"], hashlib.sha256(subset_bytes).hexdigest())
 
-    def test_strong_or_missing_baseline_never_enables_profiles(self):
+    def test_profiles_enabled_by_default_even_with_strong_or_missing_baseline(self):
         _, qa_bytes, dialogue_bytes, baseline, report = self.fixture()
         with tempfile.TemporaryDirectory() as folder:
             _, missing = style_profiles.build_bundle(qa_bytes, dialogue_bytes, baseline, None)
-            self.assertFalse(missing["style_profiles"]["enabled"])
-            self.assertEqual(missing["contexts"]["P_Style_Top01_001"], ["baseline for P_Style_Top01_001"])
+            self.assertTrue(missing["style_profiles"]["enabled"])
+            self.assertIn("Alice own 7", "\n".join(missing["contexts"]["P_Style_Top01_001"]))
 
             strong = dict(report, by_category={"Style": {"correct": 16, "total": 20}})
-            _, disabled = style_profiles.build_bundle(
+            _, enabled = style_profiles.build_bundle(
                 qa_bytes, dialogue_bytes, baseline, self.write_report(folder, strong))
-            self.assertFalse(disabled["style_profiles"]["enabled"])
-            self.assertEqual(disabled["contexts"]["P_Style_Top01_001"],
-                             ["baseline for P_Style_Top01_001"])
+            self.assertTrue(enabled["style_profiles"]["enabled"])
+            self.assertIsNone(enabled["style_profiles"]["gate"]["score"])
 
+            # A different/no category score cannot disable the component; the
+            # report is provenance for optional failure-only filtering.
             no_score = {key: value for key, value in report.items() if key != "answers"}
             no_score["by_category"] = {"TP": {"correct": 17, "total": 60}}
             _, unscored = style_profiles.build_bundle(
                 qa_bytes, dialogue_bytes, baseline, self.write_report(folder, no_score))
-            self.assertFalse(unscored["style_profiles"]["enabled"])
-            self.assertIn("missing Style", unscored["style_profiles"]["gate"]["reason"])
+            self.assertTrue(unscored["style_profiles"]["enabled"])
 
             aggregate = {key: value for key, value in report.items() if key != "answers"}
-            _, enabled = style_profiles.build_bundle(
+            _, aggregate_bundle = style_profiles.build_bundle(
                 qa_bytes, dialogue_bytes, baseline, self.write_report(folder, aggregate))
-            self.assertTrue(enabled["style_profiles"]["enabled"])
+            self.assertTrue(aggregate_bundle["style_profiles"]["enabled"])
 
             other = dict(report, qa_sha256="different", answers=[{"id": "UNKNOWN", "correct": False}])
             with self.assertRaisesRegex(ValueError, "different question file"):
@@ -979,8 +1097,7 @@ class StyleProfilesReplayTest(unittest.TestCase):
                          ["P_Style_Top01_001", "P_Style_Top01_004"])
         self.assertEqual(bundle["contexts"]["P_Style_Top01_002"],
                          ["baseline for P_Style_Top01_002"])
-        self.assertEqual(bundle["contexts"]["P_Style_Top01_003"],
-                         ["baseline for P_Style_Top01_003"])
+        self.assertNotIn("P_Style_Top01_003", bundle["contexts"])
 
     def test_tiny_budget_keeps_baseline_and_never_splits_utf8(self):
         records = [{"timestamp": "t", "channel": "c", "content": "记" * 250}]
@@ -1008,6 +1125,10 @@ class StyleProfilesReplayTest(unittest.TestCase):
             {"id": "P_Style_Top01_001", "Q": "Please help me draft a group message."}))
         self.assertFalse(style_profiles.style_intent(
             {"id": "P_TP_Top01_001", "Q": "How many days?"}))
+        # Same text, different ID/category/options/gold: same intent.
+        self.assertTrue(style_profiles.style_intent(
+            {"id": "F_UNRELATED_999", "Q": "Please help me draft a group message.",
+             "options": {"A": "alpha"}, "A": "SECRET"}))
 
     def test_cli_preflights_outputs_and_writes_replay_metadata(self):
         questions, qa_bytes, dialogue_bytes, baseline, report = self.fixture()
@@ -1033,7 +1154,8 @@ class StyleProfilesReplayTest(unittest.TestCase):
             self.assertEqual(set(bundle["contexts"]), {row["id"] for row in subset})
             self.assertEqual(bundle["export_arm"], "style_profiles")
             self.assertTrue(bundle["style_profiles"]["enabled"])
-            self.assertEqual(len(subset), 4)
+            self.assertEqual(bundle["style_profiles"]["intent"], "persona")
+            self.assertEqual(len(subset), 3)
             self.assertEqual(qa_path.read_bytes(), qa_bytes)
             self.assertEqual(baseline_path.read_text(encoding="utf-8"), json.dumps(baseline))
 

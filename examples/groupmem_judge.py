@@ -120,15 +120,15 @@ def call_replay_chat(chat, client, model, system, user, upstream_limit, answer_l
     limit = answer_limit if answering else judge_limit
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     if not model.startswith("deepseek-"):
-        return chat(client, model=model, messages=messages, max_tokens=limit, temperature=0.2)
+        return chat(client, model=model, messages=messages, max_tokens=limit, temperature=0)
 
     thinking = "enabled" if answering else "disabled"
     extra = {"extra_body": {"thinking": {"type": thinking}}}
     if answering:
         extra["reasoning_effort"] = "high"
-    reply = chat(client, model=model, messages=messages, max_tokens=limit, temperature=0.2, **extra)
+    reply = chat(client, model=model, messages=messages, max_tokens=limit, temperature=0, **extra)
     if answering and not reply.strip():
-        return chat(client, model=model, messages=messages, max_tokens=limit, temperature=0.2,
+        return chat(client, model=model, messages=messages, max_tokens=limit, temperature=0,
                     extra_body={"thinking": {"type": "disabled"}})
     return reply
 

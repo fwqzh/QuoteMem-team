@@ -8,6 +8,8 @@ answer, including multiple-choice answers, is returned unchanged.
 import re
 from datetime import date, datetime, timedelta
 
+from examples.evaluation_adapter import DURATION_CONVENTION, INTERVAL_SEPARATOR
+
 
 WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 DATE_TOKEN = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -22,7 +24,8 @@ DURATION_INTENT = re.compile(
     r"(?:took|take|lasted|lasting)\s+\d+\s+days",
     re.I,
 )
-TEMPORAL_RECIPE = "v3"
+TEMPORAL_RECIPE = "v4-date-interval"
+DEFAULT_COUNTING_MODE = DURATION_CONVENTION
 
 
 def annotate_dates(passage):
@@ -154,31 +157,56 @@ def span_days(first, second, mode):
     raise ValueError(f"Unknown day-count mode: {mode}")
 
 
-def counting_mode(question, category_name=None):
-    """Choose the benchmark's counting convention from wording, then category."""
+def format_interval(pairs):
+    """Render parsed anchor pairs as normalized ISO date intervals.
+
+    The memory/answer layer emits dates only. Counting conventions belong to
+    the evaluation adapter (``examples.evaluation_adapter``), not here.
+    """
+    return "; ".join(f"{first.isoformat()}{INTERVAL_SEPARATOR}{second.isoformat()}"
+                     for first, second in pairs)
+
+
+def counting_mode(question, category_name=None, *, legacy_category=False):
+    """Return the single declared counting convention.
+
+    By default workday wording selects workdays and every other duration
+    question uses the calendar-inclusive convention. ``category_name`` is
+    accepted for call compatibility but is ignored unless the caller
+    explicitly opts into the archived experiment convention with
+    ``legacy_category=True``.
+    """
     if WORKDAY_HINT.search(question_text(question)):
         return "workdays", "working days"
-    category_name = category_name if category_name is not None else question_category(question)
-    if category_name == "TP":
-        return "calendar_inclusive", "days"
-    return "exclusive", "days"
+    if legacy_category:
+        category_name = category_name if category_name is not None else question_category(question)
+        if category_name == "TP":
+            return "calendar_inclusive", "days"
+        return "exclusive", "days"
+    return DEFAULT_COUNTING_MODE, "days"
 
 
-def apply_duration_scaffold(reply, question, category_name=None):
-    """Replace a duration answer with system-computed spans from its Final pairs.
+def apply_duration_scaffold(reply, question, category_name=None, *, legacy=False):
+    """Replace a duration answer with its normalized date interval.
 
     Returns ``reply`` unchanged when the question is not a duration/interval
     question, when it is multiple choice, when there is no actual ``Final:``
     line, or when its Final segment is not entirely made of valid non-reversed
-    date pairs. Complete multiple pairs are summed, matching the v3 temporal
-    recipe.
+    date pairs. Multiple pairs remain in first-seen source order.
+
+    The default output is the deployment/evaluation contract: an ISO interval
+    such as ``2025-03-12 → 2025-04-14``. ``legacy=True`` reproduces the old
+    category-conditioned day-count string only for archived experiment
+    compatibility; no default path consults a benchmark category.
     """
     if is_multiple_choice(question) or not duration_intent(question):
         return reply
     pairs = final_pairs(final_segment(reply))
     if not pairs:
         return reply
-    mode, unit = counting_mode(question, category_name)
+    if not legacy:
+        return format_interval(pairs)
+    mode, unit = counting_mode(question, category_name, legacy_category=True)
     spans = [span_days(first, second, mode) for first, second in pairs]
     cited = "; ".join(f"{first.isoformat()} to {second.isoformat()}" for first, second in pairs)
     return f"{sum(spans)} {unit} ({cited})"

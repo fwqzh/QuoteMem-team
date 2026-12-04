@@ -109,6 +109,8 @@ def plain_report(payload):
         raise ValueError("Report enabled temporal options; it is not a plain run")
     retrieval = payload.get("retrieval")
     if isinstance(retrieval, dict):
+        if "source_grounded_questions" in retrieval:
+            raise ValueError("Report used source-grounded augmentation; it is not a plain run")
         arm = str(retrieval.get("export_arm") or "").lower()
         if any(word in arm for word in ("policy", "style", "quote", "annotated")):
             raise ValueError("Report used a non-plain replay arm")

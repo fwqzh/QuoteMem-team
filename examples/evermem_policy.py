@@ -1,15 +1,15 @@
-"""Opt-in offline policy-ledger replay bundle for EverMemBench ``U`` questions.
+"""Offline policy-ledger replay bundle for policy-intent questions.
 
 The builder is deterministic and model-free. It reads an existing plain
-``window_neighbors`` replay bundle plus the matching QA/dialogue inputs, extracts
-original policy statements from the scoped dialogue, and appends a bounded
-``[POLICY LEDGER]`` block to the contexts of explicitly failed ``U`` questions
-from a same-topic plain QA report. Every other ``U`` context is copied verbatim.
+``window_neighbors`` replay bundle plus the matching QA/dialogue inputs, builds
+a technical-identifier index from the corpus dialogue, and appends a bounded
+``[POLICY LEDGER]`` block to explicitly failed policy-intent questions. Every
+other context is copied verbatim.
 
-Eligibility is intentionally narrow: only report rows whose ``correct`` field is
-the literal boolean ``false`` are eligible. A missing ``correct`` field, a gold
-answer, or an answer label never makes a question a failure candidate, and no
-gold answer is used for retrieval or inserted into a reader prompt.
+Routing is by the pure question text (``understand.classify`` -> ``policy``),
+never by a benchmark category ID and never by option text. The same-topic plain
+report supplies only the explicit boolean-false failure subset; gold answers
+are never read for retrieval or inserted into a reader prompt.
 """
 
 import argparse
@@ -18,10 +18,10 @@ import json
 import re
 from pathlib import Path
 
+from examples import understand
 from examples.replay_reports import (dialogue_messages, plain_report, report_matches_qa,
                                      report_rows, validate_replay)
 
-CATEGORY = "U"
 MIN_TERM_OVERLAP = 2
 MAX_RECORDS = 8
 SNIPPET_CHARS = 300
@@ -44,23 +44,42 @@ STOP = set(
 REPLAY_KEYS = ("dialogue_sha256", "reader_bytes", "export_arm")
 
 
-def category(question):
-    parts = str(question.get("id") or "").split("_")
-    return parts[1] if len(parts) > 1 else ""
-
-
 def question_terms(question):
     """Meaningful lower-case terms from the question text, never its gold."""
-    text = str(question.get("Q") or question.get("question") or "").lower()
+    text = understand.question_text(question).lower()
     return {token for token in TERM.findall(text) if len(token) > 3 and token not in STOP}
 
 
+def question_technical_ids(question):
+    """Technical identifiers written in the question text itself.
+
+    Options are evaluation payloads, not routing inputs, so they are never
+    inspected here.
+    """
+    return set(TECHNICAL_ID.findall(understand.question_text(question)))
+
+
 def option_technical_ids(question):
-    """Technical identifiers visible in the question's options."""
-    identifiers = set()
-    for value in (question.get("options") or {}).values():
-        identifiers.update(TECHNICAL_ID.findall(str(value)))
-    return identifiers
+    """Deprecated compatibility shim; never used for routing.
+
+    Kept only so older callers do not import-fail. New code must use
+    :func:`question_technical_ids` or the corpus index.
+    """
+    return question_technical_ids(question)
+
+
+def technical_id_index(messages):
+    """Map every corpus technical ID to the messages that mention it."""
+    index = {}
+    for message in messages:
+        for identifier in TECHNICAL_ID.findall(message["content"]):
+            index.setdefault(identifier, []).append(message)
+    return index
+
+
+def policy_intent(question):
+    """Pure-text policy intent; no category ID, options, or gold."""
+    return understand.classify(question) == "policy"
 
 
 def policy_messages(messages):
@@ -84,21 +103,28 @@ def _record_snippet(message, snippet_chars, matched_ids=()):
 
 
 def select_policy_records(question, messages, *, limit=MAX_RECORDS,
-                          snippet_chars=SNIPPET_CHARS, min_overlap=MIN_TERM_OVERLAP):
+                          snippet_chars=SNIPPET_CHARS, min_overlap=MIN_TERM_OVERLAP,
+                          id_index=None):
     """Rank policy records by exact technical-ID hits, then meaningful overlap.
 
-    ID hits dominate the score; ties are broken deterministically by ID hits,
-    term overlap and original source position (earliest first).
+    Identifiers come only from the question text, or from a corpus index when
+    callers need to expand a scope. Option text is ignored. ID hits dominate
+    the score; ties are broken deterministically by ID hits, term overlap and
+    original source position (earliest first).
     """
     terms = question_terms(question)
-    identifiers = option_technical_ids(question)
+    identifiers = question_technical_ids(question)
+    index = id_index if id_index is not None else technical_id_index(messages)
+    matches_by_position = {}
+    for identifier in identifiers:
+        for message in index.get(identifier, ()):
+            matches_by_position.setdefault(message["position"], set()).add(identifier)
     candidates = []
     for message in messages:
         if not POLICY.search(message["content"]):
             continue
         content = message["content"]
-        record_ids = set(TECHNICAL_ID.findall(content))
-        matched_ids = identifiers & record_ids
+        matched_ids = matches_by_position.get(message["position"], ())
         id_hits = len(matched_ids)
         overlap = len(terms & set(TERM.findall(content.lower())))
         if overlap < min_overlap and id_hits < 1:
@@ -154,23 +180,28 @@ def fit_ledger(passages, records, budget):
     return original
 
 
-def failed_u_ids(report_path, qa_bytes, questions):
-    """Literal boolean-false U IDs from a same-topic plain QA report."""
+def failed_policy_ids(report_path, qa_bytes, questions):
+    """Literal boolean-false IDs among policy-intent questions."""
     payload, rows = report_rows(report_path)
     report_matches_qa(payload, rows, qa_bytes, questions)
     plain_report(payload)
-    known = {str(question.get("id")) for question in questions}
+    by_id = {str(question.get("id")): question for question in questions}
     eligible = set()
     for row in rows:
         if not isinstance(row, dict):
             continue
         identifier = str(row.get("id") or "")
-        if not identifier or identifier not in known:
+        question = by_id.get(identifier)
+        if question is None or row.get("correct") is not False:
             continue
-        if row.get("correct") is False:
+        if policy_intent(question):
             eligible.add(identifier)
-    return {identifier for identifier in eligible if category({"id": identifier}) == CATEGORY}
+    return eligible
 
+
+def failed_u_ids(report_path, qa_bytes, questions):
+    """Compatibility alias for the old category-named helper."""
+    return failed_policy_ids(report_path, qa_bytes, questions)
 
 def build_bundle(qa_bytes, dialogue_bytes, baseline, report_path, *,
                  max_records=MAX_RECORDS, snippet_chars=SNIPPET_CHARS,
@@ -188,18 +219,22 @@ def build_bundle(qa_bytes, dialogue_bytes, baseline, report_path, *,
     if min_overlap < MIN_TERM_OVERLAP:
         raise ValueError("--min-overlap must be at least 2")
     contexts, budget = validate_replay(baseline, qa_bytes, dialogue_bytes, questions)
-    eligible = failed_u_ids(report_path, qa_bytes, questions)
-    target = [question for question in questions if category(question) == CATEGORY]
+    eligible = failed_policy_ids(report_path, qa_bytes, questions)
+    target = [question for question in questions if policy_intent(question)]
+    if not target:
+        raise ValueError("No policy-intent questions in the QA file")
     missing = [question["id"] for question in target if question["id"] not in contexts]
     if missing:
-        raise ValueError(f"Baseline replay is missing {len(missing)} {CATEGORY} contexts")
+        raise ValueError(f"Baseline replay is missing {len(missing)} policy contexts")
     for question in target:
         passages = contexts[question["id"]]
         if (not isinstance(passages, list) or any(not isinstance(text, str) for text in passages)
                 or len("\n\n".join(passages).encode("utf-8")) > budget):
             raise ValueError(f"Baseline context for {question['id']} is invalid or over budget")
 
-    messages = policy_messages(dialogue_messages(json.loads(dialogue_bytes)))
+    all_messages = dialogue_messages(json.loads(dialogue_bytes))
+    messages = policy_messages(all_messages)
+    id_index = technical_id_index(all_messages)
     output_contexts, modified, record_counts = {}, [], {}
     for question in target:
         identifier = question["id"]
@@ -208,7 +243,8 @@ def build_bundle(qa_bytes, dialogue_bytes, baseline, report_path, *,
             output_contexts[identifier] = list(passages)
             continue
         records = select_policy_records(question, messages, limit=max_records,
-                                        snippet_chars=snippet_chars, min_overlap=min_overlap)
+                                        snippet_chars=snippet_chars, min_overlap=min_overlap,
+                                        id_index=id_index)
         merged = fit_ledger(passages, [format_policy_record(record) for record in records], budget)
         output_contexts[identifier] = merged
         record_counts[identifier] = len(records)
@@ -223,7 +259,7 @@ def build_bundle(qa_bytes, dialogue_bytes, baseline, report_path, *,
         "export_arm": "policy_ledger",
         "contexts": output_contexts,
         "policy_ledger": {
-            "category": CATEGORY,
+            "intent": "policy",
             "source_qa_sha256": hashlib.sha256(qa_bytes).hexdigest(),
             "source_baseline_export_arm": baseline.get("export_arm"),
             "eligible_ids": sorted(eligible),
@@ -233,7 +269,7 @@ def build_bundle(qa_bytes, dialogue_bytes, baseline, report_path, *,
             "max_records": max_records,
             "snippet_chars": snippet_chars,
             "min_term_overlap": min_overlap,
-            "note": ("Only literal boolean-false U IDs from the supplied plain report were "
+            "note": ("Only literal boolean-false policy-intent IDs from the supplied plain report were "
                      "eligible; every other U context is copied verbatim."),
         },
     })
@@ -263,10 +299,10 @@ def main():
     parser.add_argument("--baseline", type=Path, required=True,
                         help="Plain window_neighbors replay bundle from examples.evermem_evidence")
     parser.add_argument("--failed-from", type=Path, required=True,
-                        help="Same-topic plain QA report; only literal boolean-false U IDs are eligible")
-    parser.add_argument("--output", type=Path, required=True, help="New U-only replay bundle")
+                        help="Same-topic plain QA report; only literal boolean-false policy-intent IDs are eligible")
+    parser.add_argument("--output", type=Path, required=True, help="New policy-intent replay bundle")
     parser.add_argument("--qa-output", type=Path,
-                        help="Matching U-only QA subset (default: <output>-qa.json)")
+                        help="Matching policy-intent QA subset (default: <output>-qa.json)")
     parser.add_argument("--max-records", type=int, default=MAX_RECORDS)
     parser.add_argument("--snippet-chars", type=int, default=SNIPPET_CHARS)
     parser.add_argument("--min-overlap", type=int, default=MIN_TERM_OVERLAP)

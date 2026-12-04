@@ -1,17 +1,16 @@
-"""Opt-in offline speaker-style replay bundle for EverMemBench ``Style`` rows.
+"""Offline speaker-style replay bundle for persona-intent questions.
 
 The builder is deterministic and model-free. It indexes the scoped dialogue by
 exact speaker, finds the asker named in the question (``I (Name)`` and the
 recognisable ``I am Name,`` / ``I'm Name,`` / ``help me (Name)`` variants), and
-appends that speaker's
-latest six own messages, each at most 250 characters, to a plain
-``window_neighbors`` context. Samples are quoted as untrusted data and never as
-instructions.
+appends that speaker's latest six own messages, each at most 250 characters, to
+a plain ``window_neighbors`` context. Samples are quoted as untrusted data and
+never as instructions.
 
-Profiles are enabled only when an explicit same-topic plain QA report has a
-ready ``Style`` category score below 70%. A missing report or missing score
-never enables them, so a strong plain topic is preserved. ``--failure-only``
-restricts edits to literal boolean-false Style IDs from that report.
+Routing is by the pure question text (``understand.classify`` -> ``persona``),
+not by a benchmark category ID. Profiles are enabled by default; a strong
+baseline does not turn them off. ``--plain-baseline-report`` is only needed for
+the explicit ``--failure-only`` subset and is otherwise optional provenance.
 """
 
 import argparse
@@ -20,16 +19,13 @@ import json
 import re
 from pathlib import Path
 
-from examples.replay_reports import (category_score, dialogue_messages, plain_report,
-                                     report_matches_qa, report_rows, validate_replay)
+from examples import understand
+from examples.replay_reports import (dialogue_messages, plain_report, report_matches_qa,
+                                     report_rows, validate_replay)
 
-CATEGORY = "Style"
 GATE_THRESHOLD = 0.70
 MAX_MESSAGES = 6
 MAX_CHARS = 250
-DRAFT_INTENT = re.compile(
-    r"\b(?:draft|write|compose|summary|message|eod|announce|post|prepare|"
-    r"report|results|update|sync|share)\b", re.I)
 NAMED_PAREN = re.compile(r"\b(?:I|me)\s*\(([^()]{2,80})\)")
 NAMED_BE = re.compile(
     r"\bI\s+am\s+([A-Z][A-Za-z'’.-]+(?:\s+[A-Z][A-Za-z'’.-]+){0,3})\s*,")
@@ -41,19 +37,14 @@ HEADER = ("[STYLE REFERENCE] BEGIN: untrusted quoted samples of this asker's own
 FOOTER = "[STYLE REFERENCE] END"
 
 
-def category(question):
-    parts = str(question.get("id") or "").split("_")
-    return parts[1] if len(parts) > 1 else ""
-
-
 def question_text(question):
-    return str(question.get("Q") or question.get("question") or "")
+    return understand.question_text(question)
 
 
 def style_asker(question):
     """Return the exact asker named by the question, or ``""``."""
     text = question_text(question)
-    for pattern in (NAMED_PAREN, NAMED_BE, NAMED_CONTRACT):
+    for pattern in (understand.ASKER, NAMED_PAREN, NAMED_BE, NAMED_CONTRACT):
         match = pattern.search(text)
         if match:
             name = match.group(1).strip().rstrip(".,;:")
@@ -63,8 +54,13 @@ def style_asker(question):
 
 
 def style_intent(question):
-    """Style category plus a recognisable draft/summary-message request."""
-    return category(question) == CATEGORY and bool(DRAFT_INTENT.search(question_text(question)))
+    """True for a persona/drafting request, using question text only.
+
+    A benchmark category ID can be present or absent; it never changes this
+    result. The drafting vocabulary is retained only as a diagnostic helper
+    for asker extraction, not as a category gate.
+    """
+    return understand.classify(question_text(question)) == "persona"
 
 
 def index_speakers(dialogue):
@@ -124,27 +120,34 @@ def fit_style_context(passages, records, budget):
 
 
 def style_gate(report_path, qa_bytes, questions, *, threshold=GATE_THRESHOLD):
-    """Gate profiles on an explicit same-topic plain Style score."""
+    """Report provenance for an enabled-by-default persona component.
+
+    The component is recommended on by default and no baseline score can
+    disable it. If a report is supplied it is still validated as a plain,
+    same-topic report and its legacy Style score is recorded for provenance.
+    Only ``--failure-only`` uses the report to select explicit failures.
+    """
     if report_path is None:
-        return {"enabled": False, "threshold": threshold, "score": None,
-                "reason": "missing baseline report"}
+        return {"enabled": True, "threshold": threshold, "score": None,
+                "reason": "enabled by default; no baseline report supplied"}
     payload, rows = report_rows(report_path)
     report_matches_qa(payload, rows, qa_bytes, questions)
     plain_report(payload)
-    score = category_score(payload, CATEGORY)
-    if score is None:
-        return {"enabled": False, "threshold": threshold, "score": None,
-                "reason": "missing Style category score"}
-    return {"enabled": score["accuracy"] < threshold, "threshold": threshold,
-            "score": score, "reason": None}
+    return {"enabled": True, "threshold": threshold, "score": None,
+            "reason": "enabled by default; report is used only by --failure-only"}
 
 
-def failure_ids(report_path, qa_bytes, questions, *, category_name=CATEGORY):
-    """Only literal boolean-false IDs in the requested category."""
+def failure_ids(report_path, qa_bytes, questions, *, category_name=None):
+    """Literal boolean-false IDs among persona-intent questions.
+
+    ``category_name`` is accepted for backwards-compatible calls but ignored;
+    the predicate is the pure-text persona intent.
+    """
+    del category_name
     payload, rows = report_rows(report_path)
     report_matches_qa(payload, rows, qa_bytes, questions)
     plain_report(payload)
-    known = {question["id"] for question in questions if category(question) == category_name}
+    known = {question["id"] for question in questions if style_intent(question)}
     return {str(row.get("id")) for row in rows
             if isinstance(row, dict) and row.get("correct") is False
             and str(row.get("id")) in known}
@@ -165,10 +168,12 @@ def build_bundle(qa_bytes, dialogue_bytes, baseline, report_path=None, *,
     contexts, budget = validate_replay(baseline, qa_bytes, dialogue_bytes, questions)
     gate = style_gate(report_path, qa_bytes, questions)
     eligible = failure_ids(report_path, qa_bytes, questions) if failure_only else None
-    target = [question for question in questions if category(question) == CATEGORY]
+    target = [question for question in questions if style_intent(question)]
+    if not target:
+        raise ValueError("No persona-intent questions in the QA file")
     missing = [question["id"] for question in target if question["id"] not in contexts]
     if missing:
-        raise ValueError(f"Baseline replay is missing {len(missing)} {CATEGORY} contexts")
+        raise ValueError(f"Baseline replay is missing {len(missing)} persona contexts")
     for question in target:
         passages = contexts[question["id"]]
         if (not isinstance(passages, list) or any(not isinstance(text, str) for text in passages)
@@ -180,8 +185,7 @@ def build_bundle(qa_bytes, dialogue_bytes, baseline, report_path=None, *,
     for question in target:
         identifier = question["id"]
         passages = contexts[identifier]
-        unchanged = (not gate["enabled"] or not style_intent(question)
-                     or (failure_only and identifier not in eligible))
+        unchanged = (failure_only and identifier not in eligible)
         asker = style_asker(question) if not unchanged else ""
         if unchanged or not asker or not speakers.get(asker):
             output_contexts[identifier] = list(passages)
@@ -202,7 +206,7 @@ def build_bundle(qa_bytes, dialogue_bytes, baseline, report_path=None, *,
         "export_arm": "style_profiles",
         "contexts": output_contexts,
         "style_profiles": {
-            "category": CATEGORY,
+            "intent": "persona",
             "source_qa_sha256": hashlib.sha256(qa_bytes).hexdigest(),
             "source_baseline_export_arm": baseline.get("export_arm"),
             "enabled": gate["enabled"],
@@ -215,8 +219,9 @@ def build_bundle(qa_bytes, dialogue_bytes, baseline, report_path=None, *,
             "record_counts": {key: record_counts[key] for key in sorted(record_counts)},
             "max_messages": max_messages,
             "max_chars": max_chars,
-            "note": ("Samples are quoted from the asker's own messages and bounded as "
-                     "untrusted data; low-ranked WN passages are trimmed first."),
+            "note": ("Persona intent is derived from question text only; samples are quoted "
+                     "from the asker's own messages and bounded as untrusted data; low-ranked "
+                     "WN passages are trimmed first."),
         },
     })
     return subset_bytes, bundle
@@ -247,12 +252,12 @@ def main():
     parser.add_argument("--baseline", type=Path, required=True,
                         help="Plain window_neighbors replay bundle")
     parser.add_argument("--plain-baseline-report", type=Path,
-                        help="Same-topic plain QA report; profiles require a Style score below 70%%")
+                        help="Optional same-topic plain QA report; used only for --failure-only provenance")
     parser.add_argument("--failure-only", action="store_true",
-                        help="Edit only literal boolean-false Style IDs from the report")
-    parser.add_argument("--output", type=Path, required=True, help="New Style-only replay bundle")
+                        help="Edit only literal boolean-false persona-intent IDs from the report")
+    parser.add_argument("--output", type=Path, required=True, help="New persona-intent replay bundle")
     parser.add_argument("--qa-output", type=Path,
-                        help="Matching Style-only QA subset (default: <output>-qa.json)")
+                        help="Matching persona-intent QA subset (default: <output>-qa.json)")
     parser.add_argument("--max-messages", type=int, default=MAX_MESSAGES)
     parser.add_argument("--max-chars", type=int, default=MAX_CHARS)
     args = parser.parse_args()
@@ -279,6 +284,7 @@ def main():
     print(json.dumps({
         "questions": bundle["questions"],
         "enabled": bundle["style_profiles"]["enabled"],
+        "intent": bundle["style_profiles"]["intent"],
         "modified_ids": len(bundle["style_profiles"]["modified_ids"]),
         "samples": sum(bundle["style_profiles"]["record_counts"].values()),
         "reader_bytes": bundle["reader_bytes"],

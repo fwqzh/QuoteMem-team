@@ -370,28 +370,34 @@ UTF-8 byte cap including the two-byte separators; the bundle also records
 `qa_sha256`, `dialogue_sha256`, `questions`, `reader_bytes` and `export_arm`,
 and the QA replay rejects a different question file or an over-budget context.
 
-## Temporal duration scaffold (opt-in, v3)
+## Temporal duration scaffold (opt-in, v4 date intervals)
 
 Temporal questions are handled by an opt-in pipeline in
 `examples.evermem_qa`; it is not a global scorer change.
 
+- Routing uses `examples.understand.classify()` over the question text only.
+  Benchmark category IDs, option text, and gold answers are not read by the
+  annotation or gate path. `duration_intent` remains a pure-text helper and is
+  used only after the route decision.
 - `--annotate-dates` adds weekday labels and resolves `today`, `tomorrow` and
-  weekday names against each message timestamp for TP/duration questions. It
-  removes whole trailing passages until the exact UTF-8 byte budget, including
-  separators, holds, so a multi-byte character is never split.
-- `--duration-scaffold` selects the duration prompt only when the question
-  asks for a duration/interval and has no options. Duration intent includes
-  explicit workday wording (`person-days`, `working days`, `business days`,
-  ...) even when the sentence has no "how long" phrase. It reads date pairs
-  from an actual `Final:` line only; a raw final line is not a fallback.
-  Complete, calendar-valid, non-reversed `YYYY-MM-DD|YYYY-MM-DD` pairs are
-  summed. A reversed or invalid pair, or a multi-pair answer with any date
-  token outside a complete pair, leaves the answer unchanged instead of
-  rewriting a subset. Multiple-choice and unrelated answers are unchanged.
-- Counting conventions: working-day wording (`person-days`, `work days`,
-  `working days`, `business days`) counts Monday–Friday inclusively; ordinary
-  TP questions count calendar days inclusively; other categories count the
-  calendar interval exclusively.
+  weekday names against each message timestamp for temporal-intent questions.
+  It removes whole trailing passages until the exact UTF-8 byte budget,
+  including separators, holds, so a multi-byte character is never split.
+- `--duration-scaffold` selects the duration prompt for duration/interval
+  questions without options. It reads date pairs from an actual `Final:` line
+  only; a raw final line is not a fallback. Complete, calendar-valid,
+  non-reversed `YYYY-MM-DD|YYYY-MM-DD` pairs are emitted as normalized ISO
+  intervals, for example `2025-03-12 → 2025-04-14`; multiple pairs stay in
+  first-seen order and are separated by `; `. A reversed or invalid pair, or
+  a multi-pair answer with any date token outside a complete pair, leaves the
+  answer unchanged instead of rewriting a subset. Multiple-choice and
+  unrelated answers are unchanged.
+- Counting conventions are **not** decided by a benchmark category. The
+  evaluation adapter (`examples.evaluation_adapter`) declares the single
+  calendar-inclusive convention; workday wording remains an explicit
+  question-text property. The archived category-conditioned day-count output
+  is isolated behind `apply_duration_scaffold(..., legacy=True)` and is not
+  used by the default runner.
 - On a custom duration answer with an explicit final abstention (`Final: not
   found` or a bare `not found`, case/punctuation tolerant), the runner makes
   one retry with the plain `ANSWER_SYSTEM` and the original, unannotated
@@ -400,23 +406,26 @@ Temporal questions are handled by an opt-in pipeline in
   judge; the normal judge scores the retried answer, and the report counts
   `fallbacks` and `fallback_successes`.
 
-Offline coverage check on the local `qa_01`/`qa_02` TP rows: duration intent
-matched 47/60 and 46/60 before the workday rule and 59/60 and 60/60 after it;
-the added rows use person-days/working-days wording. The strict Final-pair
-parser is unchanged.
+Temporal augmentation needs a valid weak baseline by default. Historical comparison runs can explicitly opt out with --ungated-temporal (without supplying a baseline report).
 
-The opt-in strong-baseline gate is `--plain-baseline-report <qa.json>`. It
+The strong-baseline gate is `--plain-baseline-report <qa.json>`. It
 requires an explicit same-topic plain report: the report's `qa_sha256` must
-match the current QA file when present. Legacy reports without a hash must
-have unique answer IDs that all belong to the current QA. Temporal options
-and policy/style/quote arms are rejected. A
-ready TP category score is read from `by_category` (or an equivalent top-level
-category entry or answer rows). At TP >= 50%, both TP date annotation and the
-TP duration scaffold are disabled; below 50% the v3 pipeline remains eligible.
-A missing TP score is an error, not an implicit weak baseline. Other
-categories are unchanged. The gate reads only the report's boolean correctness
-aggregate; no gold answer text is used, and no gold-derived signal is placed
-in a prompt.
+match the current QA file when present, and legacy reports without a hash must
+have unique answer IDs that all belong to the current QA. Temporal options and
+policy/style/quote arms are rejected. The gate reads **per-question boolean
+`correct` values** for rows whose question text classifies as `temporal`; it
+does not use the old `by_category.TP` aggregate. At >= 50% on that valid
+sample, temporal annotation and the duration scaffold are disabled; below 50%
+the v4 pipeline remains eligible. A report with no valid per-question temporal
+sample (for example, an aggregate-only legacy report or missing `correct`
+fields) leaves temporal augmentation disabled rather than guessing. No gold answer text is
+used, and no gold-derived signal is placed in a prompt.
+
+The historical offline coverage probe — 47/60 and 46/60 before the workday
+rule, 59/60 and 60/60 after it on the local `qa_01`/`qa_02` TP rows — is
+**recorded history, not a v4 rerun**. The strict Final-pair parser is
+unchanged. No QA accuracy for the interval output or the new gate has been
+re-measured in this checkout.
 
 ```sh
 python3 -m examples.evermem_qa --qa evermem-data/qa_02.json \
@@ -424,9 +433,11 @@ python3 -m examples.evermem_qa --qa evermem-data/qa_02.json \
   --duration-scaffold --plain-baseline-report bench-results/plain-qa-02.json
 ```
 
-The recipe is the v3 temporal pipeline: WN evidence, optional date annotation,
-then model-quoted anchor dates with system-side arithmetic. It is a component
-recipe, not a claim that every question improves.
+The recipe is the v4 temporal pipeline: WN evidence, optional date annotation,
+then model-quoted anchor dates rendered as normalized ISO intervals. Evaluation
+code owns any counting convention; the memory system does not choose one from a
+benchmark category. It is a component recipe, not a claim that every question
+improves, and the interval output has not been benchmarked in this checkout.
 
 ## Offline policy-ledger and speaker-style replay builders
 
@@ -455,37 +466,48 @@ python3 -m examples.style_profiles --qa evermem-data/qa_02.json \
 python3 -m examples.style_profiles ... --failure-only --output bench-results/style-fail-02.json
 ```
 
-The policy arm requires `--failed-from` and a same-topic plain QA report. Only
-`U` rows whose `correct` field is the literal boolean `false` are eligible; a
-missing field, `0`, a string, or a gold label is not a failure. Other `U`
-contexts are copied verbatim. Policy records are extracted only from the
-scoped input dialogue and keep the original source text truncated to at most
-300 characters. Extraction covers `VP_` three-digit IDs, `SG_`/`P0_` technical
-codes, `PROTOCOL_`, `policy`, `system-level rule`, `must enforce`, `must
-unconditionally`, `emergency_level`, and `alarm processing module`, plus the
-existing validation-policy/strategy-dictionary/red-line markers. A question is
-eligible for a record when at least two meaningful question terms overlap, or
-when a technical ID visible in its options matches exactly. Gold answers are
-never read for retrieval or inserted into a reader prompt. Matching IDs rank strongly,
-ties keep original source order, and at most eight `[POLICY LEDGER]` records
-are appended. The exact UTF-8 budget includes separators; low-ranked baseline
-passages are trimmed first, then low-ranked records.
+The policy arm requires `--failed-from` and a same-topic plain QA report. It
+routes on the pure question text (`understand.classify(...) == "policy"`), not
+on a `U` category ID and not on option text. Only policy-intent rows whose
+`correct` field is the literal boolean `false` are eligible; a missing field,
+`0`, a string, a category label, or a gold answer is not a failure. Other
+policy-intent contexts are copied verbatim. Policy records are extracted only
+from the scoped input dialogue and keep the original source text truncated to
+at most 300 characters. Extraction covers `VP_` three-digit IDs,
+`SG_`/`P0_` technical codes, `PROTOCOL_`, `policy`, `system-level rule`, `must
+enforce`, `must unconditionally`, `emergency_level`, and `alarm processing
+module`, plus the existing validation-policy/strategy-dictionary/red-line
+markers. A corpus technical-ID index is built from the whole dialogue; a
+question is eligible when at least two meaningful question terms overlap, or
+when a technical ID **written in the question text** matches a corpus ID.
+Identifiers appearing only in answer options are ignored. Gold answers are
+never read for retrieval or inserted into a reader prompt. Matching IDs rank
+strongly, ties keep original source order, and at most eight `[POLICY LEDGER]`
+records are appended. The exact UTF-8 budget includes separators; low-ranked
+baseline passages are trimmed first, then low-ranked records.
 
-Style profiles are enabled only when the explicit same-topic plain report has
-a ready `Style` category score below 70%. A missing report or missing score
-leaves the plain context unchanged, so a strong plain topic (for example a
-topic-01 report at or above 70%) is preserved; no topic ID is hardcoded. The
-builder reads the exact asker from `I (Name)` and the recognisable
-`I am Name,` / `I'm Name,` / `help me (Name)` wording, then appends that
-speaker's latest six own messages, each at most 250 characters, and no other
-author's messages. Samples are wrapped in a clearly bounded
-`[STYLE REFERENCE]` block marked untrusted data, not instructions. Low-ranked
-WN passages are trimmed first and the exact UTF-8 budget, including
+Style profiles are routed by persona intent (`help me draft/write/compose`,
+`on behalf of`, or `I (Name)`), not by a `Style` category ID. They are enabled
+by default; a strong baseline does not disable them and no topic ID is
+hardcoded. `--plain-baseline-report` is optional provenance and is required
+only for `--failure-only`. The builder reads the exact asker from `I (Name)`
+and the recognisable `I am Name,` / `I'm Name,` / `help me (Name)` wording,
+then appends that speaker's latest six own messages, each at most 250
+characters, and no other author's messages. Samples are wrapped in a clearly
+bounded `[STYLE REFERENCE]` block marked untrusted data, not instructions.
+Low-ranked WN passages are trimmed first and the exact UTF-8 budget, including
 separators, is enforced even for tiny budgets. `--failure-only` edits only
-literal boolean-false `Style` IDs from the report.
+literal boolean-false persona-intent IDs from the report.
 
-These builders are counterfactual tools, not new benchmark results. The
-historical 339/488 and 347/471 numbers are measured plain-WN global runs.
+These builders are counterfactual tools, not new benchmark results. Their
+current routing is pure question text: policy uses `understand.classify(...)
+== "policy"` with a corpus technical-ID index (option IDs are ignored), and
+style uses `persona` intent with the component on by default. The same
+question text therefore produces the same route and context when only the ID,
+options, or gold answer change. The legacy category-gated behavior is not used
+for routing.
+
+The historical 339/488 and 347/471 numbers are measured plain-WN global runs.
 Composed failure-only numbers such as 359/488 (322 non-TP correct plus 37 TP
 correct) or Finance 17/45 -> 18/45 combine separate component runs and are not
 single end-to-end runs. A replay of one of these subcategory bundles scores
@@ -533,14 +555,21 @@ remains on plain `window_neighbors` by default because the historical probe
 scored 6/50 both with and without this escalation; the quote stage is opt-in
 for targeted failure rescues.
 
-## Bounded transient retries
+## Bounded transient retries and deterministic sampling
 
-`examples.retries` is the single retry loop used by the EverMem QA reader and
-judge and by the quote stage. The OpenAI-compatible client is created with
-`max_retries=0`, so there are no nested SDK retries. A 429 waits
-`15 * 2**attempt` seconds and a dropped connection waits `10 + 5 * attempt`
-seconds, both capped at 300 seconds. The final attempt re-raises the original
-provider error without sleeping. Permanent errors are not caught.
+`examples.retries` is the retry loop used by the EverMem QA reader and judge
+and by the quote stage; the GroupMem judge keeps its pinned upstream loop. The
+EverMem OpenAI-compatible client is created with `max_retries=0`, so there are
+no nested SDK retries. A 429 waits
+`15 * 2**attempt` seconds; a dropped connection **and the SDK's
+`InternalServerError` (HTTP 5xx gateway failures)** wait `10 + 5 * attempt`
+seconds, all capped at 300 seconds. The final attempt re-raises the original
+provider error without sleeping. Permanent errors such as bad requests or
+authentication failures are never caught or retried.
+
+EverMem reader and judge calls and GroupMem answer/judge calls set
+`temperature=0`; the QA report records this. The probe selectors
+`--categories prefix:N` and `--ids` on the GroupMem judge are unchanged.
 
 ## Historical component runs (not independently reproduced)
 
@@ -616,3 +645,13 @@ multi-hop and style are the two categories that a window cannot serve.
 
 This arm cost about $1.35 (roughly 10 CNY) at off-peak prices, which used up
 the replacement key's budget; it is the last paid run recorded here.
+
+## Source-grounded synthesis add-on (2026-12-04)
+
+The event/decision/lesson/profile layer in `examples/memory_*` is documented in
+[source-grounded-memory.md](source-grounded-memory.md). It is append-only at
+answer-synthesis time, keeps `window_neighbors` as the retrieval arm, requires
+verbatim source quotes and provenance, filters only explicit same-scope
+retractions, and fails closed on unverifiable or over-budget content. Its tests
+are deterministic and model-free. The December acceptance numbers remain
+historical; this checkout does not claim to have re-run them.
