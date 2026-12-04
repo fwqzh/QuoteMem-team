@@ -84,7 +84,7 @@ def pack(passages, additions):
     return output
 
 
-class UpdateIndex:
+class TranscriptIndex:
     def __init__(self, transcripts):
         self.by_node = {}
         self.children = defaultdict(list)
@@ -142,14 +142,27 @@ class UpdateIndex:
             if abs(item.time - anchor.time) <= THREAD_SPAN:
                 yield item
 
-    def retrieve(self, question, passages):
-        query = terms(question) - STOP_WORDS - QUERY_NOISE
-        if not query or not update_query(question):
-            return []
+    def scores(self, query):
         scores = defaultdict(float)
         for word in sorted(query & self.term_weights.keys()):
             for node in self.postings[word]:
                 scores[node] += self.term_weights[word] * self.length_weights[node]
+        return scores
+
+    def unseen(self, nodes, passages):
+        existing = [" ".join(passage.split()) for passage in passages]
+        original = self.passage_nodes(passages)
+        return [self.by_node[node] for node in nodes
+                if node not in original
+                and not any(" ".join(self.by_node[node].text.split()) in passage for passage in existing)]
+
+
+class UpdateIndex(TranscriptIndex):
+    def retrieve(self, question, passages):
+        query = terms(question) - STOP_WORDS - QUERY_NOISE
+        if not query or not update_query(question):
+            return []
+        scores = self.scores(query)
         ranked = sorted(scores, key=lambda node: (-scores[node], node))[:32]
         seeds = [self.by_node[node] for node in ranked]
         original = self.passage_nodes(passages)
@@ -162,12 +175,8 @@ class UpdateIndex:
             weight = lexical.get(anchor.node, 0.5)
             for item in self.neighbors(anchor):
                 related[item.node] = max(weight, related.get(item.node, 0))
-        candidates = {item.node: item for item in seeds}
-        candidates.update((node, self.by_node[node]) for node in related if node not in candidates)
-        existing = [" ".join(passage.split()) for passage in passages]
-        candidates = [item for item in candidates.values()
-                      if item.node not in original and query & item.words
-                      and not any(" ".join(item.text.split()) in passage for passage in existing)]
+        candidates = [item for item in self.unseen(dict.fromkeys([*ranked, *related]), passages)
+                      if query & item.words]
 
         def order(item):
             overlap = len(query & item.words) / len(query)

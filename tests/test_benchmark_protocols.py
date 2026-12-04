@@ -33,6 +33,14 @@ class BenchmarkProtocolTest(unittest.TestCase):
         self.assertEqual([call["extra_body"]["thinking"]["type"] for call in calls],
                          ["enabled", "disabled", "disabled"])
 
+    def test_groupmem_replay_uses_dashscope_thinking_fields(self):
+        chat = Mock(side_effect=["", "Final: supported", "Final: Correct"])
+        args = chat, object(), "deepseek-v4-flash-0731", "system", "user"
+        self.assertEqual(call_replay_chat(*args, 512, 8192, 2048, dashscope=True), "Final: supported")
+        self.assertEqual(call_replay_chat(*args, 256, 8192, 2048, dashscope=True), "Final: Correct")
+        self.assertEqual([call.kwargs["extra_body"] for call in chat.call_args_list],
+                         [{"enable_thinking": True}, {"enable_thinking": False}, {"enable_thinking": False}])
+
     def test_model_search_plan_has_a_hard_limit_and_distinct_fallback(self):
         self.assertEqual(decode_plan('{"queries":[" original ","First","first","Second","Third","Fourth"]}', "original"),
                          ["First", "Second", "Third"])
@@ -97,8 +105,12 @@ class BenchmarkProtocolTest(unittest.TestCase):
             self.assertEqual(lookup, {"U1 What: exactly?": [0]})
             with self.assertRaisesRegex(ValueError, "coverage"):
                 prepare_replay(None, {**export, "hybrid": {}}, "hybrid")
+            expanded = {**export, "hybrid": {"id": [f"source {i}" for i in range(11)]}}
             with self.assertRaisesRegex(ValueError, "ten"):
-                prepare_replay(None, {**export, "hybrid": {"id": ["evidence"] * 11}}, "hybrid")
+                prepare_replay(None, expanded, "hybrid")
+            _, messages, lookup = prepare_replay(None, expanded, "hybrid", top_k=11)
+            self.assertEqual(messages[-1], {"text": "source 10"})
+            self.assertEqual(lookup["U1 What: exactly?"][-1], 10)
 
     def test_resume_requires_same_reader_and_retrieval_settings(self):
         report = {"source_revision": "revision", "source_sha256": "source", "variant": "s_cleaned",

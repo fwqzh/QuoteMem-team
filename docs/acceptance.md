@@ -575,6 +575,74 @@ The combined cost was at most CNY 4.03 before cache discounts. These pairs
 measure the routed changes. A fresh 715-question end-to-end result is still
 needed to report accuracy for this arm.
 
+### Cross-discussion evidence and source windows
+
+`examples.groupmem_bridges` starts with Team's message-and-thread passage
+export. It searches question facets, reply links, and rare terms shared
+across discussions. It exports up to 24 source quotes per question. Each
+quote carries its source channel, timestamp, author, and message ID. The
+deterministic arm adds up to three quotes. The model selection arm shows
+Flash a pool capped at 6,200 candidate tokens and asks for up to four source
+IDs. The reader receives the original quotes resolved from that exact pool.
+The original top three passages are reserved and both readers use each
+question's original evidence-token cap. Cases with identical evidence reuse
+the same answer and verdict. Model selection costs one additional call.
+
+```sh
+python3 -m examples.groupmem_bridges --dataset-dir groupmem-source \
+  --baseline bench-results/finance-contexts.json --output bench-results/finance-bridges.json
+```
+
+Use `selector_request` to construct the model input and keep the candidates
+actually sent. Resolve the reply with `parse_selection` and `selected_quotes`,
+then apply `pack` from `examples.groupmem_updates` and `fit_evidence` before
+answering. The deterministic export is accepted by `groupmem_judge --arm
+bridge_quotes` and uses the original byte limit. The paid comparison also
+enforced the token limit after packing.
+
+`examples.groupmem_drilldown` can instead append source windows. It keeps
+all initial evidence. The short policy takes chronological neighbors and
+reply quotes around lexical anchors, within a total budget of 12,000
+evidence tokens. The wide policy ranks pairs of channels and days, then
+retrieves longer slices within a 42,000-token budget. Both keep source
+identifiers when adding passages. The optional adaptive planner can propose
+up to three further keyword searches within the same transcript. It reads
+the question and the first four initial passages. The policies use question
+text and source messages. Question types are used only for sampling.
+
+```sh
+python3 -m examples.groupmem_drilldown --dataset-dir groupmem-source \
+  --baseline bench-results/finance-contexts.json --mode window \
+  --tokenizer /path/to/deepseek_v4_tokenizer.zip --output bench-results/finance-windows.json
+```
+
+Use the `source_windows` arm with `groupmem_judge --top-k 28`. For the wide
+policy use `--mode segment`, then `source_segments` and `--top-k 34`.
+The export uses the official DeepSeek tokenizer ZIP or its extracted JSON.
+Select `--provider dashscope` for the Beijing Model Studio endpoint and set
+`--agent-model deepseek-v4-flash-0731 --judge-model deepseek-v4-flash-0731`
+to use the same model in both roles. The client reads the key from the
+`OPENAI_API_KEY` environment variable.
+
+On December 4, a balanced 48-question pilot drew two questions per domain
+and type, disjoint from the first 64-question bridge sample. With
+`deepseek-v4-flash-0731` answering and judging, the original retrieval scored
+24/48, short windows scored 29/48 (six rescues and one regression), and
+adaptive windows scored 28/48. Adaptive versus short produced two rescues and
+three regressions. The reader averaged 3,245, 10,499, and 10,945 evidence
+tokens, respectively. All three arms cost at most CNY 3.24 before cache
+discounts. This balanced pilot measures retrieval changes on the selected
+questions. The repository's full 715-question benchmark is weighted by its
+original mix of question types.
+
+An offline probe checked short verbatim answer strings on 86 historical
+multi-hop failures. The original evidence contained ten. Its union with the
+bridge pool contained 21. The original evidence plus wide channel-day
+slices at approximately 42,000 tokens contained 25, including no extra exact
+matches on Technology. References were used only for this post-retrieval
+lookup. The count measures literal coverage, including incidental matches,
+and provides no answer-accuracy result.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers

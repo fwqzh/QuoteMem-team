@@ -49,7 +49,7 @@ def parse_categories(tokens):
     return wanted, order
 
 
-def prepare_replay(dataset, bundle, arm, categories=None, wanted_ids=None):
+def prepare_replay(dataset, bundle, arm, categories=None, wanted_ids=None, *, top_k=10):
     if not isinstance(bundle, dict):
         raise ValueError("Passage export must be a JSON object")
     if bundle.get("revision") != REVISION or bundle.get("metric") != "groupmembench_ranked_passages_v1":
@@ -99,8 +99,9 @@ def prepare_replay(dataset, bundle, arm, categories=None, wanted_ids=None):
     lookup = {}
     for case in cases:
         passages = contexts[case.case_id]
-        if not isinstance(passages, list) or len(passages) > 10 or any(not isinstance(text, str) for text in passages):
-            raise ValueError("Expected no more than ten text passages per question")
+        if not isinstance(passages, list) or len(passages) > top_k or any(not isinstance(text, str) for text in passages):
+            limit = "ten" if top_k == 10 else str(top_k)
+            raise ValueError(f"Expected no more than {limit} text passages per question")
         question = case.query.partition(": ")[2]
         query = f"{case.asker} {question}" if case.asker else question
         records.append({"id": case.case_id, "question": question, "answer": case.answer,
@@ -114,7 +115,7 @@ def prepare_replay(dataset, bundle, arm, categories=None, wanted_ids=None):
     return records, messages, lookup
 
 
-def call_replay_chat(chat, client, model, system, user, upstream_limit, answer_limit, judge_limit):
+def call_replay_chat(chat, client, model, system, user, upstream_limit, answer_limit, judge_limit, *, dashscope=False):
     # The verified upstream loop uses 512 for answers and 256 for verdicts.
     answering = upstream_limit == 512
     limit = answer_limit if answering else judge_limit
@@ -122,14 +123,18 @@ def call_replay_chat(chat, client, model, system, user, upstream_limit, answer_l
     if not model.startswith("deepseek-"):
         return chat(client, model=model, messages=messages, max_tokens=limit, temperature=0)
 
-    thinking = "enabled" if answering else "disabled"
-    extra = {"extra_body": {"thinking": {"type": thinking}}}
+    def thinking(enabled):
+        if dashscope:
+            return {"enable_thinking": enabled}
+        return {"thinking": {"type": "enabled" if enabled else "disabled"}}
+
+    extra = {"extra_body": thinking(answering)}
     if answering:
         extra["reasoning_effort"] = "high"
     reply = chat(client, model=model, messages=messages, max_tokens=limit, temperature=0, **extra)
     if answering and not reply.strip():
         return chat(client, model=model, messages=messages, max_tokens=limit, temperature=0,
-                    extra_body={"thinking": {"type": "disabled"}})
+                    extra_body=thinking(False))
     return reply
 
 
@@ -140,12 +145,14 @@ def main():
     parser.add_argument("--contexts", type=Path, required=True)
     parser.add_argument("--arm", required=True)
     parser.add_argument("--output", type=Path, required=True, help="Output JSONL in upstream format")
-    parser.add_argument("--provider", choices=("openai", "azure_openai"), default="openai")
+    parser.add_argument("--provider", choices=("openai", "azure_openai", "dashscope"), default="openai")
     parser.add_argument("--agent-model", default="gpt-5")
     parser.add_argument("--judge-model", default="gpt-5")
     parser.add_argument("--answer-max-tokens", type=int,
                         help="Completion budget for the answering agent; reasoning models need room for both")
     parser.add_argument("--judge-max-tokens", type=int)
+    parser.add_argument("--top-k", type=int, metavar="1–34", default=10,
+                        help="Passage limit for a replay arm, including any source windows")
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=1)
     parser.add_argument("--categories",
                         help="Comma-separated category prefixes to judge, optionally prefix:N "
@@ -158,6 +165,8 @@ def main():
         parser.error("Use either --categories or --ids, not both")
     if any(limit is not None and limit < 1 for limit in (args.answer_max_tokens, args.judge_max_tokens)):
         parser.error("Completion budgets must be positive")
+    if not 1 <= args.top_k <= 34:
+        parser.error("--top-k must be between 1 and 34")
     answer_limit = args.answer_max_tokens or (8192 if args.agent_model.startswith("deepseek-") else 2048)
     judge_limit = args.judge_max_tokens or (2048 if args.judge_model.startswith("deepseek-") else 256)
 
@@ -175,7 +184,7 @@ def main():
     categories = [token.strip() for token in args.categories.split(",")] if args.categories else None
     try:
         records, messages, lookup = prepare_replay(args.dataset_dir, bundle, args.arm,
-                                                   categories, wanted_ids=wanted_ids)
+                                                   categories, wanted_ids=wanted_ids, top_k=args.top_k)
     except ValueError as error:
         parser.error(str(error))
     sys.path.insert(0, str(args.upstream.resolve()))
@@ -185,17 +194,19 @@ def main():
 
     def call_chat(client, model, system_prompt, user_prompt, max_tokens):
         return call_replay_chat(chat_completion_text, client, model, system_prompt, user_prompt, max_tokens,
-                                answer_limit, judge_limit)
+                                answer_limit, judge_limit, dashscope=args.provider == "dashscope")
 
     # The upstream loop hard-codes 512 tokens for the answer. Reasoning models can
     # spend that budget before emitting their Final line, so give the agent room.
     eval_lib.call_chat = call_chat
 
-    with create_chat_client(provider=args.provider) as client:
+    client_options = ({"provider": "openai", "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1"}
+                      if args.provider == "dashscope" else {"provider": args.provider})
+    with create_chat_client(**client_options) as client:
         def grade(batch, path):
             return run_qa(
                 questions=batch, messages=messages, retrieve=lambda query, k: lookup[query][:k],
-                top_k=10, client=client, agent_model=args.agent_model, judge_model=args.judge_model,
+                top_k=args.top_k, client=client, agent_model=args.agent_model, judge_model=args.judge_model,
                 agent_system=sources["prompts/hipporag_agent_system.txt"].decode().strip(),
                 judge_system=sources["prompts/hipporag_judge_system.txt"].decode().strip(),
                 output_jsonl=str(path), format_passage=lambda passage: passage["text"],
@@ -216,6 +227,7 @@ def main():
                             shutil.copyfileobj(source, output)
     print(json.dumps({"benchmark": "GroupMemBench", "source_revision": REVISION, "domain": bundle["domain"],
                       "arm": args.arm, "agent_model": args.agent_model, "judge_model": args.judge_model,
+                      "top_k": args.top_k,
                       "answer_max_tokens": answer_limit, "judge_max_tokens": judge_limit,
                       "metric": "upstream_binary_accuracy", "correct": correct, "total": total,
                       "accuracy": correct / total}, ensure_ascii=False))
