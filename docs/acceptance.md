@@ -523,6 +523,50 @@ Technology development set. A separate experiment attached at most four
 direct replies or parent messages to the ranked BM25 passages. It scored
 57 of 130 on Healthcare and 64 of 158 on Manufacturing.
 
+### Decision update evidence
+
+The `update_trails` arm looks for missing decision evidence when a question
+asks about a current or revised plan. It starts from lexical matches and
+message identifiers from the initial retrieval. It considers direct replies
+and nearby turns, then returns up to two original quotes with their channel,
+timestamp, author, and message ID. Revision and commitment language affect
+ranking. The original first three passages are reserved, and the result
+stays within the original byte budget and ten-passage limit.
+
+The input is the pinned public transcript and the original passage export.
+Routing uses the text of the question. Retrieval uses message content,
+author, role, channel, time, message ID, and reply ID. Ground truth and
+synthetic decision labels stay outside retrieval. This arm runs in the
+benchmark, where the domain transcript is available to the evaluator.
+
+```sh
+python3 -m examples.groupmem_updates --dataset-dir groupmem-source \
+  --baseline bench-results/finance-contexts.json --output bench-results/finance-updates.json
+```
+
+Repeat with the three other domain exports. The output is consumable by
+`examples.groupmem_judge --arm update_trails`. The paired replay additionally
+enforces the control's DeepSeek evidence token count on each question.
+
+On December 4, 2026, a paired replay tested all 107 knowledge-update
+questions with Bailian's `deepseek-v4-flash-0731` answering and judging.
+The first batch sampled ten questions per domain with seed 120604. A second
+batch covered the remaining questions with the same frozen retrieval rule.
+The two arms share the upstream prompts and the per-question evidence
+token cap. Cases with identical evidence reuse the same answer and verdict.
+
+| Questions | Original message and thread retrieval | With decision update evidence |
+| --- | ---: | ---: |
+| First 40 | 13 / 40 | 16 / 40 |
+| Remaining 67 | 27 / 67 | 31 / 67 |
+| All knowledge updates | 40 / 107 (37.4%) | 47 / 107 (43.9%) |
+
+Eleven questions went from incorrect to correct and four went from correct
+to incorrect (exact two-sided McNemar p = 0.118). The earlier standalone
+DeepSeek replay answered 46 of these questions correctly. The paired runs
+cost at most CNY 2.44 before cache discounts. The result is a category-level
+assessment. The effect on the complete 715-question set is still unknown.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
