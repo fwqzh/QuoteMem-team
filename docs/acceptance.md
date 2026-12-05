@@ -1191,6 +1191,70 @@ Both new policies remain opt-in. The full 715-question score remains
 the channel-day result above. The pilot cost at most CNY 4.77 before
 cache discounts.
 
+### Wide source previews with selective original reads
+
+A failure review started from the 25 questions missed by all three
+conversation-window arms. The answers often used a plausible but
+different deadline, speaker, or decision version. Four missed questions
+required abstaining. Among the 14 misses eligible for literal phrase
+matching, 12 references appeared somewhere in their domain archive.
+Four appeared in the channel-day contexts, five in the continuous
+contexts, and four in the quote-ledger contexts.
+
+The optional preview index interleaves candidates from named phases,
+the asking user or named role, whole-archive lexical hits, hybrid source
+hits, and source-linked neighbors. A result is a single original excerpt
+with a message ID, offset, date, speaker, channel, and phase. The reader
+can browse the list before deciding which messages to open. It can also
+open up to two direct reply neighbors per request. The opening step
+checks each requested ID against the advertised list. This uses the
+same search-then-read pattern as source browsing in coding harnesses.
+EvoGroup describes separate grep and file-reading tools for the group
+agent, and progressive disclosure for its trajectory analysis.
+[EvoGroup, Sections 2.1 and 2.3](https://arxiv.org/html/2611.03868v1#S2)
+
+Generating previews for all 715 questions took no API calls. The
+candidate list averaged 100.1 previews and 6,274 tokens. In 193 earlier
+errors eligible for literal phrase matching, 33 references appeared in
+channel-day passages, 48 in hybrid spans, 51 in preview excerpts,
+and 64 in the complete messages behind the previews. Of the 14
+eligible errors missed by all three conversation-window arms, seven
+references appeared in the previews and ten in their full messages.
+These counts measure literal availability of a short reference phrase.
+
+Seed 120627 selected 72 cases outside the archive-inquiry and
+conversation-window pilots, with 12 questions per type from four
+domains. All arms use the pinned `deepseek-v4-flash-0731` reader and
+judge. Both new final contexts protect the same first three control
+passages and obey the control's per-question evidence budget. The first
+preview policy packs ranked excerpts directly. The original-read policy
+adds one model call that chooses IDs from the wide preview list. The
+final reader sees the chosen canonical full messages and the metadata
+of the originating phase.
+
+| Question type | Channel-day | Ranked previews | Selective original reads |
+| --- | ---: | ---: | ---: |
+| Temporal | 9/12 | 12/12 | 12/12 |
+| Multi-hop | 8/12 | 9/12 | 9/12 |
+| User implicit | 7/12 | 7/12 | 9/12 |
+| Term ambiguity | 4/12 | 7/12 | 6/12 |
+| Knowledge update | 7/12 | 8/12 | 8/12 |
+| Abstention | 10/12 | 8/12 | 9/12 |
+| All | 45/72 (62.50%) | 51/72 (70.83%) | 53/72 (73.61%) |
+| Mean evidence tokens at the final reader | 5,612 | 5,592 | 5,575 |
+
+Selective reads rescued 13 and regressed five against channel-day
+(two-sided exact paired p = 0.096). They rescued six and regressed four
+against ranked previews (p = 0.754). The selector saw 100.3 previews
+and chose 10.3 full messages and replies per case on average. At
+least one of the three arms was correct on 60/72 in a retrospective
+check using reference judgments. An independent audit verified 71,574
+preview offsets and 743 opened originals or reply neighbors, and
+reproduced all 141 new judgments. Both new policies remain optional
+benchmark experiments. The full replay remains the 400/715
+channel-day result above. The pilot cost at most CNY 2.78 before
+cache discounts.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
