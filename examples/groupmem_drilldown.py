@@ -115,8 +115,8 @@ def windows(index, question, excerpts, *, followups=(), limit=18):
     return selected
 
 
-def segments(index, question, excerpts, *, limit=24):
-    """Retrieve longer, non-overlapping channel-day slices around relevant anchors."""
+def segment_sources(index, question, excerpts, *, limit=24):
+    """Retrieve messages in non-overlapping channel-day slices around relevant anchors."""
     query = terms(question) - SEARCH_NOISE
     if not query:
         return []
@@ -155,10 +155,15 @@ def segments(index, question, excerpts, *, limit=24):
                 continue
             seen.update(item.node for item in source)
             if source:
-                result.append("\n\n".join(item.render() for item in source))
+                result.append(source)
             if len(result) == limit:
                 return result
     return result
+
+
+def segments(index, question, excerpts, *, limit=24):
+    return ["\n\n".join(item.render() for item in source)
+            for source in segment_sources(index, question, excerpts, limit=limit)]
 
 
 def append_evidence(initial, additions, count_context, budget):

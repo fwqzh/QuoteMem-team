@@ -675,6 +675,136 @@ matches on Technology. References were used only for this post-retrieval
 lookup. The count measures literal coverage, including incidental matches,
 and provides no answer-accuracy result.
 
+### Full paired DeepSeek replay
+
+The December 4–5 replay froze main at `ef401be` and ran all 715 public
+questions. The control reused the original message-and-thread evidence export.
+The experimental policy combined question-routed decision trails with Flash
+selection of up to four bridge quotes. The reader retained the initial
+top three passages. Each experimental context used at most the corresponding
+control's evidence-token count. Both arms used `deepseek-v4-flash-0731` for
+answering and judging. The experimental policy incurred a separate source
+selection call. Identical answer inputs reused one response and verdict.
+
+| Question type | Original retrieval | Decision trails and Flash selection |
+| --- | ---: | ---: |
+| Temporal | 97 / 162 | 112 / 162 |
+| Multi-hop | 87 / 182 | 95 / 182 |
+| User implicit | 27 / 49 | 29 / 49 |
+| Term ambiguity | 46 / 106 | 46 / 106 |
+| Knowledge update | 47 / 107 | 43 / 107 |
+| Abstention | 73 / 109 | 69 / 109 |
+| All | 377 / 715 (52.73%) | 394 / 715 (55.10%) |
+
+The paired experiment recovered 68 correct answers and regressed 51
+(two-sided exact McNemar p = 0.142). A separate audit reconstructed all
+715 evidence sets, checked their token caps, and reran the pinned upstream
+verdict parser. The upper cost was CNY 24.14 before cache discounts. The
+historical 380/715 original score was a separate run. The paired 377/715
+count is the direct control for the enhanced policy above.
+
+### Bounded source investigation
+
+`examples.groupmem_investigator.investigate` accepts an already scoped source
+index and an existing Team passage list. Flash proposes up to three keyword
+searches. A search can use a visible source ID to read the same discussion,
+optionally before or after the anchor. It can also search across discussions
+within that index. A second selection checks the results and passes through
+original messages with source IDs. The method can append quotes under a
+reader cap or pack them under the original cap. These experiments use the
+pinned public transcript as the bounded index.
+
+A pilot of 116 questions selected up to five per domain and question type
+with seed 120609. The original and enhanced answers and judgments come from
+the frozen full paired replay. The first investigator scored 65/116 when
+packing evidence within the original budget and 71/116 when retaining the
+original context and adding selected quotes within 6,500 tokens. Initially,
+the validator rejected many plans because the proposed anchors appeared in
+the original passage headers instead of the candidate pool. The updated
+validator accepts those visible IDs and retains supported instructions in a
+partially invalid plan. It discards any action that calls for an unseen anchor.
+The second run reused the same Flash plans.
+
+| Policy | Correct | Questions with follow-up searches |
+| --- | ---: | ---: |
+| Original retrieval | 65/116 | — |
+| Decision trails and Flash selection | 66/116 | — |
+| Investigator, original reader cap after validation fix | 63/116 | 95 |
+| Investigator, preserve original sources and append after validation fix | 71/116 | 95 |
+
+The corrected validator increased follow-up coverage from 55 to 95. The
+preserve-and-append variant rescued eight and regressed two against original
+retrieval (two-sided exact McNemar p = 0.109). Its final reader averaged 3,635
+evidence tokens, compared with 3,244 for the original. A separate source
+review of proposed answer replacements kept one rescue and prevented both
+regressions, scoring 66/116. The first run, corrected replay, and review cost
+at most CNY 7.08 altogether before cache discounts.
+
+Directional lookups score only the messages in the selected neighborhood
+using the same BM25 weights. In a CPU-only replay over 2,145 directional
+lookups (before, near, and after for the 715 public questions), every ordered
+result matched the full-posting-list implementation. Median lookup time
+went from 1.371 ms to 0.046 ms on the development machine.
+
+### Episode evidence compression
+
+`examples.groupmem_episode_evidence.collect_episode_evidence` batches the
+channel-day source rows into at most six groups of up to 7,200 tokens. Flash
+selects source IDs within each batch. A second selection weighs those original
+quotes together, and keeps up to eight under a 6,500-token reader cap. The
+initial Team passages remain in the reader's evidence. Each model stage only
+selects among the source IDs it received.
+
+On the same 90 questions used to compare wide slices, original Team retrieval
+scored 52/90, the direct wide-slice reader scored 56/90, and the batch
+selection followed by a compact reader scored 57/90. It rescued ten and
+regressed five against original retrieval (exact paired p = 0.302). Term
+ambiguity moved from 6/16 to 10/16. The selection stages read an average of
+34,441 tokens per question in its source excerpts. The final reader
+averaged 3,631 evidence tokens, compared with 40,847 for direct wide slices.
+The resumed episode experiment completed all 90 and cost at most CNY 15.09
+before cache discounts.
+
+### Deeper Team semantic candidates
+
+`examples.groupmem_dense_replay` reads the cached query vectors and current
+published source vectors from the benchmark room. It searches the fixture
+database read-only and excludes withdrawn evidence. It exports up to 24
+additional candidates from the top 40 semantic matches per question. A Flash
+source selection may append up to four of these original passages to the
+existing evidence, under the same 6,500-token reader cap as the investigator.
+
+```sh
+python3 -m examples.groupmem_dense_replay --dataset-dir groupmem-source \
+  --baseline bench-results/manufacturing-contexts.json \
+  --fixture-db bench-state/manufacturing/authority/memory.db \
+  --output bench-results/manufacturing-dense-candidates.json
+```
+
+On 189 historical short-answer failures from the full paired replay, literal
+answer strings appeared in the original evidence for 27 questions. The
+original evidence plus the top 40 semantic candidates contained 56, and the
+complete indexed room contained 138. The lookup excludes abstention and uses
+references for analysis after candidate generation. A literal match may be
+incidental, so these counts measure potential evidence coverage.
+
+A first paid replay used the 116-question investigator sample. Flash selected
+additional Team passages and served as answer model and judge. Original
+retrieval scored 65/116, the investigator with retained evidence scored
+71/116, and the deeper semantic candidate arm scored 72/116. It rescued ten
+and regressed three against the original (exact paired p = 0.092). The mean
+reader used 3,703 evidence tokens. This candidate arm cost at most CNY 4.75
+before cache discounts, with both control results reused.
+
+A separate confirmation selected up to four remaining questions per domain
+and type with seed 120612. It covered 86 questions disjoint from the pilot.
+The original and deeper semantic arms both scored 48/86, with three rescues
+and three regressions. Across the two batches the counts were 113/202 and
+120/202, respectively (exact paired p = 0.167). Total cost was at most CNY
+8.22 before cache discounts. The confirmation supports retaining semantic
+depth as an explicit experiment. The paid candidate lists were reproduced
+by the read-only exporter for all 715 questions.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
