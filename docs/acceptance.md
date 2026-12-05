@@ -1432,6 +1432,47 @@ ranking latency was 80.8 ms per domain query on the development
 machine. The local assessment used no model API calls. The
 end-to-end selective-read reference remains 470/715.
 
+### Quoted decision transitions at ingestion
+
+The timeline indexes original change clauses along with their
+speaker, timestamp, and exact source range. It links a change to an
+earlier candidate by reply ancestry within the same conversation
+scope, or by shared subject terms within that scope. An earlier
+source with different phrasing can therefore lead to a later
+change. Proposals stay separate. The index uses original message
+text, replies, and declared conversation scope.
+[EGMemory](https://arxiv.org/abs/2609.23465)
+[T-Mem](https://arxiv.org/abs/2610.12874)
+
+The four domains produced 10,342 change candidates. Of these,
+4,561 had a reply-ancestry link, 4,833 had a same-scope lexical
+link, and 948 were standalone. The context builder keeps the first
+three selective-read passages and the original case-specific
+evidence token ceiling. It adds up to three linked groups of exact
+source excerpts, ordered earlier before later within each group.
+
+The comparison covers all 107 GroupMemBench knowledge-update
+questions with `deepseek-v4-flash-0731` as the reader and judge.
+It rescored 99 changed contexts and reused eight identical
+contexts. Both policies answered 57/107 correctly. The timeline
+rescued ten answers and regressed ten. Mean final evidence length
+was 5,733 tokens for the timeline and 5,740 for the control.
+The audit rebuilt all 715 candidate contexts, checked the 288
+transitions packed for the update questions, and reproduced all 99
+new judgments.
+The paired replay cost at most CNY 1.52 before cache discounts.
+
+An isolated Team Room exercise passed an earlier and later exact
+quote into the existing QuoteMem-backed HeavenBase service. A
+proposal left the current head in place. Explicit confirmation made
+the later quote current and closed the earlier revision's validity
+interval. The earlier decision was visible at its historical
+sequence. An out-of-Room reader was denied access, and withdrawing
+the later evidence removed it from the current state. These checks
+exercise the storage and authorization lifecycle with fixture
+messages. GroupMemBench used the benchmark timeline over the pinned
+public transcript.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
