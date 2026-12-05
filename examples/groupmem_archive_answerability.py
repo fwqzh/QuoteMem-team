@@ -5,12 +5,20 @@ import re
 from examples.groupmem_archive_agent import decode
 
 
+SOURCE = (r"(?:(?:the|these|those|any)\s+)?(?:(?:retrieved|provided|available|quoted|visible|supplied)\s+)?"
+          r"(?:conversation|transcript|archive|messages|passages|excerpts|sources|evidence)")
 MISSING = re.compile(
-    r"^(?:unknown[.!]?$|not (?:enough|specified|provided|available)|(?:there is |the archive contains )?no "
-    r"(?:information|evidence|sufficient evidence|specific)|(?:i |we )?(?:cannot|can't) "
-    r"(?:determine|identify|find|confirm|answer)|(?:the |these |those )?"
-    r"(?:conversation|transcript|archive|messages|passages|excerpts|provided evidence|retrieved evidence)"
-    r"\s+(?:do|does) not (?:mention|establish|provide|specify|identify|contain|state|say|indicate|include|answer))",
+    r"^(?:unknown[.!]?$|(?:there is )?not (?:enough|specified|provided|available)|"
+    r"(?:there is |the archive contains )?no (?:information|evidence|sufficient evidence|specific)|"
+    r"(?:i |we )?(?:cannot|can['’]t) (?:determine|identify|find|confirm|answer)|"
+    rf"{SOURCE}\s+(?:(?:do|does) not|do(?:es)?n['’]t) "
+    r"(?:mention|establish|provide|specify|identify|contain|state|say|indicate|include|answer|name|support))(?=\W|$)",
+    re.I,
+)
+UNSUPPORTED_BY_SOURCE = re.compile(
+    r"\b(?:not|cannot be|can['’]t be) "
+    r"(?:supported|determined|determinable|stated|specified|documented|provided|identified|mentioned) "
+    rf"(?:by|from|in) {SOURCE}\b",
     re.I,
 )
 
@@ -26,7 +34,9 @@ CHECK = (
 
 
 def explicitly_missing(answer):
-    return bool(MISSING.search(answer.strip()))
+    answer = answer.strip()
+    first_statement = re.split(r"(?<=[.!?])\s+|\n", answer, maxsplit=1)[0]
+    return bool(MISSING.search(answer) or UNSUPPORTED_BY_SOURCE.search(first_statement))
 
 
 def resolve_answerability(question, asker, bare, searched, sources, call):

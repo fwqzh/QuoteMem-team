@@ -1255,6 +1255,55 @@ benchmark experiments. The full replay remains the 400/715
 channel-day result above. The pilot cost at most CNY 2.78 before
 cache discounts.
 
+### Full selective-original-read replay
+
+The replay pinned QuoteMem-team at `812b83c` and completed the
+715 public questions from GroupMemBench commit `461f00c`. It froze the
+same preview decks, selector, reader, judge, and per-question evidence
+limits as the 72-question pilot. It reused those 72 selective-read
+verdicts and evaluated the remaining 643 questions. It compared all
+results with the frozen channel-day replay on the same cases.
+
+| Question type | Channel-day | Selective original reads |
+| --- | ---: | ---: |
+| Temporal | 104/162 | 131/162 |
+| Multi-hop | 99/182 | 125/182 |
+| User implicit | 31/49 | 37/49 |
+| Term ambiguity | 44/106 | 57/106 |
+| Knowledge update | 52/107 | 57/107 |
+| Abstention | 70/109 | 63/109 |
+| All | 400/715 (55.94%) | 470/715 (65.73%) |
+| New 643 questions only | 355/643 (55.21%) | 417/643 (64.85%) |
+
+Selective reads rescued 115 questions and regressed 45 (two-sided
+exact paired p = 2.98e-8). Final reader evidence averaged 5,619
+tokens, compared with 5,653 for channel-day. The selector incurred one
+additional Flash call and viewed 6,274 preview tokens per question on
+average. It opened 10.0 original messages or reply neighbors per
+question. Five initially throttled questions completed with a
+lower-concurrency retry. The 643 new evaluations cost at most
+CNY 16.71 before cache discounts.
+
+An independent audit rebuilt the evidence for all 715 questions,
+checked 71,574 preview offsets and 7,184 opened sources, reproduced
+686 verdicts from the recorded outputs, and checked 29 unchanged
+contexts against the channel-day results. Across the 193 old misses
+eligible for literal matching, the reference phrase appeared in 59
+final selective-read contexts, up from 33 channel-day contexts.
+
+The largest gains were on temporal and multi-hop questions. Abstention
+regressed by seven questions. The final accuracy was 102 correct
+answers short of the 572/715 needed for 80%. The benchmark runs over
+the pinned archive, with the raw source selection performed by the
+QuoteMem-team benchmark module.
+
+An offline check of the saved answers led to a broader detector for
+explicit statements of insufficient source evidence. It identifies
+63 answerability disagreements, compared with one for the earlier
+pattern. The flagged cases include all 12 abstention regressions and
+29 improvements across question types. The detector is a signal for
+evidence review. This check used the frozen results retrospectively.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers

@@ -6,7 +6,7 @@ and scales differ.
 
 | Benchmark | Scope | Current result | Status |
 |---|---|---|---|
-| [GroupMemBench](https://arxiv.org/abs/2605.14498) | 4 domains, 715 questions, multi-party | 422/715 = **59.0%** (Qwen4-Max reader and judge). The paired DeepSeek-V4-Flash replay scored **52.73% → 55.10%** (377 → 394/715) with Flash as its judge. | Full replays and paired retrieval probes |
+| [GroupMemBench](https://arxiv.org/abs/2605.14498) | 4 domains, 715 questions, multi-party | **65.73%** (470/715) with selective original reads, up from **55.94%** (400/715) with channel-day retrieval. Both arms use DeepSeek-V4-Flash for answering and judging. A separate Qwen4-Max run scored 422/715 (59.0%). | Full replays and paired retrieval probes |
 | Team Memory Score | 10 permission/correctness scenarios | **59.0**, 10/10 scenarios | run |
 | [LongMemEval-S](https://arxiv.org/abs/2410.10813) | 500 questions, single-user, long sessions | 92.77% all-session@10; 436/470; token F1 0.2607 | run (retrieval + reader) |
 | [LoCoMo](https://arxiv.org/abs/2402.17753) conv-26 | 138 questions, single-user | 0.3100 token F1; 4 exact | run |
@@ -21,7 +21,7 @@ and scales differ.
   reader. That is an external reference on a different protocol. The local
   results use the pinned 715 public questions and the same model for each
   run's reader and judge. See the [EvoGroup paper](https://arxiv.org/html/2611.03868#A1.T4)
-  and [local protocols](acceptance.md#full-paired-deepseek-replay).
+  and [local protocols](acceptance.md#full-selective-original-read-replay).
 - **Team Memory Score** is the permission/correctness half. It is a project
   metric, not an external leaderboard.
 - **LongMemEval and LoCoMo** are single-user recall benchmarks. They are
