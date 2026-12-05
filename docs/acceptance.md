@@ -1101,14 +1101,22 @@ uses the pinned 715-question local release as its sampling frame and a
 common answer model and judge.
 [EvoGroup, Table 4 and Appendix A.1](https://arxiv.org/html/2611.03868v1#A1)
 
-The published Codex CLI core uses Apache 2.0. The Claude Code
-repository publishes plugins, examples, and scripts under its repository
-terms. The separate Python Agent SDK publishes its transport under MIT.
-The EvoGroup repository linked by the paper currently contains a README
-and license alongside Git configuration.
+The published Codex CLI core uses Apache 2.0 and includes its two-phase
+memory writer. The first phase extracts records from individual threads.
+The second phase consolidates the selected records from parallel jobs.
+The Claude Code repository publishes plugins, examples, and scripts
+under its repository terms. The separate Python Agent SDK publishes its
+transport under MIT and bundles the separately distributed CLI. Claude
+Code's memory documentation describes a compact index loaded at session
+start and topic files opened as needed. The EvoGroup repository linked
+by the paper showed a README and license alongside Git configuration on
+December 6, 2026.
 [Codex CLI license](https://github.com/openai/codex/blob/main/LICENSE)
+[Codex per-thread extraction](https://github.com/openai/codex/blob/dac6ca8ac33ffd40be31617eaaf991f7ff105a38/codex-rs/memories/write/src/phase1.rs)
+[Codex consolidation](https://github.com/openai/codex/blob/dac6ca8ac33ffd40be31617eaaf991f7ff105a38/codex-rs/memories/write/src/phase2.rs)
 [Claude Code repository terms](https://github.com/anthropics/claude-code/blob/main/LICENSE.md)
 [Claude Agent SDK Python license](https://github.com/anthropics/claude-agent-sdk-python/blob/main/LICENSE)
+[Claude Code memory](https://code.claude.com/docs/en/memory#how-it-works)
 [EvoGroup repository](https://github.com/BigggFatttRabittt/EvoGroup)
 
 Seed 120624 selected 16 questions per type across the four domains and
@@ -1508,6 +1516,38 @@ with 5,767 for the control. The audit replayed 220 tool calls and
 63 new judgments across the 36 cases. The pilot cost at most CNY 3.06 before
 cache discounts. This remains an optional benchmark policy. The
 715-question selective-read score remains 470/715.
+
+### Question-independent fact indexing on Healthcare
+
+The pilot extracted source references and search descriptions from all
+30,000 original Healthcare messages before loading any questions or
+reference answers. The 679 ingestion requests produced 11,258 verified
+excerpts from 10,131 distinct messages. Validation rejected 730 proposed
+entries. Each accepted excerpt matched a contiguous range in its source.
+
+Lexical and local BGE retrieval used the descriptions and the excerpts.
+The fact route replaced part of the candidate preview list with new source
+IDs. The selector saw original text and metadata. It opened full messages
+through the existing phase-aware reader. Both preview and final evidence
+were capped at the corresponding frozen control's actual token count for
+each question. The answerer and judge both used
+`deepseek-v4-flash-0731` with the frozen prompts.
+
+| Healthcare policy | Correct | Accuracy |
+| --- | ---: | ---: |
+| Selective original reads | 87/130 | 66.92% |
+| Selective original reads with fact-index candidates | 78/130 | 60.00% |
+
+Five questions changed from incorrect to correct, and 14 changed in the
+other direction (two-sided exact paired p = 0.064). Four of the five
+improved cases opened at least one newly offered source. All 14 regressed
+cases omitted at least one source selected by the control. The treatment
+opened a newly offered source in 83 cases and averaged 4,158 final evidence
+tokens against 4,179 in the control. The audit reconstructed all 130
+evidence decks and replayed 123 new judge verdicts. Ingestion cost at most
+CNY 6.26 and evaluation CNY 3.10 before cache discounts. The fact route
+is confined to this pilot. The best verified full GroupMemBench replay
+scored 470/715.
 
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
