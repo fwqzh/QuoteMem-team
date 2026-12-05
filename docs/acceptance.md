@@ -1072,6 +1072,68 @@ A local CPU check over 30 Finance queries measured a 23.87 ms median and
 channel-day search. These timings cover source selection on 30,000 public
 messages with both indexes already built.
 
+### Two-round archive inquiry and quote-gated answer review
+
+The inquiry case starts from a catalog of available channels and declared
+phases, with original passages behind Team and source-span hits. The first
+lookups accept the channel, phase, author or role, date bounds, and a known
+source ID. After seeing the results, Flash can follow a reply or check for
+a later decision. Only selected raw passages and their source IDs are
+carried into the last stage. A replay with the regular reader retains
+its case-specific token ceiling and gives priority to cited originals.
+
+This design applies the documented pattern of returning tool observations
+to the next model turn and keeping compact state for later work. Codex's
+public Rust source exposes a tool-output retention flag. Claude Code's
+documentation describes iterative tool use, verification, and reloading
+selected files after compaction. Its public Python Agent SDK also exposes
+the CLI subprocess transport.
+[Codex agent loop](https://openai.com/index/unrolling-the-codex-agent-loop/)
+[Codex retained tool outputs](https://github.com/openai/codex/blob/3ce8141ab3590a1afb0e5845e2e1e90647f36910/codex-rs/core/src/compact_retained_tool_outputs.rs)
+[Claude Code agent loop](https://code.claude.com/docs/en/how-claude-code-works#the-agentic-loop)
+[Claude Code context compaction](https://code.claude.com/docs/en/context-window)
+[Claude Agent SDK subprocess transport](https://github.com/anthropics/claude-agent-sdk-python/blob/6a1d71ee3c28fb5d01bd4a8fe5e6fdcf41ba4981/src/claude_agent_sdk/_internal/transport/subprocess_cli.py)
+
+EvoGroup's public GroupMemBench comparison reports 76.51% for Codex
+and 66.98% for Claude Code with DeepSeek-V4-Flash. Codex used an average
+of 27.59 tool calls in that protocol. The paired project replay below
+uses the pinned 715-question local release as its sampling frame and a
+common answer model and judge.
+[EvoGroup, Table 4 and Appendix A.1](https://arxiv.org/html/2611.03868v1#A1)
+
+The published Codex CLI core uses Apache 2.0. The Claude Code
+repository publishes plugins, examples, and scripts under its repository
+terms. The separate Python Agent SDK publishes its transport under MIT.
+The EvoGroup repository linked by the paper currently contains a README
+and license alongside Git configuration.
+[Codex CLI license](https://github.com/openai/codex/blob/main/LICENSE)
+[Claude Code repository terms](https://github.com/anthropics/claude-code/blob/main/LICENSE.md)
+[Claude Agent SDK Python license](https://github.com/anthropics/claude-agent-sdk-python/blob/main/LICENSE)
+[EvoGroup repository](https://github.com/BigggFatttRabittt/EvoGroup)
+
+Seed 120624 selected 16 questions per type across the four domains and
+excluded the two latest source-span samples. All 96 questions completed.
+The final reader used `deepseek-v4-flash-0731` with the matching channel-day
+evidence ceiling. The direct inquiry used its own answer format, and all
+answer variants used the same judgment prompt and model.
+
+| Policy | Correct |
+| --- | ---: |
+| Channel-day | 59/96 |
+| Direct inquiry answer | 53/96 |
+| Regular reader with cited originals | 61/96 |
+| Quote-gated review of the candidate answers | 60/96 |
+
+The cited reader rescued 11 and regressed nine (exact paired p = 0.824).
+It used 5,495 evidence tokens on average against 5,534 for channel-day.
+The two rounds performed 5.22 lookups and exposed 5,423 source tokens
+per question on average. The audit checked 303 new passages against
+original source messages. The review anonymized the candidate answers
+and kept the channel-day answer when an alternative did not supply a
+verbatim excerpt from displayed evidence. It checked 80 disagreements
+and made 41 verified overrides with 87 verbatim excerpts. The full
+pilot cost at most CNY 14.60 before cache discounts.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
