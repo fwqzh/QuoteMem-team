@@ -1549,6 +1549,53 @@ CNY 6.26 and evaluation CNY 3.10 before cache discounts. The fact route
 is confined to this pilot. The best verified full GroupMemBench replay
 scored 470/715.
 
+### Append-only recall of missing evidence
+
+Seed 120636 selected 20 questions per type across the four domains.
+Independent scans checked three packets of original messages per question.
+One packet contained nearby conversation and two contained previously
+unopened lexical and semantic hits. The scanner returned source IDs and
+contiguous quotes. A second call selected which verified quotes added a
+requested detail or resolved a contradiction. The final reader retained
+the frozen selective-read context in full and could append at most 820
+tokens. When the selector added nothing, the run reused the frozen answer
+and verdict. Answering and judging used `deepseek-v4-flash-0731`.
+
+| Policy | Correct |
+| --- | ---: |
+| Selective original reads | 72/120 |
+| Selective original reads with supplemental evidence | 73/120 |
+
+Two questions improved and one regressed (two-sided exact paired p = 1).
+The run checked 360 packets containing 13,714 message occurrences and
+validated 917 excerpts. Supplemental evidence reached 14 final contexts
+and averaged 20.65 extra reader tokens across all 120 questions. The
+audit reconstructed every packet, verified that all 120 contexts retained
+their original passages in order, and reproduced the 14 new judgments.
+A lower-concurrency retry completed the 14 cases initially throttled by
+the provider. The pilot cost at most CNY 3.60 before cache discounts.
+
+A separate offline diagnostic covered the 130 previously missed questions
+with short searchable reference phrases. The frozen context contained the
+phrase in 37 cases. The top three complete episode scopes covered 75,
+including 40 with a new phrase hit relative to the frozen context. The
+first episode alone covered 66. The diagnostic measures literal presence
+in the original archive.
+
+An eight-request transport preflight checked the feasibility of deeper
+episode scans. Each request contained one question and the same 6,893-token
+source block. With the question first, 0 of 28,421 input tokens came from
+the cache. With the source block first, 20,736 of 28,417 did, including the
+cold request. The preflight had at most CNY 0.09 of cost before discounts.
+A local plan assigned all 715 questions to their first retrieved episode
+and partitioned each episode into chronological blocks. It contains
+1,009 blocks and 3,139 planned single-question source scans. Source inputs
+alone would cost CNY 48.66 off peak with no cache hits, or CNY 18.82 under
+ideal reuse of repeated source tokens. These are schedule estimates and
+exclude output, selection, and answer costs.
+[Model Studio context caching](https://help.aliyun.com/zh/model-studio/context-cache)
+[Model Studio model pricing](https://help.aliyun.com/zh/model-studio/model-pricing)
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
