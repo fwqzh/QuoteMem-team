@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
 
-from examples.groupmem_archive_answerability import explicitly_missing, resolve_answerability
+from examples.groupmem_archive_answerability import explicitly_missing, resolve_answerability, verify_answerability
 
 
 class ArchiveAnswerabilityTest(unittest.TestCase):
@@ -33,3 +33,17 @@ class ArchiveAnswerabilityTest(unittest.TestCase):
                          ("tool", ["p"]))
         self.assertEqual(resolve_answerability(*args, lambda s, u: '{"supported":true,"source_ids":["other"]}'),
                          ("bare", []))
+
+    def test_quote_review_runs_only_for_answerability_disagreements(self):
+        model = Mock()
+        self.assertEqual(verify_answerability("Who?", "Li", "Ana", "Mina", [], model), ("selected", []))
+        model.assert_not_called()
+
+    def test_concrete_answer_requires_a_visible_verbatim_quote(self):
+        args = ("Who approved?", "Li", "Not supported by the retrieved messages.", "Ana",
+                [("E1", "[Friday / Li]\nAna approved the rollout.")])
+        quote = '{"choice":"A","support":[{"source":"E1","quote":"Ana approved the rollout."}]}'
+        self.assertEqual(verify_answerability(*args, lambda s, u: quote),
+                         ("selected", [{"source": "E1", "quote": "Ana approved the rollout."}]))
+        self.assertEqual(verify_answerability(*args, lambda s, u: quote.replace("approved", "accepted")),
+                         ("baseline", []))

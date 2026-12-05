@@ -1304,6 +1304,93 @@ pattern. The flagged cases include all 12 abstention regressions and
 29 improvements across question types. The detector is a signal for
 evidence review. This check used the frozen results retrospectively.
 
+### Conditional source verification and requirement-specific search
+
+The quote review runs when one of the two archived readers explicitly
+reports insufficient evidence and the other proposes a concrete answer.
+Both original evidence lists are interleaved under the channel-day
+reader's per-case budget. Flash receives only the concrete candidate
+and the sources. Accepting the candidate requires a visible,
+verbatim excerpt. The fallback uses the archived answer that reports
+insufficient evidence. This adapts conditional evidence criticism to
+the fixed Flash reader.
+[Self-RAG](https://arxiv.org/abs/2310.11511)
+
+The rule triggered on 63 of the 715 questions, and all 63 checks
+completed using `deepseek-v4-flash-0731`. The review accepted 25
+concrete answers with 44 verified excerpts. Applying the decisions to
+the frozen answer verdicts rescued five cases and regressed nineteen,
+changing the total from 470/715 to 456/715. Abstention increased from
+63/109 to 65/109. The review cost at most CNY 0.53 before cache
+discounts.
+
+The requirement-specific search asks Flash which facts in the current
+draft lack original support. It can plan up to three separate evidence
+needs and two searches per need. It then selects exact excerpts only
+from the sources returned for that need. The final reader keeps its
+first three passages and the original per-question token limit. It
+gets the canonical messages behind verified excerpts. The routing
+runs on the question, current passages, and draft answer.
+[IRCoT](https://aclanthology.org/2023.acl-long.557/)
+
+Seed 120629 selected 96 questions, with 16 per type and with the
+prior preview pilot and quote-review cases excluded. Both arms used
+`deepseek-v4-flash-0731` for answering and judging.
+
+| Question type | Selective original reads | Search by evidence requirement |
+| --- | ---: | ---: |
+| Temporal | 15/16 | 15/16 |
+| Multi-hop | 14/16 | 13/16 |
+| User implicit | 14/16 | 10/16 |
+| Term ambiguity | 8/16 | 10/16 |
+| Knowledge update | 8/16 | 10/16 |
+| Abstention | 10/16 | 11/16 |
+| All | 69/96 | 69/96 |
+
+The search changed the final evidence on 86 cases, rescued eight, and
+regressed eight. Final evidence averaged 5,432 tokens versus 5,437
+for selective reads. The audit verified 162 original excerpts and
+reproduced all 86 new judgments. The search and reader calls cost at
+most CNY 2.49 before cache discounts. Both variants remain optional
+benchmarks. The best full benchmark result comes from the
+selective-original-read policy.
+
+An offline source audit examined 130 remaining errors with
+short, searchable reference phrases. The phrases appeared in 102
+original archives, 75 of the top three retrieved phase scopes, 44
+of the preview candidate sets, and 37 final reader contexts.
+For term ambiguity, the top three phase scopes covered 30 of 34
+such errors, while the previews covered 11. The reference phrases
+were consulted after retrieval to measure literal availability.
+
+### Complete named-phase context pilot
+
+A separate larger-context trial routed by explicit phase names in
+the question. Out of 262 cases with an explicit scope, 111 could
+fit all messages from the selected named episodes under a 48,000
+evidence-token limit. A seed-fixed sample of 56 cases excluded the
+preceding pilots. It retained the first three selective-read
+passages and added the original messages in chronological order.
+Both arms used the same `deepseek-v4-flash-0731` answer and judge
+protocol.
+
+| Policy | Correct | Mean evidence tokens |
+| --- | ---: | ---: |
+| Selective original reads | 41/56 | 5,293 |
+| Complete episodes from the explicitly named phase | 37/56 | 33,429 |
+
+Complete episodes rescued three and regressed seven
+(exact paired p = 0.344). The audit checked 18,900 original
+message occurrences and reproduced all 56 judgments. This pilot
+cost at most CNY 3.19 before cache discounts.
+
+A local follow-up searched for additional semantic candidates within
+the named phases of all 262 explicitly scoped questions. It used
+the existing BGE vectors and the same 6,800-token preview ceiling.
+Among 69 remaining errors eligible for short phrase matching, the
+complete messages behind the previews covered 33 references, up
+from 31. This is an offline recall diagnostic.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
