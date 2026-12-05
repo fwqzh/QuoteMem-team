@@ -1134,6 +1134,63 @@ verbatim excerpt from displayed evidence. It checked 80 disagreements
 and made 41 verified overrides with 87 verbatim excerpts. The full
 pilot cost at most CNY 14.60 before cache discounts.
 
+### Continuous conversation windows and verified quote carry
+
+This experiment groups original messages by channel and declared phase,
+or by channel and calendar day when a phase is absent. It builds
+overlapping windows of up to 3,700 estimated tokens. The ranker combines
+message-level keyword hits, sections already found by Team, hybrid
+source spans, and original reply links. Explicitly named phases take
+priority. Questions about current decisions can reserve a slot for a
+later relevant window. The ranker selects up to three windows, ordered
+by their first message, with repeated sources removed.
+
+Two policies use the same selected windows. The continuous reader adds
+the raw windows to the first two channel-day passages and has a
+14,400-evidence-token ceiling. The quote ledger separately reads each
+selected window. It carries original excerpts with their source ID,
+speaker, date, and a provisional evidence kind such as proposed or
+confirmed. A local check requires the excerpt to occur verbatim in its
+source message. The regular reader receives the canonical original
+messages, with the first three control passages protected and the
+question's original channel-day evidence cap enforced. This adapts the
+selective retention pattern in the public Codex source and Claude Code
+documentation cited above. The module is an optional benchmark policy.
+
+All 715 questions received retrieval decks before scoring. Among 193
+previous errors with short, searchable reference phrases, the phrases
+appeared in 33 channel-day contexts, 30 continuous-window contexts,
+and 48 hybrid-span contexts. The comparison diagnoses literal coverage
+and excludes abstentions and questions that already contain the phrase.
+
+Seed 120626 selected 72 questions outside the two-round inquiry pilot,
+with 12 questions per type across the four domains. The
+control reuses the paired channel-day verdicts. Both new answer variants
+used the same answer and judging prompts and `deepseek-v4-flash-0731`.
+
+| Question type | Channel-day | Continuous windows | Verified quote ledger |
+| --- | ---: | ---: | ---: |
+| Temporal | 9/12 | 5/12 | 9/12 |
+| Multi-hop | 6/12 | 7/12 | 8/12 |
+| User implicit | 6/12 | 7/12 | 7/12 |
+| Term ambiguity | 2/12 | 5/12 | 4/12 |
+| Knowledge update | 7/12 | 6/12 | 7/12 |
+| Abstention | 7/12 | 6/12 | 7/12 |
+| All | 37/72 (51.39%) | 36/72 (50.00%) | 42/72 (58.33%) |
+| Mean evidence tokens at the final reader | 5,454 | 11,260 | 5,415 |
+
+The ledger rescued six and regressed one against channel-day (two-sided
+exact paired p = 0.125). The separate quote selection stage performed
+216 additional window reads across the 72 cases. Continuous windows
+rescued nine and regressed ten against channel-day. Across all three
+variants, 47 of 72 questions had at least one correct answer, based
+on retrospective use of the reference judgments. An independent audit
+reconstructed all 715 decks, verified 346 retained excerpts against
+the archive, and reproduced all 142 new verdicts with the pinned parser.
+Both new policies remain opt-in. The full 715-question score remains
+the channel-day result above. The pilot cost at most CNY 4.77 before
+cache discounts.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
