@@ -1473,6 +1473,42 @@ exercise the storage and authorization lifecycle with fixture
 messages. GroupMemBench used the benchmark timeline over the pinned
 public transcript.
 
+### Interactive phase and original-source browsing
+
+The browser gives Flash read-only tools to find a phase, search
+previews with source filters, open original messages, follow replies,
+and retrieve related decision history. Each tool reads within the
+supplied conversation archive. The search and source-opening steps
+are separate. The native tool loop allows up to 14 tool-enabled
+turns, 30 calls, and 28,000 returned source tokens.
+[EvoGroup](https://arxiv.org/html/2611.03868v1#S2.SS1)
+
+A direct-answer arm scores the browser's answer. The same question is
+also replayed through the regular reader with the original messages
+behind locally verified, verbatim citations. That replay preserves the
+first three passages and the original per-question evidence ceiling.
+Both variants use the pinned `deepseek-v4-flash-0731` judge.
+
+Seed 120632 selected six domain-mixed questions per question type.
+The first six formed the transport preflight and were reused in the
+same 36-case simulation. Every browser produced a structured answer.
+
+| Policy | Correct |
+| --- | ---: |
+| Selective original reads | 24/36 |
+| Interactive browser answer | 24/36 |
+| Regular reader with the browser's cited originals | 26/36 |
+
+The cited-source reader rescued four and regressed two (two-sided
+exact paired p = 0.688). Browsing averaged 6.11 tool calls and
+3,533 returned source tokens. Across all questions it produced 79
+verified excerpts, changed the final evidence for 35 questions,
+and kept final reader evidence at a mean of 5,753 tokens compared
+with 5,767 for the control. The audit replayed 220 tool calls and
+63 new judgments across the 36 cases. The pilot cost at most CNY 3.06 before
+cache discounts. This remains an optional benchmark policy. The
+715-question selective-read score remains 470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
