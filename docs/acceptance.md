@@ -860,6 +860,88 @@ the tool-free native arm yielded ten rescues and three regressions (exact
 paired p = 0.092). The two batches, preflights, and checks cost at most CNY
 18.81 before cache discounts. These are category-balanced pilot results.
 
+### Phase-aware episode indexing
+
+`examples.groupmem_episode_index.EpisodeIndex` builds a source index before
+answering questions. Its default groups messages by channel and calendar
+day. It can also group by a declared phase and topic when the input supplies
+those fields. Retrieval scopes the query before scoring original messages
+using topic coverage, reply anchors, first-person authorship, time, and
+commitment cues. The index uses original message text, IDs, timestamp,
+channel, author, role, and reply links. The declared experiment adds the
+public transcript's `phase_name` and `topic` fields. It excludes simulator
+decision and state tags and question annotations. T-Mem reports a separate
+metadata ablation on its own protocol. [T-Mem metadata analysis](https://arxiv.org/html/2610.12874v1#S5.SS7)
+
+The 72-question pilot (seed 120615) drew 12 per type and excluded both
+native archive samples. Each arm kept the original Team passages and used
+the same 7,500-token reader cap, or the original evidence count if larger.
+The reader and judge were `deepseek-v4-flash-0731`. The two declared arms
+used the same added quotes. The masked arm omitted their new phase and
+topic headers.
+
+| Policy | Correct |
+| --- | ---: |
+| Original Team retrieval | 46/72 |
+| Prior decision trails and bridge selection | 45/72 |
+| Channel and day index | 48/72 |
+| Declared phase index, new metadata hidden from the reader | 48/72 |
+| Declared phase index, new metadata shown to the reader | 47/72 |
+
+The channel-day arm gained five and lost three against the original,
+and the masked declared arm had the same net change. The sample cost at
+most CNY 6.78 before cache discounts. These counts show modest, uncertain
+accuracy differences on the category-balanced sample.
+
+Across the pinned 715 questions, 262 named a phase present in the original
+source metadata. An offline diagnostic checked 189 historical short-answer
+failures for literal support. The original evidence contained 27 reference
+strings, channel-day expansion contained 41, and declared phase expansion
+contained 54. On 90 historical short-answer failures that named a phase,
+the original evidence contained 16 reference strings. The complete matching
+phase contained 67, and its union with the original evidence contained 68.
+References were consulted after retrieval for this literal-match diagnostic.
+
+On another 32 questions explicitly naming a phase (seed 120617), the
+original reader scored 18/32 and the prior full-replay enhancement scored
+17/32. The short phase arm scored 20/32 with an average of 5,641 evidence
+tokens. The complete phase plus the original Team passages scored 19/32
+with an average of 44,264 evidence tokens. Both reader arms put the passage
+block before the question to permit source-prefix reuse. An additional
+selection arm asked Flash to choose exact message IDs from the complete
+phase, then gave the regular reader only the original Team evidence and
+selected quotes. It scored 18/32 with 3,877 final evidence tokens on average.
+The direct and source-selection experiments cost at most CNY 5.62 and
+CNY 4.86 respectively before cache discounts.
+
+On 20 short-answer questions eligible for literal matching in this sample,
+the complete phase contained the reference string on 11 questions, the short
+phase passages on nine, and the model-selected added quotes on four. These
+counts audit the source selection after the fact. A focused version kept
+only those selected quotes, in timestamp order, with a fallback to the
+original evidence on three cases. It scored 14/32, losing six and gaining
+two relative to appending the quotes.
+
+`examples.groupmem_episode_reader` can require an exact quote tied to a
+passage number for a supported answer. On the same short phase passages,
+this answer protocol scored 20/32. It fell back to the regular short
+answer on 12 questions without a valid structured response and changed
+four verdicts, evenly split between gains and losses. The validator checks
+that each quote is present in the indicated passage. The evaluation judge
+still checks whether the answer satisfies the question.
+
+A separate diagnostic selected 23 past failures whose true reference
+strings appeared in a message in the matching phase, using up to six per
+domain (seed 120618). It used the reference to find that original message.
+Flash saw the original quotes and the question. The original retrieval had
+answered five of these cases correctly. Replay on the selected messages
+answered 18/23, while replay with those messages appended to the original
+passages answered 16/23. The reference-assisted source selection is a
+diagnostic for retrieval and context interference. Its accuracy belongs to
+this conditional set of known literals. All episode experiments and the
+reference-assisted diagnostic together cost at most CNY 19.57 before cache
+discounts.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
