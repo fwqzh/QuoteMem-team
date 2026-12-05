@@ -1000,6 +1000,78 @@ The graph context contained 41 and the locally reranked context contained
 42, under the same per-question evidence ceiling. The references were used
 after retrieval to measure possible evidence coverage.
 
+### Source spans indexed at two granularities
+
+`examples.groupmem_source_spans` keeps exact original message offsets and
+indexes short source spans with SQLite FTS5. Each span can be retrieved
+independently, while optional semantic anchors point to the complete
+message. A span keeps the original author, channel, timestamp, message ID
+and character offsets. Room or phase labels, when supplied, are coarse
+scoping signals. The declared phase replay reads the original public
+`phase_name` field. A dated or ownership question can keep an adjacent
+sentence from the same message when it contains the required cue.
+
+The sparse experiment rebuilt all 715 contexts. Each question used the
+actual token count from the December 5 channel-day replay as its ceiling
+and kept the first three Team passages. An independent audit verified
+30,030 selected excerpts against original message text and offsets.
+Among the 193 channel-day failures eligible for literal reference
+matching, the channel-day passages covered 33, the previous evidence-path
+reranker covered 42, and sparse spans covered 44. These are literal
+coverage counts.
+
+A separate fixed-seed cohort (120621) uses 20 questions per type across
+all four domains. Its questions are disjoint from the preceding 96-case
+evidence-path trial. Flash proposed at most four search queries per
+case using just the question and asker. The queries are retrieval inputs.
+The reader receives verbatim excerpts with provenance. The experiment
+verified all 5,040 planned excerpts. Among the 32 pilot cases that both
+failed the channel-day reader and were eligible for literal matching, the
+new planned contexts covered 13 and channel-day covered seven.
+
+All 120 questions were judged using the same prompts and
+`deepseek-v4-flash-0731` as the original channel-day replay.
+
+| Evidence policy | Correct | Mean evidence tokens |
+| --- | ---: | ---: |
+| Channel-day | 64/120 | 5,522 |
+| Sparse source spans | 68/120 | 5,404 |
+| Source spans with question plans and declared phase scope | 69/120 | 5,412 |
+
+The planned policy rescued 18 and regressed 13 against channel-day
+(exact paired p = 0.473). On 20 knowledge-update cases it scored 5/20,
+compared with 10/20 for channel-day. This experiment cost at most
+CNY 8.36 including the search plans.
+
+A local BGE-small-en-v1.5 embedding pass indexed all 120,000 public
+messages before seeing any question. It supplies whole-message semantic
+anchors to the sparse span selector. In all 715 rebuilt contexts, hybrid
+source spans covered 48 of the 193 eligible historical misses. Sparse
+spans covered 44 under the same per-case evidence cap.
+[BAAI model card](https://huggingface.co/BAAI/bge-small-en-v1.5)
+
+The confirmation set used seed 120622, excluded the preceding 120- and
+96-question pilots, and covered 93 questions across all four domains.
+Five types have 16 cases each, with 13 remaining user-implicit cases.
+The answer and judge used the same pinned Flash model and prompts.
+
+| Evidence policy | Correct | Mean evidence tokens |
+| --- | ---: | ---: |
+| Channel-day | 55/93 | 5,630 |
+| Sparse source spans | 56/93 | 5,524 |
+| Sparse source spans with local semantic anchors | 61/93 | 5,522 |
+| Source spans with question plans and declared phase scope | 59/93 | 5,540 |
+
+The semantic arm rescued 12 and regressed six against channel-day (exact
+paired p = 0.238). Retaining channel-day evidence for questions matching
+the existing state-update intent rule gave 58/93 with the sparse arm,
+58/93 with the semantic arm, and 59/93 with the planned arm. All paired
+confirmation runs and the additional plans cost at most CNY 9.05.
+A local CPU check over 30 Finance queries measured a 23.87 ms median and
+68.16 ms P95 for lexical span search, versus 31.88 ms and 84.10 ms for
+channel-day search. These timings cover source selection on 30,000 public
+messages with both indexes already built.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
