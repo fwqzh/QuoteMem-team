@@ -83,6 +83,14 @@ endpoint. Team keeps vectors in HeavenBase and applies current Room membership,
 evidence, and dependency checks before selecting a record. Keyword recall
 remains available when the embedding endpoint is unavailable.
 
+Hybrid recall in a Room can follow explicit dependencies from its ranked hits
+to their original supporting revisions. The first two direct results keep
+priority. The selector examines up to eight hits and adds at most two
+direct supports per hit and four in total, under the same item and byte
+budgets. Each added revision passes the usual Room, current-head, evidence,
+and dependency checks and is recorded as delivered. Refresh rechecks both
+the results and their supporting material after an authority change.
+
 The default endpoint can still query an existing compatible index before
 reindexing. Run indexing during a quiet period on upgrades. The service
 uses the new vectors as batches are committed, and memory without a vector

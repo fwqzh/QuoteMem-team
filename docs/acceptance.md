@@ -942,6 +942,64 @@ this conditional set of known literals. All episode experiments and the
 reference-assisted diagnostic together cost at most CNY 19.57 before cache
 discounts.
 
+### Full channel-day replay
+
+The December 5 full replay pinned the clean `35edb6f` snapshot, used its
+channel-and-calendar-day source index, and independently answered and judged
+all 715 public questions with `deepseek-v4-flash-0731`. It retained the
+original Team passages, used a 7,500-token limit except where the original
+was longer, and averaged 5,653 evidence tokens. All 15,088 appended messages
+were checked against their original source, and the pinned judgment parser
+reproduced all reported verdicts. The replay scored 400/715 (55.94%), compared
+with 394/715 (55.10%) for the earlier decision-trail policy on the same
+questions and model. It rescued 64 and regressed 58 relative to that policy
+(exact paired p = 0.651). The model cost was at most CNY 25.72 before cache
+discounts.
+
+### Published support and conversation evidence paths
+
+A live hybrid Room context can follow explicit revision dependencies from
+ranked anchors to their original supporting records. These records use the
+same HeavenBase authorization, current-head, withdrawal, and delivery paths
+as direct hits. The Room test exercises the build and refresh HTTP routes,
+checks both budgets, excludes a workspace-level dependency from the Room
+view, and verifies that a withdrawal removes the support and its
+dependent entry on refresh. The receipt retains the prior delivery count.
+
+The public corpus experiment uses original timestamps, reply pointers and
+shared references mentioned in the message bodies. It searches multiple
+question clauses, follows relevant source links, and reranks original
+messages with an optional local MS MARCO cross-encoder. The structured
+reader sees the same messages as the flat reader, with linked messages
+ordered chronologically and compact relation labels where they fit.
+Both variants use the corresponding channel-day context's actual token
+count as their ceiling. The source graph never fetches a linked URL.
+[T-Mem temporal evidence discovery and linearization](https://arxiv.org/html/2610.12874v1#S4)
+
+The December 5 pilot used seed 120620 and selected 16 questions per type
+across four domains. Both new arms used `deepseek-v4-flash-0731` and the
+same answer and judge prompts as the 715-question channel-day replay.
+The original channel-day judgments were reused.
+
+| Reader evidence | Correct | Mean evidence tokens |
+| --- | ---: | ---: |
+| Channel-day baseline | 53/96 | 5,429 |
+| Reranked sources in retrieval order | 50/96 | 5,373 |
+| The same reranked sources ordered by evidence relationships | 52/96 | 5,417 |
+
+The evidence-path context changed for 91 questions, including 73 with a
+visible relation label. Compared with the flat arm, it rescued five and
+regressed three (exact paired p = 0.727). Compared with channel-day, it
+rescued five and regressed six. All 96 questions finished. The model cost
+was at most CNY 6.54 before cache discounts.
+
+The offline audit rebuilt both candidate policies on all 715 questions.
+Among 193 channel-day failures with a short reference string eligible for
+literal comparison, the channel-day context contained 33 reference strings.
+The graph context contained 41 and the locally reranked context contained
+42, under the same per-question evidence ceiling. The references were used
+after retrieval to measure possible evidence coverage.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers

@@ -8,7 +8,7 @@ import time
 from hashlib import sha256
 from uuid import uuid4
 
-from . import delivery, journal, memory_index, rooms, semantic, sharing
+from . import delivery, evidence_paths, journal, memory_index, rooms, semantic, sharing
 from .migrations import migrate
 from .search import rank, rank_score, selected_cutoff, terms
 from .visibility import BLOCKED_TASKS, permits_derivation, readable_support_sql, role_scope, room_audience, scoped, visible_sql
@@ -684,37 +684,9 @@ class Store:
         return {"memory_id": row["memory_id"], "revision_id": revision, "state": state, **receipt}
 
     @staticmethod
-    def select(db, actor, query, budget, task_id=None, max_items=None, required_keys=(), shared_only=False,
-               *, room=None, stats=None, semantic_query=None):
-        query_terms = terms(query)
-        if semantic_query is not None and semantic_query.space == semantic.ASYMMETRIC:
-            query_terms -= semantic.STOP_WORDS
-        arguments = {**scoped(actor), **memory_index.search_args(db, actor, room, query_terms, required_keys, shared_only)}
-        coverage = memory_index.coverage(db, actor["workspace"])
-        indexed_hybrid = semantic_query is not None and room is not None and coverage["ready"]
-        indexed_lexical = semantic_query is None and coverage["ready"]
-        candidates = memory_index.AUTHORITY_HEADS
-        if indexed_hybrid:
-            candidates = memory_index.HYBRID_MATCHES
-            arguments["semantic_room"] = room
-        elif indexed_lexical:
-            candidates = memory_index.MATCHES
-        vector_column = ",rv.vector AS semantic_vector " if semantic_query is not None else " "
-        vector_join = ""
-        if semantic_query is not None:
-            arguments["semantic_space"] = semantic_query.space
-            vector_join = "LEFT JOIN room_memory_vectors rv ON rv.revision_id=v.id AND rv.space=:semantic_space "
-        if indexed_hybrid:
-            vector_column += ",coalesce(kh.relevance,0) AS lexical_score "
-            vector_join += "LEFT JOIN keyword_hits kh ON kh.id=v.id "
-        elif indexed_lexical:
-            vector_column += ",c.relevance AS lexical_score "
-        if stats is not None:
-            stats.update(coverage)
-            stats["candidates"] = db.execute(
-                "WITH " + candidates + " SELECT count(*) FROM candidates", arguments,
-            ).fetchone()[0]
-        rows = db.execute(
+    def context_rows(db, arguments, candidates, vector_column=" ", vector_join=""):
+        """Apply the same authoritative scope and lineage checks to every revision."""
+        return db.execute(
             BLOCKED_TASKS + "," + candidates + """,
             lineage(root,id) AS (
                 SELECT id,id FROM candidates
@@ -746,6 +718,39 @@ class Store:
             " AND NOT EXISTS(SELECT 1 FROM invalid_roots WHERE id=c.id)",
             arguments,
         )
+
+    @staticmethod
+    def select(db, actor, query, budget, task_id=None, max_items=None, required_keys=(), shared_only=False,
+               *, room=None, stats=None, semantic_query=None):
+        query_terms = terms(query)
+        if semantic_query is not None and semantic_query.space == semantic.ASYMMETRIC:
+            query_terms -= semantic.STOP_WORDS
+        arguments = {**scoped(actor), **memory_index.search_args(db, actor, room, query_terms, required_keys, shared_only)}
+        coverage = memory_index.coverage(db, actor["workspace"])
+        indexed_hybrid = semantic_query is not None and room is not None and coverage["ready"]
+        indexed_lexical = semantic_query is None and coverage["ready"]
+        candidates = memory_index.AUTHORITY_HEADS
+        if indexed_hybrid:
+            candidates = memory_index.HYBRID_MATCHES
+            arguments["semantic_room"] = room
+        elif indexed_lexical:
+            candidates = memory_index.MATCHES
+        vector_column = ",rv.vector AS semantic_vector " if semantic_query is not None else " "
+        vector_join = ""
+        if semantic_query is not None:
+            arguments["semantic_space"] = semantic_query.space
+            vector_join = "LEFT JOIN room_memory_vectors rv ON rv.revision_id=v.id AND rv.space=:semantic_space "
+        if indexed_hybrid:
+            vector_column += ",coalesce(kh.relevance,0) AS lexical_score "
+            vector_join += "LEFT JOIN keyword_hits kh ON kh.id=v.id "
+        elif indexed_lexical:
+            vector_column += ",c.relevance AS lexical_score "
+        if stats is not None:
+            stats.update(coverage)
+            stats["candidates"] = db.execute(
+                "WITH " + candidates + " SELECT count(*) FROM candidates", arguments,
+            ).fetchone()[0]
+        rows = Store.context_rows(db, arguments, candidates, vector_column, vector_join)
         required = {
             key: {"kind": "required_key", "key": key, "state": "unavailable",
                   "revision_id": f"required:{digest(key)}:unavailable"}
@@ -775,18 +780,58 @@ class Store:
         if remaining < 0:
             code = "task_context_exceeds_budget" if task_id else "required_context_exceeds_budget"
             raise Problem(422, code)
-        selected = 0
         ordered = (semantic.combined_order(ranked, semantic_rows, semantic_query) if semantic_rows
                    else [row for _, row in sorted(ranked)])
-        for row in ordered:
+        supports = {}
+        if room is not None and semantic_rows and max_items != 1:
+            supports = evidence_paths.support_candidates(db, ordered)
+        readable = {}
+        if supports:
+            identifiers = sorted({parent for parents in supports.values() for parent in parents})
+            support_rows = Store.context_rows(
+                db, {**arguments, "support_ids": encode(identifiers)},
+                "candidates(id) AS (SELECT value FROM json_each(:support_ids))",
+            )
+            readable = {entry["revision_id"]: entry for entry in support_rows}
+
+        emitted = {item["revision_id"] for item in items}
+        selected = 0
+        added_support = 0
+
+        def append(row):
+            nonlocal remaining, selected
+            revision = row["revision_id"]
+            if revision in emitted or (max_items is not None and selected >= max_items):
+                return False
             item = context_memory(row)
             size = len(encode(item).encode()) + bool(items)
-            if size <= remaining:
-                items.append(item)
-                remaining -= size
-                selected += 1
-                if selected == max_items:
+            if size > remaining:
+                return False
+            items.append(item)
+            emitted.add(revision)
+            remaining -= size
+            selected += 1
+            return True
+
+        def append_supports(row):
+            nonlocal added_support
+            if added_support >= evidence_paths.SUPPORT_LIMIT:
+                return
+            for related in evidence_paths.for_hit(row["revision_id"], supports, readable):
+                if append(related):
+                    added_support += 1
+                if added_support >= evidence_paths.SUPPORT_LIMIT:
                     break
+
+        # Retain the best direct hits before including narrower supporting evidence.
+        first_hits = [row for row in ordered[:2] if append(row)]
+        for row in first_hits:
+            append_supports(row)
+        for row in ordered[2:]:
+            if selected == max_items:
+                break
+            if append(row):
+                append_supports(row)
         return items
 
     @classmethod
