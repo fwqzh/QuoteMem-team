@@ -805,6 +805,61 @@ and three regressions. Across the two batches the counts were 113/202 and
 depth as an explicit experiment. The paid candidate lists were reproduced
 by the read-only exporter for all 715 questions.
 
+### Native archive search in the Flash reader
+
+`examples.groupmem_archive_agent.research` exposes two read-only tools over a
+source index that the caller has already scoped. `archive_search` supports
+short terms, exact phrases, channel and author filters, date intervals, and
+recent matching messages. `archive_read` returns nearby messages and direct
+replies around a source ID already visible to that run. The transcript and
+initial passages are untrusted data. Searches receive question text and
+source messages. The trial uses the public benchmark fixture as its archive.
+
+The Flash agent can make successive native tool calls after reading each
+result. It returns its answer and previously shown source IDs. Each run has
+at most seven tool-enabled model turns, 12 lookups, and 22,000 returned
+source tokens. A transport passes the provider's assistant messages through
+the next turn so reasoning and tool-call IDs are preserved. The final answer
+can also be replayed by the regular reader using the original passages plus
+the cited source quotes under an 8,000-token evidence cap.
+
+The first real-model comparison froze 48 questions with eight per question
+type (seed 120613). It excluded the two deeper semantic samples and the
+episode sample. Four incomplete terminal outputs recovered after a retry
+explicitly requested JSON without a further tool call. The full-replay
+control outputs and their accepted verdicts were reused. The two native
+arms share the same question prompt, reader, and upstream judge. Only one
+offers archive tools. The follow-up (seed 120614) used another 48 questions
+with eight per type, excluding the first native sample and both deeper
+semantic samples.
+
+| Policy | First sample | Follow-up | Total |
+| --- | ---: | ---: | ---: |
+| Original Team retrieval and official reader | 23/48 | 22/48 | 45/96 |
+| Decision trails and bridge quote selection | 23/48 | 20/48 | 43/96 |
+| Native Flash prompt, initial Team context | 25/48 | 25/48 | 50/96 |
+| Native Flash prompt and archive tools | 29/48 | 25/48 | 54/96 |
+| Official reader with the tool agent's original citations | 29/48 | 25/48 | 54/96 |
+| Archive tools with an answerability check | 31/48 | 26/48 | 57/96 |
+
+The native archive arm rescued 11 and regressed seven relative to its
+tool-free control (exact paired p = 0.481). The two batches used 524 lookups
+and returned an average of 6,561 source tokens per question. Temporal
+accuracy moved from 12/16 to 16/16 against the original reader. Direct
+archive answers on abstention moved from 9/16 to 6/16. The tool-free
+comparison isolates the added archive access from the changed answer prompt.
+
+The answerability check runs only when the tool-enabled and tool-free
+readers disagree on whether the conversation provides an answer. It keeps a
+concrete answer when Flash can cite a visible source supporting the requested
+fact and keeps the existing expression of uncertainty when support fails.
+Cases without a disagreement retain the tool agent's answer. Seven cases
+needed the check, which recovered four and regressed one. The combined
+answerability policy returned abstention accuracy to 9/16. Comparing it with
+the tool-free native arm yielded ten rescues and three regressions (exact
+paired p = 0.092). The two batches, preflights, and checks cost at most CNY
+18.81 before cache discounts. These are category-balanced pilot results.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
