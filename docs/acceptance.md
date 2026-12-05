@@ -1391,6 +1391,47 @@ Among 69 remaining errors eligible for short phrase matching, the
 complete messages behind the previews covered 33 references, up
 from 31. This is an offline recall diagnostic.
 
+### Token-level late interaction for the source previews
+
+The local index encodes the 120,000 original messages with the pinned
+INT8 export of `mxbai-edge-colbert-v0-17m`, revision `592c641`.
+It stores the individual token vectors for every message, up to 160
+model tokens. Each question token matches its most similar message
+token, and the mean of those matches ranks the message. Padding is
+excluded. The original archive supplies the displayed text and
+source offsets.
+[Mixedbread model and export](https://huggingface.co/mixedbread-ai/mxbai-edge-colbert-v0-17m/tree/592c6417c1c6687572043408ed1ae5196bce16b1)
+[ColBERTv2](https://aclanthology.org/2022.naacl-main.272/)
+
+The paired local rerank gives the same broad candidate pool to
+both the single-vector BGE scorer and the token-level scorer.
+The pool combines global and scoped retrieval, lexical hits, and
+the existing source previews. A separate arm searches the full
+30,000-message domain directly with the token-level scorer. Each
+result fits the same 6,800-token preview ceiling. The retained
+prefix variant keeps the first 64 original previews and uses
+both rankers to supplement the tail with novel sources.
+
+All 715 questions were processed locally. The table counts the
+130 previous selective-reader errors eligible for literal reference
+matching. A full-message hit means the reference phrase occurs in
+an original message available to open from a displayed preview.
+
+| Preview policy | Full-message hits |
+| --- | ---: |
+| Existing selective-read previews | 44/130 |
+| BGE ranking of the broad pool | 47/130 |
+| Token-level ranking of the same pool | 46/130 |
+| Token-level ranking of the complete domain | 45/130 |
+| Retain the existing prefix and supplement the tail | 47/130 |
+
+The broad pool contained matching originals for 71 of these errors
+before preview selection. The top 260 results of the whole-domain
+token scorer contained matching originals for 69. Its median
+ranking latency was 80.8 ms per domain query on the development
+machine. The local assessment used no model API calls. The
+end-to-end selective-read reference remains 470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
