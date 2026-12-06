@@ -1104,17 +1104,18 @@ common answer model and judge.
 The published Codex CLI core uses Apache 2.0 and includes its two-phase
 memory writer. The first phase extracts records from individual threads.
 The second phase consolidates the selected records from parallel jobs.
-The Claude Code repository publishes plugins, examples, and scripts
-under its repository terms. The separate Python Agent SDK publishes its
-transport under MIT and bundles the separately distributed CLI. Claude
-Code's memory documentation describes a compact index loaded at session
-start and topic files opened as needed. The EvoGroup repository linked
-by the paper showed a README and license alongside Git configuration on
-December 6, 2026.
+The Claude Code repository publishes plugins, examples, scripts, and the
+source for seven built-in hook modules under Anthropic's commercial
+terms. The MIT-licensed Python Agent SDK exposes the subprocess transport
+for the separately distributed CLI. Claude Code's memory documentation
+describes a compact index loaded at session start and topic files opened
+as needed. On December 6, 2026, the EvoGroup repository contained a
+README, MIT license, and `.gitignore`, with zero GitHub releases.
 [Codex CLI license](https://github.com/openai/codex/blob/main/LICENSE)
 [Codex per-thread extraction](https://github.com/openai/codex/blob/dac6ca8ac33ffd40be31617eaaf991f7ff105a38/codex-rs/memories/write/src/phase1.rs)
 [Codex consolidation](https://github.com/openai/codex/blob/dac6ca8ac33ffd40be31617eaaf991f7ff105a38/codex-rs/memories/write/src/phase2.rs)
 [Claude Code repository terms](https://github.com/anthropics/claude-code/blob/main/LICENSE.md)
+[Built-in Claude Code hook modules](https://raw.githubusercontent.com/anthropics/claude-code/main/mods/README.md)
 [Claude Agent SDK Python license](https://github.com/anthropics/claude-agent-sdk-python/blob/main/LICENSE)
 [Claude Code memory](https://code.claude.com/docs/en/memory#how-it-works)
 [EvoGroup repository](https://github.com/BigggFatttRabittt/EvoGroup)
@@ -1734,6 +1735,75 @@ traces, 193 exact citations, and 68 new judgments. Thirty-nine cases
 needed a retry. A retrospective rule accepting only fully established
 proofs scored 57/84. Both proof-reading runs together cost at most
 CNY 6.26 before cache discounts.
+
+### Archive graph diffusion and preview selection
+
+The offline replay used all 715 public questions on the same selective-read
+inputs. The graph links validated replies, exact artifact references,
+explicit identifiers, and participants within the same episode. It diffuses
+existing lexical and semantic search scores through those links and checks
+the first 240 results. The preview policy retains the first 64 original
+entries and fits the tail within the original per-question token ceiling,
+which is at most 6,800 tokens. The graph uses the corpus's posted references
+and reads the original messages from the archive.
+[HippoRAG 2](https://arxiv.org/abs/2502.14802)
+
+Among the 245 questions the frozen reader got wrong, 130 had a short
+reference phrase eligible for exact matching after normalization. The
+reference phrase was visible to the reader in 37 cases. The original
+full message behind a preview contained it in 10 more cases. In another
+55 cases it was available elsewhere in that domain's archive. The remaining
+28 had no contiguous match in the archive. A matching phrase can account
+for only part of the answer.
+
+| Stage | Questions with a matching phrase out of 130 |
+| --- | ---: |
+| Full messages behind original previews | 44 |
+| Top 240 from direct search seeds | 53 |
+| Top 240 after graph diffusion | 58 |
+| Full messages behind the compact direct-search deck | 49 |
+| Full messages behind the compact graph deck | 43 |
+
+The two top-240 lists together reached 59 cases, including five found
+only through graph diffusion after accounting for direct search and the
+original previews. Keeping the original preview sources and up to 168
+novel sources exposed the matching phrase in 61 cases before applying
+the preview budget. Median time for direct ranking and graph diffusion
+ranged from 6.9 to 18.1 ms per question across the four domains.
+
+A local MS MARCO MiniLM cross-encoder reordered the same pool of up to
+168 novel sources. Both versions alternate new and original results in
+the tail of the preview deck. All 715 decks were rebuilt using the same
+64-entry prefix and per-question ceiling.
+
+| Preview policy | Matching full sources out of 130 | Matching excerpts out of 130 |
+| --- | ---: | ---: |
+| Original | 44 | 32 |
+| Direct and graph union | 45 | 32 |
+| Union with MiniLM | 51 | 36 |
+
+MiniLM admitted a matching original message in eight previously uncovered
+cases and lost one original match. Median time per newly reranked case
+was 1.62 seconds on the test machine.
+
+A second audit looked at longer reference answers. It matched rare
+five-word phrases appearing in at most 12 messages in the domain archive,
+excluding phrases repeated from the question. Among 51 old errors outside
+the short-phrase audit that were eligible for this check, 38 had an archive
+match, 19 had a match in the full messages behind the previews, and 16 had
+a match in the reader passages. With MiniLM, 23 had a match behind the
+previews, and 13 displayed a matching phrase in an excerpt, up from 11.
+Two nonoverlapping phrases matched in the archive for 25 cases and in
+the original reader passages for 12. Of 72 eligible questions handled
+correctly, 59 had an archive match and 54 had a reader match. Both
+diagnostics inspect frozen outputs. Retrieval uses the questions and
+archive only.
+
+The independent integrity check rebuilt 2,860 decks and verified 276,887
+excerpt offsets, their preserved prefixes, and their token ceilings.
+The replay made zero paid API calls. The graph and reranking prototypes
+are available in the local benchmark artifacts. The end-to-end
+DeepSeek-V4-Flash result remains 470/715.
 
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
