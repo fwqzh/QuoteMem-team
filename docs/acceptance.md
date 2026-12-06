@@ -1482,6 +1482,55 @@ exercise the storage and authorization lifecycle with fixture
 messages. GroupMemBench used the benchmark timeline over the pinned
 public transcript.
 
+#### Restore the displaced passages
+
+The prior timeline omitted 296 original passages across the 99 questions
+where it added a change block. This follow-up used exactly the same
+288 linked source blocks at the same position, restored the omitted
+passages in their original order, and retained the first three passages.
+It covered all 107 knowledge-update questions with the same prompts,
+answer model, and judge (`deepseek-v4-flash-0731`). The restored reader
+used 295 more evidence tokens on average than the selective original
+reader. The largest increase was 537 tokens.
+
+| Policy | Correct |
+| --- | ---: |
+| Selective original reads | 57/107 |
+| Timeline with the original token ceiling | 57/107 |
+| Same timeline blocks with the original passages restored | 50/107 |
+
+Against selective reads, the restored policy rescued four and regressed
+11 (two-sided exact paired p = 0.118). Against the original timeline
+policy, it rescued five and regressed 12 (p = 0.143). Restoring passages
+recovered five of the original timeline's ten regressions. Six questions
+that both previous versions answered correctly regressed after restoration.
+The reader simultaneously received more evidence and different evidence
+combinations, so the paired changes do not identify individual causes.
+For example, a logistics-continuity question received additional source
+blocks about freezing an audit feed and forecasting. The reference answer
+concerns carrier cold-chain capacity and backup vendors. The source
+blocks belong to the same project but address different work.
+
+The audit reconstructed all 107 contexts, replayed 99 judgments from the
+recorded responses, and checked eight unchanged controls. The ledger
+settled 199 successful requests. The upper cost was CNY 3.2180 before
+cache discounts.
+
+#### Explicit references between discussions
+
+In the 120,000 public messages, 92,778 reply references resolved to
+original messages, all within the same channel. Three of 369 distinct domain-local
+artifact links appeared in more than one channel. A second index counted
+9,976 mentions of another uniquely named discussion in the message body.
+Of these, 3,456 followed explicit comparison wording. To suggest a
+cross-discussion decision source, the index required a unique topic or
+phase, a direct citation, and a committed or revised statement in the same
+excerpt. It added zero candidate excerpts over the 715 questions. This
+diagnostic used the public archive and original questions only. The
+GroupMemBench paper describes cross-project references as part of its
+message-generation setup.
+[GroupMemBench, cross-project bridge generation](https://arxiv.org/html/2605.14498v2)
+
 ### Interactive phase and original-source browsing
 
 The browser gives Flash read-only tools to find a phase, search
