@@ -2030,6 +2030,76 @@ locally. The reply-learning and compact
 preview experiments made zero paid API calls. These are evidence-coverage
 and token-budget results. The full DeepSeek-V4-Flash score is 470/715.
 
+### Time windows as a directory for original sources
+
+The local directory splits each declared channel, phase, and topic when
+the archive goes more than a day without a message in that discussion.
+It indexes up to 24 consecutive messages per window with a 12-message
+stride. A keyword score and the centroid of the existing dense vectors
+rank each window. Original messages receive part of the highest window
+score around them and retain their own text, speaker, and timestamp.
+A separate arm propagates relevance along explicit reply links within
+the same discussion, where the reply follows its parent by up to five
+days. Across four domains, the directory contains 9,846 windows and
+81,510 reply links. The retrieval inputs are original conversations and
+the question text.
+[Claude Code's on-demand topic reads](https://code.claude.com/docs/en/memory#how-it-works)
+
+Among 130 previously missed questions with a short matchable reference,
+the first 48 direct candidates covered 36. The time-window route covered
+41, the reply route covered 36, and the combined route covered 39. At
+240 candidates the corresponding counts were 64, 63, 64, and 64.
+Adding either the direct or combined route to the previous wide compact
+selector changed the visible short-reference count from 36 to 37. None
+of the arms exposed additional long-reference matches in the rendered
+wide previews.
+
+The short-list replay retained the first 12 original previews and used a
+2,400-token ceiling for each policy. It rebuilt all 715 questions with
+the same scope labels, preview formatter, and source-span rules.
+
+| Short preview policy | Short matches in original messages out of 130 | Short matches displayed out of 130 | Long matches displayed out of 51 |
+| --- | ---: | ---: | ---: |
+| Previous compact order | 36 | 26 | 8 |
+| Direct message search | 39 | 24 | 10 |
+| Time-window search | 42 | 27 | 10 |
+
+The time-window list averaged 43.2 previews and 2,294 tokens. It exposed
+four short-reference matches missed by direct search and lost one. The
+two independent replays checked 251,798 wide-preview offsets and 91,712
+short-list offsets. These phrase checks measure evidence exposure.
+
+Seed 120693 sampled 16 cases per question type for a paired DeepSeek
+replay. The short-list selector reused the original selection prompt and
+opened canonical source messages. The reader and judge used the same
+prompts and pinned `deepseek-v4-flash-0731` snapshot as the wide-preview
+comparison. The reader kept the same first three starting passages and
+the same per-question evidence ceiling. The short-list variant changed
+both the order and the number of previews available to the selector.
+
+| Policy | Correct | Mean selector preview tokens |
+| --- | ---: | ---: |
+| Selective original reads with wide previews | 61/96 | 6,319 |
+| Time-window short list | 56/96 | 2,293 |
+| Retrospective replay of short list with widening | 54/96 | 4,275 |
+
+With the short list, four questions improved and nine regressed
+(two-sided exact paired p = 0.267). The final reader averaged 5,606
+evidence tokens with either policy. Multi-hop changed from 10/16 to 6/16.
+In the four multi-hop regressions, at most two of the originals opened
+by the wide selector were reopened by the short selector. The widening
+rule used only the opened source count and coverage of rare question
+terms. It widened on 30 cases and replayed the stored wide verdicts on
+those cases.
+
+The independent audit on main snapshot `e6689c0` reconstructed the 96
+reader contexts, 784 original-message opens, and 94 new judgments. It
+verified two reused verdicts and all 288 successful requests. The pilot
+cost at most CNY 4.113336 before cache discounts. The cumulative upper
+cost is CNY 285.624521 of the CNY 350 budget. The narrow route remains
+an experimental alternative. The full selective-read score is 470/715.
+[Model Studio model pricing](https://help.aliyun.com/zh/model-studio/model-pricing)
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
