@@ -1805,6 +1805,65 @@ The replay made zero paid API calls. The graph and reranking prototypes
 are available in the local benchmark artifacts. The end-to-end
 DeepSeek-V4-Flash result remains 470/715.
 
+### Query facet coverage in a fixed preview budget
+
+The local trial retains per-token ColBERT matches for each message. It
+uses the scores for the individual phrases in a question to retrieve
+additional originals. When a phase is explicit, its label is omitted
+from the phrase scores and its messages receive a scope bonus. The
+balanced policy reduces the ranking weight of a phrase as more excerpts
+matching it are included. The flat policy uses the same candidate pool
+without that reduction. Both preserve the original 64-entry prefix and
+the per-question preview ceiling of at most 6,800 tokens.
+[ColBERT](https://arxiv.org/abs/2004.12832)
+[Search result diversification by subqueries](https://doi.org/10.1007/978-3-642-12275-0_11)
+
+| Preview policy | Original sources with a match out of 130 | Excerpts with a match out of 130 | Longer-answer misses with a matching source out of 51 |
+| --- | ---: | ---: | ---: |
+| Original selector previews | 44 | 32 | 19 |
+| Flat facet ranking | 46 | 33 | 21 |
+| Balanced facet ranking | 46 | 33 | 19 |
+| Previous local MiniLM ranker | 51 | 36 | 23 |
+
+The reference phrases were checked after generating the decks for all
+715 public questions. The integrity audit verified 138,583 exact
+excerpt offsets across the two new decks per question. Median preparation
+latency was 193 ms per question, including full-domain token similarity
+and preview packing. A seed-fixed 144-question sample was recorded before
+retrieval. Its 27 eligible previous errors included eight full-source
+matches with each facet policy and the original previews.
+
+An append-only check retained every passage from the frozen reader and
+allowed up to five new exact excerpts and 540 additional tokens per
+question. Both facet policies moved short phrase exposure from 37 to 38
+cases. Taking additional excerpts from the original shortlist kept that
+count at 37. The three alternatives each matched the original reader on
+16 of the 51 eligible longer-answer errors. The audit reconstructed
+2,145 extended contexts from original source offsets.
+
+### Learned query expansion over original-message postings
+
+A second local route applied the pinned SPLADE++ encoder only to each
+question. It kept the original query terms and added up to 28 weighted
+terms present in the domain vocabulary. Both arms used the same original
+message postings, document length weights, scope rules, and token ceilings.
+Each arm alternated its new sources with the prior MiniLM preview tail.
+The original 64-entry prefix was preserved.
+[SPLADE v2](https://arxiv.org/abs/2109.10086)
+[Pinned ONNX model](https://huggingface.co/Qdrant/Splade_PP_en_v1/tree/600ce23fd7611e71694fcf724f46778f1ad24c1c)
+
+| Query terms | Matching full sources in the first 240 results out of 130 | Matching full preview sources out of 130 | Matching excerpts out of 130 |
+| --- | ---: | ---: | ---: |
+| Original | 54 | 49 | 33 |
+| Original plus learned terms | 54 | 49 | 33 |
+
+Each of the two top-240 lists uniquely exposed a matching original in
+one case. Both preview versions matched 23 of the 51 eligible
+longer-answer errors. The independent audit verified 138,267 original
+excerpt offsets across both variants on all 715 questions. The facet and
+query-expansion trials cost CNY 0. The prototypes are preserved in the
+local benchmark artifacts. The full answer score remains 470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
