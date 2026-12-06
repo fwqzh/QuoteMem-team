@@ -1596,6 +1596,49 @@ exclude output, selection, and answer costs.
 [Model Studio context caching](https://help.aliyun.com/zh/model-studio/context-cache)
 [Model Studio model pricing](https://help.aliyun.com/zh/model-studio/model-pricing)
 
+### Complete phase scan with independent question requests
+
+Seed 120640 selected 96 paired questions with 16 per type, excluding the
+earlier append-only pilot. The scanner read every original message in the
+first retrieved episode. Each request supplied the original source block
+before one question, which allowed reuse of identical source prefixes.
+The benchmark used `deepseek-v4-flash-0731` for scanning, answering, and
+judging. The final reader retained every frozen passage and could append
+up to 960 tokens of verified excerpts selected in deterministic order.
+
+| Policy | Correct |
+| --- | ---: |
+| Selective original reads | 63/96 (65.63%) |
+| Complete phase scan with appended excerpts | 55/96 (57.29%) |
+
+One question improved and nine regressed (two-sided exact paired
+p = 0.0215). The audit reconstructed 428 source reads and 821 verified
+excerpts. It confirmed unchanged baseline passages for all 96 questions,
+replayed 71 new judgments and checked 25 reused verdicts. The scanner
+processed a mean of 46,504 source tokens per case. The mean increase in
+the final reader was 365 tokens. With reported cache discounts and
+conservative request accounting, the run cost at most CNY 6.73. Its
+equivalent uncached upper cost was CNY 8.27.
+
+Among 15 prior misses eligible for a literal-phrase diagnostic, four had
+the reference phrase in the scanned scope and absent from the frozen
+reader context. The scanner returned none of these four phrases. In a
+separate check of four regressed first-person questions, 17 added sources
+were written by someone else and omitted the asker from the excerpt. The
+phase-scan prototype remains an isolated benchmark experiment.
+
+An eight-case follow-up repartitioned the same source material into
+173 blocks of up to 2,850 tokens. The four prior misses with new literal
+matches were selected for diagnosis. The scanner still did not cite
+any original message containing those matches. Two of the four matches
+were dates for a project-wide target with no link to the deadline asked
+about. The follow-up cost at most CNY 1.15 with cache discounts.
+
+Across five archived full DeepSeek-V4-Flash policies, 558 of the 715
+questions had a stored answer judged correct by at least one policy. This
+retrospective union uses reference verdicts and measures the coverage of
+existing answers. Achieving 80% requires 572 correct answers.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
