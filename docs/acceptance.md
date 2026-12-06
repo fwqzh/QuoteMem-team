@@ -2153,6 +2153,101 @@ before cache discounts. The cumulative upper cost is CNY 296.150771 of
 the CNY 350 budget. The architecture remains a benchmark prototype. The
 full verified result is 470/715.
 
+### Select an existing answer using original evidence
+
+The selector receives the original frozen answer, the independent
+readers' supported candidate answers, and the same source passages and
+excerpts supplied to consolidation. Each candidate receives an anonymous
+number. Identical answer strings share one candidate. The selector
+returns a number and visible evidence references. The runtime returns
+the selected answer verbatim. It retains the existing answer when the
+output is invalid or the policy has no decisive choice.
+
+The first and reverse-order calls assign candidate numbers by displayed
+position and use the same source evidence. The agreement policy accepts
+a choice only if both calls name the same candidate. If the calls
+disagree, the review policy checks the finalists against the same source
+packet. The review call also returns an existing candidate number. This
+controls whether apparent gains depend on ordering or rewriting.
+[Balanced position calibration](https://aclanthology.org/2024.acl-long.511/)
+
+The first replay uses the same 48 questions and frozen candidate
+judgments as the independent-reader experiment. Each selection request
+contains the question, asking user, unchanged candidate texts and the
+original conversation evidence. Reference answers and verdicts are
+excluded from the selection requests. Five cases have only one distinct
+candidate and reuse the original answer without an API call.
+
+| Policy on the same 48 questions | Correct | Rescues | Regressions |
+| --- | ---: | ---: | ---: |
+| Original selective reads | 33 | 0 | 0 |
+| Previous answer-writing consolidation | 30 | 4 | 7 |
+| First selection | 34 | 4 | 3 |
+| Agreement across both orders | 34 | 3 | 2 |
+| Review disputed choices | 31 | 3 | 5 |
+
+The first and reverse-order evaluations returned different selections in
+21 of the 43 multi-candidate cases. On 11 baseline misses a correct alternative was
+available. Review recovered three. No selector nominated a correct answer
+on six of those misses, and review discarded a correct nomination on two.
+The source packet averaged 5,960 tokens and preserved all 298 previously
+verified excerpts. Replay reproduced the 105 paid calls and every
+selection from their logged responses. The upper cost was CNY 5.071107,
+for a cumulative upper cost of CNY 301.221878. The wider fresh cohort was
+frozen independently before evaluating the results.
+
+### Search the archive for evidence that distinguishes candidate answers
+
+The next comparison keeps candidate answers frozen and searches for new
+verbatim evidence before the first selector call. The control ranks
+original messages using the question, nearby reply links and the relevant
+phase. The targeted policy additionally searches for distinctive values
+and phrases from each proposed answer, including calendar aliases, then
+alternates the resulting source lists. It can open a related original
+reply or parent in the same discussion. No reference answers enter these
+queries. Both policies keep the original evidence and use the same limit
+of sixteen new original messages and 2,850 additional tokens per case.
+
+Both selectors see identical candidate order, use the same system
+prompt, and reuse the stored grade of the selected verbatim answer. The
+43 cases with distinct alternatives receive one extra model call per
+policy. The five single-candidate cases preserve their earlier results.
+
+Each arm opened sixteen new sources on each of its 43 active cases. The
+question-only arm averaged 1,873 additional tokens and the candidate-driven
+arm averaged 1,882. The initial run scored 31/48 with each policy, compared
+with the frozen baseline of 33/48. Four questions improved with
+candidate-driven search relative to question-only search and four
+regressed. The selector cited new sources on six question-only cases and
+eleven candidate-driven cases. One of the latter three baseline rescues
+cited a newly opened message. The audit reconstructed 1,376 original
+message occurrences and 86 requests. The upper cost was CNY 4.768173.
+
+Both studies then replayed truncated or empty replies with thinking
+disabled and a 4,096-token completion ceiling. Complete replies were
+reused. The first study had twelve truncated outputs in the original log.
+After replaying the earlier votes, eleven required a retry and two
+newly disputed cases required a review. The evidence-search study
+retried five outputs. All sixteen retried calls returned complete text.
+
+| Policy after recovery | Correct out of 48 |
+| --- | ---: |
+| Frozen selective original reads | 33 |
+| First selection | 34 |
+| Agreement across both orders | 35 |
+| Review disputed choices | 32 |
+| Question-only search and selection | 32 |
+| Candidate-driven search and selection | 31 |
+
+Agreement rescued four cases and regressed two (two-sided exact paired
+p = 0.688). Candidate-driven search gained four and lost five relative
+to question-only search. The held-out cohort of 60 questions remains
+frozen for an independent evaluation of a more promising policy. The
+recovery audit reproduced all eighteen new calls and every final choice.
+Recovery cost at most CNY 0.405549. These two studies and recovery cost
+at most CNY 10.244829 combined. The cumulative upper cost was CNY
+306.395600 of the CNY 350 budget. The verified full score is 470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
