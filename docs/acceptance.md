@@ -2100,6 +2100,59 @@ cost is CNY 285.624521 of the CNY 350 budget. The narrow route remains
 an experimental alternative. The full selective-read score is 470/715.
 [Model Studio model pricing](https://help.aliyun.com/zh/model-studio/model-pricing)
 
+### Independent archive readers with source-backed consolidation
+
+A larger architecture trial runs two readers over distinct sets of
+original conversations. One reads chronological windows near the
+baseline retrieval. The other derives up to three complementary searches
+from the question and asking user, opens conversation windows around their
+matches, and excludes messages delivered to the first reader. Each route
+can read up to 12,500 source tokens and returns an answer or partial answer
+with verbatim supporting excerpts. The verifier checks source IDs and
+character offsets against the original messages delivered to each reader.
+[Independent reading and inter-passage verification](https://aclanthology.org/2025.findings-acl.354/)
+
+A consolidation call receives the frozen baseline answer and passages,
+both supported candidate answers, and their verified excerpts. It can
+retain the existing answer or replace it with a response that cites at
+least one supplied original. This trial balances the sample across six
+question types, with eight cases per type (seed 120701). It excludes the
+96 short-window pilot questions. The experiment used the same pinned
+`deepseek-v4-flash-0731` deployment for planning, reading, consolidation,
+and the frozen judging prompt. Reference answers enter the judge only.
+
+| Policy | Correct |
+| --- | ---: |
+| Frozen selective original reads | 33/48 |
+| Focused reader, with verified excerpts | 29/48 |
+| Independent search reader, with verified excerpts | 17/48 |
+| Source-backed consolidation | 30/48 |
+
+Consolidation rescued four questions and regressed seven (two-sided exact
+paired p = 0.549). The two readers together read a mean of 22,446 archive
+tokens per question. On 11 baseline failures at least one reader supplied
+a correct candidate with verified excerpts. Consolidation kept four of
+those correct answers and missed seven. In five of the seven misses, it
+retained the baseline answer. In six of the seven regressions, it wrote a
+different answer from both its available candidates after normalization.
+
+The union of the baseline, supported reader answers, and consolidated
+answers was correct on 44 of 48 cases when chosen retrospectively with
+reference judgments. On the same cases, the earlier five full-run
+policies jointly covered 38/48. Adding the new outputs increased that
+retrospective coverage to 46/48. Eight of the ten questions missed by all
+five earlier policies gained a correct output. Three of those eight
+appeared in the final consolidated answers. These unions measure the
+availability of correct candidates for a future answer selector.
+
+The audit on main snapshot `a62e847` reconstructed all 48 source pairs,
+including 47 with a distinct second source set. It verified 11,971
+original-message occurrences, 298 verbatim excerpts, 104 new judgments,
+and all 316 successful requests. The trial cost at most CNY 10.526250
+before cache discounts. The cumulative upper cost is CNY 296.150771 of
+the CNY 350 budget. The architecture remains a benchmark prototype. The
+full verified result is 470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
