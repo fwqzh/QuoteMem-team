@@ -1672,6 +1672,69 @@ development cohort. The independently evaluated full comparator scored
 470/715. The two annotated replays cost a combined CNY 5.26 before cache
 discounts.
 
+### Question-first relation alignment
+
+The experimental index assigns relation cues to exact message clauses and
+keeps the source author, scope, and reply parent. The query matches the
+requested relation and uses an asker constraint for a personal request.
+Both local reranks use the same lexical and dense signals. The aligned
+route additionally uses the relation cues, asker match, and reply
+antecedents. This adapts structured fact alignment to conversation
+sources. [FACTA](https://aclanthology.org/2026.findings-aacl.90/)
+
+All 715 questions received original-source decks with at most 1,950
+preview tokens. In the 130 old misses eligible for literal comparison,
+the first 1,950 tokens of the frozen previews exposed full messages with
+the reference phrase in 26 cases. Plain clause search and relation-aligned
+search each exposed such messages in 34 cases. The displayed excerpts
+themselves included those phrases in 19, 21, and 24 cases respectively.
+
+An end-to-end pilot used 12 questions per type (seed 120648). Flash
+planned relations from the question and asking user alone. The runtime
+accepted a search anchor only when it appeared in the question. A second
+call selected additional original evidence by exact quote. The reader
+retained its original context and could add up to 780 evidence tokens.
+All calls used `deepseek-v4-flash-0731`. The original reader got 48/72
+and the relation-aware variant got 47/72. Nine cases were answered again
+with added originals. The run verified 103 relation slots, 2,116 visible
+previews, and 28 selected excerpts. The audit reproduced the nine new
+judgments and verified all 72 preserved contexts. The run cost at most
+CNY 2.14 before cache discounts.
+
+An offline ensemble check counted one alternative answer each from the
+channel-day, decision-trail, and Team hybrid retrieval families. Replacing
+the selective-reader answer when all three alternatives agreed exactly
+changed 13 answers. It rescued two, regressed seven, and scored 465/715.
+Allowing near-identical wording gave the same total. These checks used
+archived answers and their existing verdicts.
+
+### Per-requirement source proofs with unchanged evidence
+
+An 84-question replay used 14 questions per type (seed 120652) outside the
+relation-alignment pilot. On the exact original selective-read passages,
+Flash stated the status of each requested fact and tied established facts
+to numbered, verbatim evidence. The validator required question anchors
+and visible quotes. It reused the original answer if the model failed
+validation after a retry. The answer and the original judgment prompt
+both used `deepseek-v4-flash-0731`.
+
+| Policy | Correct |
+| --- | ---: |
+| Selective original reads | 58/84 |
+| Per-requirement proofs | 51/84 |
+
+Five questions improved and 12 regressed (two-sided exact paired
+p = 0.143). Temporal questions went from 11/14 to 5/14. Several proof
+answers declared a date missing even though the original message's
+timestamp and relative wording supported calculating it. Abstention
+went from 8/14 to 10/14, and user-implicit questions from 11/14 to 13/14.
+
+The audit confirmed identical evidence on all 84 cases, 74 valid
+traces, 193 exact citations, and 68 new judgments. Thirty-nine cases
+needed a retry. A retrospective rule accepting only fully established
+proofs scored 57/84. Both proof-reading runs together cost at most
+CNY 6.26 before cache discounts.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
