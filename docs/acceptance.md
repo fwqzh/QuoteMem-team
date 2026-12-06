@@ -1639,6 +1639,39 @@ questions had a stored answer judged correct by at least one policy. This
 retrospective union uses reference verdicts and measures the coverage of
 existing answers. Achieving 80% requires 572 correct answers.
 
+### Calendar normalization on already-read sources
+
+The date index binds an explicit date expression to its original task
+clause. It resolves relative days from the source timestamp and preserves
+the distinction between inclusive and exclusive deadlines. Across the
+120,000 original messages it found 34,026 such bindings. In 261 questions
+with a unique explicit reference date, the first date candidate matched
+in 120 cases, compared with 105 for the original previews. At rank 16,
+the date index matched 177 cases and the original previews matched 202.
+These counts compare date values after the candidate decks were frozen.
+
+A separate replay preserved every original passage and appended the
+normalized dates from visible clauses with matching source IDs and exact
+text. It opened no additional messages. Seed 120644 split the 209 cases
+with applicable annotations into a 104-case development cohort and a
+105-case holdout. Annotations averaged 104 tokens. Answering and judging
+used the same original prompts and `deepseek-v4-flash-0731` model.
+
+| Policy | Development | Holdout |
+| --- | ---: | ---: |
+| Selective original reads | 81/104 | 80/105 |
+| Add normalized dates and reread every annotated case | 82/104 |  |
+| Reuse the original answer when it already gives a date in the annotations | 86/104 | 80/105 |
+
+The reuse rule was selected on the development cohort. It reread 44
+holdout cases and reused 61 original answers. Three holdout questions
+improved and three regressed (two-sided exact paired p = 1). A replay
+over the 715 stored outcomes gives 475 correct when that rule is applied
+to both cohorts. All five additional correct answers came from the
+development cohort. The independently evaluated full comparator scored
+470/715. The two annotated replays cost a combined CNY 5.26 before cache
+discounts.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
