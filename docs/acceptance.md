@@ -1913,6 +1913,51 @@ excerpt offsets across both variants on all 715 questions. The facet and
 query-expansion trials cost CNY 0. The prototypes are preserved in the
 local benchmark artifacts. The full answer score remains 470/715.
 
+### Group the same excerpts by original discussion
+
+The formatter resolves the existing message and thread headers against
+the pinned archive. It groups the quotes by their original channel,
+phase, and topic. Within a group, it lists the messages chronologically,
+shows explicit reply links when the parent is also visible, and lists
+repeated speaker roles once. The order of the groups follows the rank of
+their first retrieved passage. Every original quote occurrence is kept.
+A partial fallback preserves exported thread windows verbatim when fully
+grouping them would exceed the original per-question token limit. A full
+fallback reuses the original context if the partial version exceeds it.
+[T-Mem's evidence organization experiment](https://arxiv.org/html/2610.12874v1#S5.SS4)
+
+The audit checked the text and provenance of all 40,861 original message
+occurrences across 715 questions. It grouped all records on 575 questions
+and retained some original thread-window blocks on 139. One question kept
+its original layout. The average context shrank from 5,619 to 5,375
+tokens. The 37 normalized reference phrases previously visible to the
+reader remained visible. The median change in their first occurrence was
+25.2% of the context length by normalized character position.
+[Lost in the Middle](https://aclanthology.org/2024.tacl-1.9/)
+
+A local control retained the first three original passages in place and
+grouped the remaining passages. The median position change fell to 13.1%
+on the same 37 phrase matches. This control averaged 5,354 tokens over
+all 715 questions. Only the full grouping policy entered the paid replay.
+
+Seed 120672 selected 24 questions per type before scoring. The paired
+replay used the same original answer and judgment prompts and pinned
+`deepseek-v4-flash-0731` for both roles.
+
+| Policy | Correct | Mean evidence tokens |
+| --- | ---: | ---: |
+| Selective original reads | 90/144 | 5,729 |
+| Same excerpts grouped by original discussion | 88/144 | 5,470 |
+
+Nine questions improved and 11 regressed (two-sided exact paired
+p = 0.824). Abstention moved from 14/24 to 16/24. Knowledge update and
+multi-hop each moved from 14/24 to 12/24. Overall accuracy differences
+remain uncertain at this sample size. The replay cost at most CNY 4.7933
+before cache discounts. The independent audit replayed all 144 judgments
+from the recorded responses and settled 294 successful calls. The policy
+remains a local benchmark prototype. The full benchmark reference remains
+470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
