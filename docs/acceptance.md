@@ -2248,6 +2248,88 @@ Recovery cost at most CNY 0.405549. These two studies and recovery cost
 at most CNY 10.244829 combined. The cumulative upper cost was CNY
 306.395600 of the CNY 350 budget. The verified full score is 470/715.
 
+### Bind a second lookup to a verified original source
+
+This stage searches for a source-backed intermediate value, such as a
+project name, speaker, artifact, or dated event. The first call receives
+up to 21 original messages. A returned value must match an exact excerpt
+in one visible message or its recorded speaker. The follow-up looks for
+the whole phrase, the same author, or a verified direct reply. A before
+or after search checks timestamps against the first message. The model
+never receives an archived answer or reference answer during retrieval.
+[Interleaving retrieval with multi-step reasoning](https://aclanthology.org/2023.acl-long.557/)
+
+Seed 120734 selected 48 cases, eight per question type, outside both
+preceding study cohorts and the reserved 60-case holdout. Both active
+arms see the same frozen passages and source records for any verified
+intermediate value. Each arm can append up to twelve new original
+messages and 2,400 source tokens. The final answerer and judge use
+the frozen prompts and the pinned `deepseek-v4-flash-0731` model. When
+the final inputs match, the two arms reuse the same answer and verdict.
+
+| Policy | Correct out of 48 | Mean added source tokens |
+| --- | ---: | ---: |
+| Frozen selective original reads | 36 | 0 |
+| Question-only follow-up | 38 | 1,458 |
+| Verified-value follow-up | 38 | 1,444 |
+
+The first stage accepted eighteen bridge values. In nine cases they
+led to a new path and changed the final context. All nine retained the
+question-only verdict. Both variants rescued four and regressed two
+relative to the frozen baseline (two-sided exact paired p = 0.688).
+The audit verified 1,007 seed source occurrences, 70 source edges and
+152 paid requests. The study cost at most CNY 2.372322 before cache
+discounts.
+
+### Select a verified source pointer by number
+
+The second pilot generates a menu of original-source values before
+calling the model. Each entry carries the source ID and exact character
+range for a text value, a recorded author, or a direct reply link. The
+model chooses pointer and question-focus numbers. The runtime validates
+each selection and looks for additional original evidence. Where the
+lookup produces no path, it reuses the question-only context and verdict.
+This experiment used the same 48 development questions and source limits.
+
+The menu supplied a mean of 33.4 pointers per question. The model chose
+42 pointers. Twenty-eight questions gained a verified path and changed
+the question-only context, compared with nine in the first pilot. The
+pointer policy scored 35/48, with three regressions and zero rescues
+relative to the question-only reader. Two regressions changed the
+predicted day. The third retained July 29 and omitted the year, which the
+frozen judge marked wrong. The audit verified 1,602 menu entries, 249
+source edges, and 100 paid requests. The pointer pilot cost at most CNY
+1.237857 before cache discounts.
+
+The forty-eight-question sample contained eight multi-hop cases that
+were already correct for the frozen reader. A separate diagnostic drew
+36 known misses, twelve each from multi-hop, knowledge update, and term
+ambiguity. It excluded the earlier development cases and the 60 reserved
+holdout questions. The original score is zero by construction. The new
+policy keeps the first six question-only additions before taking any
+pointer-conditioned sources. Both arms use the same answerer, judge,
+and additional-source limit as in the preceding trial.
+
+| Known-miss category | Question-only follow-up | Protected pointer follow-up |
+| --- | ---: | ---: |
+| Multi-hop | 1/12 | 2/12 |
+| Knowledge update | 5/12 | 4/12 |
+| Term ambiguity | 2/12 | 2/12 |
+| All known misses | 8/36 | 8/36 |
+
+Protected follow-up added verified links in twenty cases. Compared with
+question-only follow-up it rescued one multi-hop case and regressed one
+knowledge-update case. The two arms averaged 1,400 and 1,403 extra source
+tokens, respectively. These counts describe a diagnostic subset selected
+for baseline failures. The audit verified 864 original source occurrences,
+107 links, and 142 paid requests. This diagnostic cost at most CNY
+2.563194 before cache discounts.
+
+The three studies cost at most CNY 6.173373 combined. The cumulative
+upper cost was CNY 312.568973 of the CNY 350 budget. The independent
+60-case cohort remains reserved. The verified full benchmark result is
+470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
