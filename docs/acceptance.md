@@ -1958,6 +1958,78 @@ from the recorded responses and settled 294 successful calls. The policy
 remains a local benchmark prototype. The full benchmark reference remains
 470/715.
 
+### Learn retrieval signals from real reply pairs
+
+The local index uses replies between different roles in the same declared
+discussion. For each original parent, it selects a control message from
+the same role and discussion at a nearby time. After splitting by parent
+ID, 61,104 pairs trained the models and 6,776 were held aside. The
+lexical variant learns terms that co-occur across replies more often than
+in the matched controls. The dense variant uses a regularized projection
+to move the existing BGE query vector toward the parent and away from
+its control. Its adjustment strength is chosen on held-out archive pairs
+reserved for calibration. GroupMemBench answer text and judgments are
+absent from training and ranking.
+[Statistical translation for information retrieval](https://www.cse.iitb.ac.in/~soumen/readings/papers/BergerL1999xlate.pdf)
+[Learning retrieval without labeled questions](https://aclanthology.org/2022.naacl-main.193/)
+
+Among 1,162 separately held-out reply queries, the dense adaptation
+raised first-place parent recovery from 505 to 557 and top-five recovery
+from 810 to 841. Candidate parents shared the original role and discussion.
+On the 715 actual GroupMemBench questions, the same adaptation changed
+short-reference coverage among the first 240 candidates from 63 to 62.
+Complete messages behind the fixed-budget previews covered 50 old errors
+with either dense policy. The lexical variant moved candidate coverage
+from 54 to 52, with 49 matches per policy behind the previews. The prior
+MiniLM previews covered 51 of the 130 eligible old errors.
+
+A third arm uses questions explicitly asked in the public archive and
+their matching direct replies. It builds two routes. One fits the dense
+projection from the question text to its reply. The other finds similar
+archived questions and opens their original replies. The former trained
+on 7,979 pairs and improved top-five reply recovery from 714 to 739 over
+1,031 held-out archive queries. Four domains supplied 8,871 original
+question messages. The query encoder and reply index were frozen before
+examining GroupMemBench reference strings. The projection covered 66 of
+the 130 short references among its first 240 candidates. Linking from a
+similar archived question directly to its replies covered 16. Their
+fixed-budget previews exposed full messages with a reference match in
+50 and 47 cases, respectively.
+
+Adding the new candidate pools to the three previous graph and sparse
+lists moved the union's coverage from 64 to 73 of the 130 old errors.
+This counts candidate availability before sending previews to the model.
+The audit verified 414,008 source offsets across 4,290 experimental decks.
+
+### Shared metadata in source previews
+
+The compact formatter lists each channel and phase combination and each
+speaker and role combination once. Each preview still shows its original
+message ID, timestamp, and excerpt with whitespace collapsed. The
+benchmark selector supports this layout through
+`selection_prompt(..., compact=True)`.
+
+Across 715 questions, the same MiniLM previews averaged 5,173 tokens
+with shared metadata and 6,067 tokens in the original layout. The
+compact layout preserved every MiniLM preview and fit 21.3 additional
+excerpts per question on average under the original per-question preview
+ceilings. The experiment compared two candidate blends using the same
+existing previews, packing rule, and ceiling.
+
+| Preview policy | Full-message matches out of 130 | Displayed phrase matches out of 130 | Longer-answer full-message matches out of 51 |
+| --- | ---: | ---: | ---: |
+| Original MiniLM previews | 51 | 36 | 23 |
+| Compact with lexical, dense, and graph candidates | 53 | 36 | 24 |
+| Compact with the archived-question projection added to the dense lane | 54 | 36 | 24 |
+
+The audit rebuilt both compact variants against the original archive and
+verified 167,957 excerpt offsets. It reproduced all 715 archived default
+selector request fingerprints and verified all 715 compact prompt budgets.
+A separate 96-question selector preflight validated the formatted inputs
+locally. The reply-learning and compact
+preview experiments made zero paid API calls. These are evidence-coverage
+and token-budget results. The full DeepSeek-V4-Flash score is 470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers

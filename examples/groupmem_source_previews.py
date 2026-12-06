@@ -6,6 +6,7 @@ import re
 
 from examples.groupmem_archive_agent import decode
 from examples.groupmem_bridges import DATE_EVIDENCE, DATE_QUESTION, OWNER_EVIDENCE, OWNER_QUESTION, SEARCH_NOISE
+from examples.groupmem_compact_previews import CompactPreviews
 from examples.groupmem_conversation_windows import MESSAGE_ID
 from examples.groupmem_episode_index import EpisodeIndex, FIRST_PERSON, GENERIC_LABEL, normalized
 from examples.groupmem_source_spans import MONTH_DATE, SourceSpan, spans
@@ -196,6 +197,12 @@ class PreviewIndex:
         return list((originals | {node: item for node, item in additions.items() if node not in originals}).values())[:maximum]
 
 
-def selection_prompt(question, asker, previews):
-    lines = "\n".join(preview.render() for preview in previews)
+def selection_prompt(question, asker, previews, *, compact=False):
+    if compact:
+        layout = CompactPreviews()
+        for preview in previews:
+            layout.add(preview)
+        lines = layout.render()
+    else:
+        lines = "\n".join(preview.render() for preview in previews)
     return f"Question: {question}\nAsking user: {asker}\nVisible source previews:\n{lines}"
