@@ -2661,6 +2661,72 @@ scripts and receipts are under `bench-results/groupmem-joined-facets-20261207/`,
 `bench-results/groupmem-joined-validation-20261207/`.
 The verified full benchmark result is 470/715.
 
+### Test retrieval depth across all six question types
+
+On main snapshot `8bf6b23`, seed 121099 drew sixteen questions per
+type without balancing them by their saved verdicts. The 96 cases
+exclude the preceding two joined-retrieval cohorts, the reserved
+cohort, and the specified related development cohorts. The local
+index and question-only planner match the preceding study.
+
+The two bounded variants add up to eleven original messages and
+2,300 source tokens. The depth variant retains every original seen
+by the bounded connected policy, in the same order. It continues in
+the shared candidate rank list up to 26 original messages and 4,500
+additional source tokens. All three retain the frozen starting
+evidence. The same `deepseek-v4-flash-0731` reader and judge prompts
+score each resulting context. This comparison measures broader
+reading of the same retrieval deck.
+[Long-Context LLMs Meet RAG](https://arxiv.org/abs/2410.05983)
+
+| Question type | Frozen selective reads | Independently ranked | Connected sources | Connected with deeper reads |
+| --- | ---: | ---: | ---: | ---: |
+| Abstention | 11/16 | 11/16 | 12/16 | 9/16 |
+| Knowledge update | 5/16 | 6/16 | 7/16 | 8/16 |
+| Multi-hop | 12/16 | 14/16 | 14/16 | 13/16 |
+| Term ambiguity | 8/16 | 6/16 | 6/16 | 6/16 |
+| Temporal | 14/16 | 13/16 | 13/16 | 14/16 |
+| User implicit | 12/16 | 9/16 | 9/16 | 12/16 |
+| All | 62/96 | 59/96 | 61/96 | 62/96 |
+
+The connected policy rescued nine and regressed ten against the
+frozen reader. Widening rescued eight and regressed seven relative to
+the bounded connected policy (two-sided exact paired p = 1.000).
+Against the frozen reader it rescued seven and regressed seven.
+The bounded connected variant added a mean of 1,344 evidence tokens.
+The deeper variant added 3,189 and added 1,436 more original-message
+occurrences across the sample. A post hoc selection of the correct
+answer among all four policies using the reference verdicts would
+cover 73/96 cases. This union measures candidate-answer headroom on
+the sample.
+
+Among 24 previous misses eligible for a literal phrase check, the
+deeper context exposed one matching source absent from the bounded
+context. Inspecting the complete shared candidate rank list found a
+matching source in four cases. The archived dense top 240 matched
+17 cases before excluding already visible originals and nine after
+that exclusion. Reference phrases were used only for diagnostics
+after candidate retrieval.
+
+A local MiniLM cross-encoder then reranked the same top-240 dense
+bank after excluding already displayed sources. Both rankers could
+deliver eleven new original messages within 2,300 source tokens.
+Among the 24 eligible misses, the original dense order exposed a
+matching source in three cases and the local reranker exposed one in
+five. The rank-fusion arm exposed matches in three cases. This is a
+source-availability diagnostic on the same 96 questions. It made
+no paid calls and generated no new reader or judge verdicts.
+
+The offline audit replayed 459 requests, reconstructed the two
+bounded contexts, and checked that the deeper context preserved
+the connected evidence prefix on all 96 cases. The run used
+1,718,031 input tokens, including 749,824 cache hits, and 298,739
+output tokens. The upper cost was CNY 7.842744 before cache discounts.
+The cumulative upper cost is CNY 343.973411, leaving CNY 56.026589
+of CNY 400. The local scripts and receipts are under
+`bench-results/groupmem-broad-depth-20261207/`.
+The verified full benchmark result is 470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
