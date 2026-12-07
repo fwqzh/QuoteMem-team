@@ -2950,6 +2950,76 @@ were made. The cumulative upper API cost remains CNY 351.406832, with
 CNY 48.593168 of CNY 400 remaining. The verified full benchmark result
 is 470/715.
 
+### Index replies with their original discussion context
+
+On snapshot `4a1ee63`, this experiment adapts contextual retrieval
+to discussion messages. At indexing time, each reply can inherit up
+to 48 words from its original parent in the same channel. The parent
+must precede the reply. Candidate IDs still refer to canonical
+originals. The index uses no generated summaries or benchmark
+answers. A chronological control adds similarly bounded text from an
+earlier message in the same channel, excluding the direct parent.
+[Anthropic Contextual Retrieval](https://www.anthropic.com/research/contextual-retrieval)
+
+The BM25 test indexed 120,000 originals in the four domains. All
+arms ranked the same 655 questions outside the reserved 60, with
+the original reader's already visible IDs excluded. Rank lists were
+frozen before inspecting reference phrases. The earlier token-level
+late-interaction ranking provides a stronger comparator.
+
+| Ranking | First 26, 104 eligible old misses | First 240, 104 eligible old misses | First 26, 73 old misses outside development |
+| --- | ---: | ---: | ---: |
+| Original text BM25 | 8 | 31 | 5 |
+| With channel and role | 8 | 33 | 5 |
+| With chronological context | 9 | 30 | 7 |
+| With reply-parent context | 13 | 33 | 9 |
+| Archived BGE dense | 14 | 37 | 10 |
+| Archived token-level late interaction | 18 | 37 | 13 |
+
+On the 73-case comparison, reply-based BM25 added five matches and
+lost one relative to original-text BM25 at 26 candidates (two-sided
+exact paired p = 0.219). Reply-based BM25 reached five old misses
+absent from the first 26 late-interaction candidates across both
+cohorts. Manual review identified relevant sources in those five.
+One proposal discussed the requested policy without confirming
+adoption. In the Finance integration-testing case, the parent names
+the revision and the reply identifies the additional requirements.
+Both originals are needed to attribute the requirements to the right
+revision. These checks measure the sources the later reader could open.
+
+The dense follow-up reused the pinned BGE encoder and original
+vectors. It appended the parent excerpt after the original text
+when at least eight of the 112 input tokens remained. This re-encoded
+67,844 originals and reused the other 52,156 vectors. Both hybrid
+arms used the same reciprocal rank fusion. The control combined
+original-text BM25 with the original BGE vectors. The contextual
+arm combined the two indexes with reply-parent context.
+
+| Ranking | First 26, 104 eligible old misses | First 240, 104 eligible old misses | First 26, 73 old misses outside development |
+| --- | ---: | ---: | ---: |
+| Matched BGE dense | 11 | 35 | 8 |
+| BGE dense with reply context | 12 | 34 | 9 |
+| Matched hybrid | 12 | 36 | 8 |
+| Hybrid with reply context | 12 | 38 | 9 |
+| Archived token-level late interaction | 18 | 37 | 13 |
+
+The contextual hybrid added two and lost two matches at 26 on the
+104 old misses. At 240 it added six and lost four (two-sided exact
+paired p = 0.754). The verified original parent provides a useful
+lead for some lexical misses. The results support further testing of
+reply-parent BM25 as a separate source of candidates. They provide
+insufficient evidence to replace the dense or hybrid indexes or to pay
+for an end-to-end replay of the contextual hybrid.
+
+The code and source checks are in
+`examples/groupmem_contextual_retrieval.py` and
+`tests/test_groupmem_contextual_retrieval.py`. The full rankings,
+manual source review, and build records are under
+`bench-results/groupmem-contextual-index-20261207/`. This comparison
+made zero model API calls. The upper API cost remains CNY 351.406832
+with CNY 48.593168 of CNY 400 remaining. The verified full benchmark
+result is 470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
