@@ -2812,6 +2812,87 @@ are under `bench-results/groupmem-deep-bank-20261207/`. The staged
 policy remains a benchmark experiment. The verified full result is
 470/715.
 
+### Preserve independent candidate ranks at a fixed cutoff
+
+On main snapshot `fdb87e2`, this check studied whether lexical and
+dense retrieval cover different evidence missed by the frozen reader.
+It used message-level BM25, the archived BGE dense list, reciprocal
+rank fusion, and rank interleaving. Interleaving alternates the two
+rank lists, discards duplicate IDs, and applies the same cap of 240
+original messages. A separate union reports joint availability
+before applying that cap. All arms exclude the original IDs already
+shown to the reader. Raw ranks were computed before looking at the
+reference phrases.
+[BEIR retrieval baselines](https://datasets-benchmarks-proceedings.neurips.cc/paper_files/paper/2021/hash/65b9eea6e1cc6bb9f0cd2a47751a186f-Abstract-round2.html)
+[HYRR's hybrid-pool reranking study](https://aclanthology.org/2024.lrec-main.748/)
+
+The offline run used 655 questions, excluded the reserved 60, and
+reported the 156 recent development questions separately from the
+remaining 499. The table covers earlier errors with a rare or
+distinctive reference phrase somewhere in their archive. These
+counts measure the availability of potential evidence.
+
+| Subset | Eligible misses | Dense top 240 | BM25 top 240 | RRF top 240 | Interleaved top 240 | Union before capping |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Development | 31 | 10 | 11 | 11 | 11 | 15 |
+| Remaining cohort | 73 | 27 | 20 | 25 | 25 | 30 |
+| All | 104 | 37 | 31 | 36 | 36 | 45 |
+
+On the remaining cohort, interleaving gained two candidate matches
+and lost four relative to the dense list. The unrestricted union of
+the two original banks gained three matches. At the first 26 positions
+the dense, fused, and interleaved ranks found matches in ten, nine,
+and eight cases respectively. The apparent gain from interleaving on
+the development sample did not recur. This candidate-only comparison
+made zero model API calls.
+
+#### Add a token-level source bank
+
+The follow-up used the locally cached Mixedbread ColBERT-style
+token vectors to rank all 30,000 original messages in each domain.
+Each question token matches its strongest message token. The token
+index and model revision match the earlier late-interaction study.
+The offline comparison reused the same 655 questions, excluded the
+same original IDs, and inspected reference phrases after ranking.
+It added a late-interaction rank list to the two existing banks
+using fixed reciprocal rank fusion or by alternating rank lists.
+[ColBERTv2](https://aclanthology.org/2022.naacl-main.272/)
+
+| Candidate policy | Top 26 on 73 remaining misses | Top 240 on 73 remaining misses | Top 240 on all 104 misses |
+| --- | ---: | ---: | ---: |
+| Dense | 10 | 27 | 37 |
+| Late interaction | 13 | 24 | 37 |
+| Two-bank RRF | 9 | 25 | 36 |
+| Three-bank RRF | 11 | 28 | 41 |
+| Three-bank interleaving | 12 | 28 | 39 |
+
+Before capping, the third bank increased the union from 30 to 31
+matched cases in the remaining cohort and from 45 to 47 across all
+104 eligible misses. The three-bank fused list improved by one
+against the dense list on the remaining cohort. Median token-index
+lookup took 71.3 ms per query, excluding encoding and index loading.
+These checks made zero model API calls. The run supports keeping the
+token-level retriever as an offline comparator. The small validation
+difference gives insufficient evidence for wider paid evaluation of
+this fusion policy.
+
+The next distinct first-stage comparison is learned sparse indexing
+on both the document and query sides. The previous SPLADE experiment
+expanded the query against literal document postings. The local
+preflight with the pinned SPLADE ONNX model encoded 96 Healthcare
+originals and four questions. It verified that scoring the 128
+retained features per original reproduced their dot products against
+an independently reconstructed dense matrix. Encoding averaged
+34 ms per source, a rough projection of 17 minutes for the domain.
+This check measured encoding cost and verified the score calculation
+without reference labels or a benchmark score.
+[SPLADE v2](https://arxiv.org/abs/2109.10086)
+
+The offline scripts and reports are under
+`bench-results/groupmem-parallel-banks-20261207/`. The cumulative
+upper API cost stays at CNY 351.406832, with CNY 48.593168 remaining
+of CNY 400. The verified full benchmark result is 470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
