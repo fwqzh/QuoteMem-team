@@ -2727,6 +2727,91 @@ of CNY 400. The local scripts and receipts are under
 `bench-results/groupmem-broad-depth-20261207/`.
 The verified full benchmark result is 470/715.
 
+### Keep the deep candidate bank visible during reranking
+
+The preceding depth test identified promising sources in the dense
+bank beyond the bounded retrieval stage. The new comparison keeps
+one bank of up to 240 dense candidates, with already displayed
+originals excluded. Both selectors see the same source previews,
+which are reconstructed from original character offsets. The local
+MiniLM cross-encoder scores the excerpts individually. The staged
+reader splits the ranked bank into interleaved groups of at most 40
+originals, nominates up to four IDs from each, and ranks the opened
+originals jointly in a second call. Every ID must belong to the
+displayed group or shortlist. Both readers retain the frozen context
+and can add up to eleven canonical originals and 2,300 source tokens.
+
+The design adapts grouped candidate selection from ListT5 and
+identifier-based list ranking from RankGPT. RankGPT's ablation
+tested several window sizes including 40. Its overlapping windows
+and ListT5's separately trained model are distinct from the
+interleaved groups with an untuned language model tested here.
+RankRAG motivates checking downstream answers after context
+selection. This comparison uses `deepseek-v4-flash-0731`, the frozen
+answerer and judge prompts, and no task-specific fine-tuning.
+[ListT5](https://aclanthology.org/2024.acl-long.125/)
+[RankGPT](https://aclanthology.org/2023.emnlp-main.923/)
+[RankRAG](https://proceedings.neurips.cc/paper_files/paper/2024/hash/db93ccb6cf392f352570dd5af0a223d3-Abstract-Conference.html)
+
+On main snapshot `8a22312`, seed 121105 selected ten questions from
+each of the six categories. It excluded the reserved cohort and the
+listed recent study cohorts, including the earlier 96-case depth
+experiment. The primary comparison is staged versus pointwise
+selection on the matched answer task. The frozen result serves as
+an additional control. End-to-end rescues and regressions inform
+whether the policy merits larger-scale testing.
+
+| Question type | Frozen selective reads | Local pointwise rerank | Staged listwise selection |
+| --- | ---: | ---: | ---: |
+| Abstention | 8/10 | 7/10 | 8/10 |
+| Knowledge update | 8/10 | 5/10 | 6/10 |
+| Multi-hop | 7/10 | 6/10 | 6/10 |
+| Term ambiguity | 7/10 | 6/10 | 7/10 |
+| Temporal | 10/10 | 10/10 | 10/10 |
+| User implicit | 8/10 | 8/10 | 7/10 |
+| All | 48/60 | 42/60 | 44/60 |
+
+The staged policy rescued five and regressed three relative to the
+local ranker (two-sided exact paired p = 0.727). It rescued two and
+regressed six against the frozen reader. Both policies saw a mean of
+227 candidates per question. The staged reader added a mean of 6.7
+originals and 811 tokens, compared with 11 originals and 1,353
+tokens for the local reader. The frozen result on this particular
+cohort is higher than on the 715-question benchmark. These scores
+describe the paired sample.
+
+In a literal reference-phrase diagnostic, 27 cases had at least one
+rare matching phrase in the domain. Eight had a matching original in
+the candidate bank, five displayed a match in a preview, four
+passed a match to the shortlist, and three opened a matching original
+in the staged answer context. The local reader opened a matching
+original in four. Of the eight eligible previous misses, two had
+a matching candidate and one showed it in the preview. Both policies
+opened a match on one of those cases. These checks use reference
+phrases only after retrieval and measure clue availability.
+
+The candidate-generation check also compared message-level BM25,
+the archived dense ranking, and reciprocal rank fusion with
+`k=60`. It used the same cutoff of 240 and excluded already
+displayed sources. On the eight eligible misses in the 60-question
+cohort, BM25, dense and fusion covered four, two and three,
+respectively. On the preceding 96-question cohort's 23 eligible
+misses under this diagnostic, the corresponding counts were
+seven, eight and eight. The separate BM25 and dense banks together
+covered eleven of those 23. These are retrospective source-phrase
+checks with zero paid calls. The two cohorts provide evidence
+for complementary banks and mixed results for rank fusion.
+[Reciprocal Rank Fusion](https://doi.org/10.1145/1571941.1572114)
+
+The audit replayed 623 requests. The staged and local comparisons
+used a total of 2,017,544 input tokens, including 329,728 cache hits,
+and 153,421 output tokens. The upper cost was CNY 7.433421 before
+cache discounts. The cumulative upper cost is CNY 351.406832, with
+CNY 48.593168 remaining of CNY 400. The local scripts and receipts
+are under `bench-results/groupmem-deep-bank-20261207/`. The staged
+policy remains a benchmark experiment. The verified full result is
+470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
