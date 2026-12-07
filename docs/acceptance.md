@@ -2893,6 +2893,63 @@ The offline scripts and reports are under
 upper API cost stays at CNY 351.406832, with CNY 48.593168 remaining
 of CNY 400. The verified full benchmark result is 470/715.
 
+### Apply learned sparse expansion to the entire source archive
+
+On main snapshot `9c91971`, SPLADE++ encoded all 30,000 Healthcare
+messages before query evaluation. The local index kept up to 128
+weighted terms per message with an input limit of 128 tokens. The
+Qdrant ONNX model was pinned at
+`600ce23fd7611e71694fcf724f46778f1ad24c1c`. Full-document expansion
+tests the retrieval design from SPLADE against the earlier route
+that expanded only the query over literal document postings.
+[SPLADE v2](https://arxiv.org/abs/2109.10086)
+[Qdrant SPLADE++ model card](https://huggingface.co/Qdrant/Splade_PP_en_v1)
+
+All six variants used the same 121 Healthcare questions outside the
+reserved cohort and excluded originals already shown in the frozen
+reader context. The public question files provide reference answers
+and omit annotated source IDs. After freezing the rankings, the
+diagnostic counted rare reference phrases in original messages as
+possible evidence. Some questions require paraphrased evidence or a
+chain of sources, so this diagnostic measures a subset of evidence
+availability. [GroupMemBench, question construction](https://arxiv.org/html/2605.14498v2#S3.SS3)
+
+| Candidate ranking | First 26, 18 eligible old misses | First 240, 18 eligible old misses | First 240, 53 eligible cases |
+| --- | ---: | ---: | ---: |
+| Message BM25 | 1 | 4 | 9 |
+| BGE dense | 2 | 3 | 9 |
+| SPLADE query only | 0 | 2 | 7 |
+| Token-level late interaction | 4 | 6 | 17 |
+| SPLADE query and documents | 3 | 7 | 18 |
+| SPLADE query and documents with BGE rank fusion | 3 | 6 | 14 |
+
+Against BGE at 240 candidates, full SPLADE added four matches among
+the 18 prior misses and lost none (two-sided exact paired p = 0.125).
+Manual review found two useful sources and two date coincidences in
+those four. The late-interaction ranking already found the two useful
+sources at positions 1 and 7, compared with 9 and 33 for SPLADE. The
+one additional prior miss matched by SPLADE relative to late
+interaction was a date coincidence about unrelated remediation at
+position 239. This domain provides insufficient evidence to add
+SPLADE to the default retrieval path or pay for a reader replay.
+
+A separate verification checked 171,391 ranked source occurrences
+and reproduced the 53 phrase-match cases by scanning the canonical
+message text. The index took 18 minutes 44 seconds on the local CPU.
+On a 192-source sample, length bucketing reduced encoding from 23.05
+to 14.45 seconds with the full build running simultaneously. The
+first 26 results stayed in the same order for all 16 local probes.
+An inverted lookup over the full domain reduced median scoring from
+7.858 ms to 0.513 ms on 32 questions, excluding query encoding and
+sorting. All 32 retained the first 26 in order, and one changed
+membership at the 240-candidate boundary.
+
+The scripts and local results are under
+`bench-results/groupmem-splade-domain-20261207/`. No model API calls
+were made. The cumulative upper API cost remains CNY 351.406832, with
+CNY 48.593168 of CNY 400 remaining. The verified full benchmark result
+is 470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
