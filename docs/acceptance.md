@@ -2433,6 +2433,102 @@ receipts and scripts are under
 Both variants remain development experiments. The verified full score
 is 470/715.
 
+### Isolate a verified decision message
+
+The sixteen knowledge-update cases from the preceding pilot were used
+for a diagnostic on main snapshot `85d2781`. For each case, an original
+message was checked manually against the question and reference. The
+complete canonical message was reconstructed using the original ID,
+speaker, timestamp, discussion and text. Ten of those messages were
+already present in the frozen evidence. Ten explicitly described
+changes. Six described the reference-aligned action as a proposal,
+which was recorded separately from the model input.
+
+The experiment used the frozen reader and judge prompts and pinned
+`deepseek-v4-flash-0731` for all four inputs. The re-answer with the
+frozen evidence estimates variation between runs. The three other
+variants see the verified original on its own, after all the frozen
+evidence, or before all the frozen evidence. The reference text is
+never supplied to the reader itself.
+
+| Evidence in the reader request | Correct out of 16 | Mean evidence tokens |
+| --- | ---: | ---: |
+| Frozen evidence, answered again | 9 | 6,132 |
+| One manually verified original | 14 | 169 |
+| Frozen evidence, then the verified original | 10 | 6,301 |
+| Verified original, then the frozen evidence | 10 | 6,301 |
+
+The archived result was 8/16. For its eight misses, the same-context
+replay rescued one. The isolated original rescued seven, and each
+combined variant rescued two. In two of those misses the complete
+verified message had already been available to the reader. One
+previous success regressed when the source was isolated. The isolated
+answer in that case stated the editor of record, the new editing
+responsibility, the template, and the weekly cadence, and the frozen
+judge returned a negative verdict. All scores use the logged judge
+verdicts.
+
+The manually verified originals were selected with reference answers.
+These scores measure reading conditions and give no retrieval or
+leaderboard result. The audit reconstructed all sixteen source ranges
+and 128 calls. The diagnostic cost at most CNY 1.632210 before cache
+discounts.
+
+#### Select the decision source automatically
+
+The source-only prototype adds a candidate index over wording that
+signals a replacement, a revision, or a contrast with an earlier
+state. It retains proposals as candidates with a separate marker.
+The ranker uses matching terms, declared discussion scope, and the
+same dense pool available to the comparator. It uses canonical
+message content, author, time, and discussion metadata, and receives
+no benchmark answers or decision labels.
+
+The automatic comparison froze 32 other knowledge-update cases (seed
+121058), with sixteen previous successes and sixteen previous misses.
+Both selectors use the same prompt and can inspect up to twelve
+originals. They choose at most one message. The runtime requires its
+advertised ID and a unique verbatim quote. The reader sees the full
+selected original and the original answer prompt. One arm also
+retains the frozen evidence. If the selector supplies no verified
+source, the archived context and verdict are reused.
+
+| Reader input | Correct out of 32 | Previous misses rescued | Previous successes regressed |
+| --- | ---: | ---: | ---: |
+| Frozen selective reads | 16 | 0 | 0 |
+| One dense-selected original | 8 | 0 | 8 |
+| One revision-index-selected original | 10 | 3 | 9 |
+| Same revision-index original before frozen evidence | 15 | 2 | 3 |
+
+The dense selector returned 26 sources and the revision selector
+returned 25. They chose the same source on two questions. On the 25
+cases with a verified revision-index selection, the original by
+itself and the same original with frozen evidence agreed on eighteen
+verdicts. Retaining the evidence restored six and lost one. In a
+telemetry question, the selected original explicitly replaced a
+split key with a composite key. The isolated answer described the
+old key, and the reader with the broader evidence used the composite
+key. Other regressions used a nearby proposal or left out a requested
+qualification.
+
+An offline check on 29 previously missed questions outside the manual
+review with matchable reference phrases found a phrase-bearing source
+in the first twelve candidates for ten revision-index cases and six
+dense cases. This check measures clue availability and leaves the
+end-to-end results above as the performance test. An initial aggregate
+phrase scan included knowledge-update questions from the reserved
+cohort. The reported counts exclude that cohort, and neither reader
+experiment used it.
+
+The automatic run replayed 219 calls and cost at most CNY 1.387422
+before cache discounts. Both experiments used 630,647 input tokens,
+125,299 output tokens, and at most CNY 3.019632 combined. This moves
+the cumulative upper cost to CNY 327.372176, with CNY 72.627824
+remaining of CNY 400. Local scripts and receipts are under
+`bench-results/groupmem-verified-decisions-20261207/`. The automatic
+strategies remain development experiments. The verified full result
+is 470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
