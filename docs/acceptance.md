@@ -2588,6 +2588,79 @@ Local scripts and receipts are under
 `bench-results/groupmem-decision-roles-20261207/`.
 The verified full result is 470/715.
 
+### Join two retrieval facets through original sources
+
+The prototype builds a short search for each requested fact. Flash
+sees the question and asking user and each planned search must cite an
+anchor copied from the question. Lexical matches and the archived
+dense rankings produce separate candidate lists. The join walks
+original replies and shared document references, ticket identifiers,
+or distinctive titles. Candidate endpoints must score on opposite
+facets. Both final readers preserve the frozen answer context, see
+the same candidate universe, and have space for up to eleven original
+messages and 2,300 extra source tokens. The joined reader protects
+the first four direct candidates and gives complete source pairs
+priority over the rest of the rank list. The reader receives the
+original messages. It uses the frozen answer and judge prompts on
+`deepseek-v4-flash-0731`.
+[End-to-End Beam Retrieval for Multi-Hop Question Answering](https://aclanthology.org/2024.naacl-long.96/)
+
+The initial development sample used main snapshot `41061a8` and
+seed 121087. It selected 24 multi-hop, twelve term-ambiguity and
+twelve temporal cases, balanced between prior misses and successes
+within each type. The reserved cohort and four recent development
+cohorts were excluded.
+
+| Policy on 48 development questions | Frozen | Independently ranked sources | Prioritize connected sources |
+| --- | ---: | ---: | ---: |
+| Question-generated facets | 24 | 28 | 29 |
+| Complementary question terms and novel-pair priority | 24 | 26 | 27 |
+
+The initial join rescued seven and regressed two relative to the
+frozen reader. The independent ranking rescued seven and regressed
+three. Flash generated two facets for eight questions. In those eight
+the join changed the final context and rescued one compared with the
+independent ranker. The two arms averaged 1,273 and 1,277 extra source
+tokens respectively. The audit verified 24 selected links and
+replayed 145 calls.
+
+The follow-up reused the saved plans and added a second search from
+other original question terms when available. It also required at
+least one endpoint of any prioritized pair to be outside the flat
+reader's selected set. This changed 21 contexts. The connected arm
+rescued two and regressed one against its matched independent arm.
+Scores from the two protocols share the same development questions.
+The follow-up reused exact previous contexts and replayed 39 new
+calls. The initial and follow-up cost bounds were CNY 2.442264 and
+CNY 0.790104 before cache discounts.
+
+The original retrieval policy was then run with the same code on a
+disjoint 64-question validation set (seed 121094). It included 32
+multi-hop questions, 16 term-ambiguity questions, and 16 temporal
+questions, each category balanced between prior successes and misses.
+The frozen reader scored 32/64, the independent ranker 34/64, and the
+joined ranker 36/64. The join rescued five and regressed one against
+the frozen reader (two-sided exact paired p = 0.219). It rescued four
+and regressed two against the independent ranker (p = 0.688). It
+changed thirteen contexts and selected 39 original-source links.
+
+Across the 48 development cases and 64 validation cases with the
+original policy, the frozen reader scored 56/112, the independent
+ranker 62/112, and the joined ranker 65/112. The result supports
+testing the two-search supplement on broader samples. The
+matched joined-versus-independent difference is three correct
+answers, and all 112 cases come from three selected question types.
+
+The validation audit replayed 199 calls at an upper cost of CNY
+3.214308 before cache discounts. All three runs used 1,209,853 input
+tokens, including 278,016 cache hits, and 313,013 output tokens.
+The combined cost upper bound was CNY 6.446676. The cumulative upper
+cost is CNY 336.130667, leaving CNY 63.869333 of CNY 400. The local
+scripts and receipts are under `bench-results/groupmem-joined-facets-20261207/`,
+`bench-results/groupmem-joined-novelty-20261207/`, and
+`bench-results/groupmem-joined-validation-20261207/`.
+The verified full benchmark result is 470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
