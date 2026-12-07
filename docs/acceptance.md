@@ -2529,6 +2529,65 @@ remaining of CNY 400. Local scripts and receipts are under
 strategies remain development experiments. The verified full result
 is 470/715.
 
+### Separate a former value, replacement, and adoption status
+
+On main snapshot `ac9d527`, the compiler received a question and
+canonically rendered messages already visible to the reader. It
+looked for a same-source replacement scoped to the question and
+located the former value, replacement, transition cue, and any
+condition by original character offsets. Each reader retained the
+complete frozen context. The control put the resulting verbatim
+excerpt first. The treatment put the same excerpt first and added
+field labels and copied spans. A proposal or condition remained
+explicitly labeled. A recorded change does not establish the author's
+authority. Both readers and the judge used the same frozen prompts and
+`deepseek-v4-flash-0731`.
+[When Facts Change](https://aclanthology.org/2026.findings-acl.103/)
+
+The sample reused the preceding 32 automatic-selection cases and
+added another 16 knowledge-update cases, six previous misses and ten
+previous successes. On the reused cases the anchor is the reader
+context with the previously selected revision and frozen evidence. On
+the additional cases the anchor is the original frozen evidence. The
+reserved cohort was excluded. Both arms reused the anchor verdict
+when the compiler produced no verified record.
+
+The first compiler required the model to copy one long witness
+containing both values verbatim. It produced four usable records in
+48 cases. The second compiler located each field independently,
+matched through whitespace differences, and rendered the original
+text from verified offsets. It could keep a replacement even when
+the source did not state the previous value. This yielded 19 usable
+records, eleven with an independently located former value. Ten
+were recorded changes, seven were proposals, and two were conditional.
+
+| Compiler and reader input | Correct out of 48 | Cases with a verified record |
+| --- | ---: | ---: |
+| Frozen selective reads | 26 | — |
+| Saved anchor contexts | 25 | — |
+| Long copied witness, original excerpt only | 25 | 4 |
+| Long copied witness, excerpt with version fields | 25 | 4 |
+| Independent source offsets, original excerpt only | 25 | 19 |
+| Independent source offsets, excerpt with version fields | 25 | 19 |
+
+All nineteen active pairs in the second run produced different answer
+text and the same correctness verdict. Eleven were correct. On the
+sixteen additional cases both active arms answered 11 correctly,
+compared with 10 for the frozen evidence. On the 32 reused cases both
+active arms answered 14 correctly, compared with 15 for the saved
+anchor. The matched result leaves the formatting policy as a
+development experiment.
+
+The audits replayed 190 calls, preserved every anchor passage, and
+checked the exact source offsets. Both runs used 577,774 input tokens,
+including 44,544 cache hits, and 64,277 output tokens. Their cost upper
+bound was CNY 2.311815 before cache discounts. The cumulative upper
+cost is CNY 329.683991, with CNY 70.316009 remaining of CNY 400.
+Local scripts and receipts are under
+`bench-results/groupmem-decision-patch-20261207/` and
+`bench-results/groupmem-decision-roles-20261207/`.
+The verified full result is 470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
