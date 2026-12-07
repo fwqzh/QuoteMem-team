@@ -2376,6 +2376,63 @@ previous CNY 312.568973 gives CNY 318.365153 used and CNY 81.634847
 remaining under the CNY 400 project cap. The local evidence and usage
 ledgers are under `bench-results/groupmem-event-identity-20261207/`.
 
+### Independent discussion selection from the same originals
+
+This pilot separates the discovery of relevant originals from the
+reader's use of them. For each question, lexical and dense candidates
+identify up to four discussions. Within a discussion, the index offers
+chronological sources matched to the question, original replies, and
+candidate changes. Both variants can search the same original messages,
+averaging 83.8 messages and 8,969 source tokens per question. One model
+call sees the combined deck in the global arm. The other arm reads
+each discussion separately and interleaves source selections. The
+selector can nominate a direct answer, a later change, a contradiction,
+an explicit open issue, or a required linking fact. Every nomination
+has to supply a contiguous excerpt from an advertised source. Both
+final readers keep all frozen passages and can append at most ten
+canonical originals and 2,000 source tokens.
+[Sufficient Context](https://arxiv.org/abs/2411.06037)
+
+Seed 121044 on main snapshot `d55faec` selected 48 cases, balanced
+within each category between previous successes and misses. The
+reserved 60-case holdout and recent pilot cohorts were excluded. Both
+variants use the frozen answer and judge prompts on
+`deepseek-v4-flash-0731`.
+
+| Question type | Frozen selective reads | Global selection | Independent discussions |
+| --- | ---: | ---: | ---: |
+| Knowledge update | 8/16 | 9/16 | 7/16 |
+| Abstention | 8/16 | 9/16 | 8/16 |
+| Multi-hop | 4/8 | 5/8 | 3/8 |
+| Term ambiguity | 4/8 | 2/8 | 3/8 |
+| All | 24/48 | 25/48 | 21/48 |
+
+The global policy rescued four and regressed three against the frozen
+reader. Independent discussions rescued one and regressed four.
+Comparing the active arms directly, splitting the discussion reads
+rescued three and regressed seven (two-sided exact paired p = 0.344).
+The arms added an average of 646 and 744 source tokens respectively.
+
+A post hoc check used five-word reference phrases that were absent
+from the question and occurred in at most 24 archive messages. Seven
+of the eight previous knowledge-update misses were eligible. Five had
+new matching phrases in the shared candidate decks, and two had
+matches in the frozen evidence. Global selection opened new matches in
+four of the seven cases and answered one of those four correctly.
+Independent discussions opened new matches in two and answered neither
+correctly. Phrase matches measure availability of potential clues, and
+the references were used only in this diagnostic.
+
+The audit replayed 379 calls and verified 625 selections against
+originals. This used 1,464,455 input tokens, including 264,192 cache
+hits, and 177,114 output tokens. The cost upper bound was CNY 5.987391
+before cache discounts. The cumulative upper cost is CNY 324.352544
+of the CNY 400 project budget, with CNY 75.647456 remaining. Local
+receipts and scripts are under
+`bench-results/groupmem-partitioned-evidence-20261207/`.
+Both variants remain development experiments. The verified full score
+is 470/715.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
