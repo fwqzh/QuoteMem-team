@@ -2330,6 +2330,52 @@ upper cost was CNY 312.568973 of the CNY 350 budget. The independent
 60-case cohort remains reserved. The verified full benchmark result is
 470/715.
 
+### Source-grounded event annotations
+
+Seed 120754 selected 60 questions on main snapshot `421d1dc`. It
+excluded the recent lookup and answer-selection cohorts, including the
+reserved 60-question holdout. The experiment pooled 1,236 messages
+from the frozen evidence and additional search results. Extraction saw
+only the source messages and their metadata. It proposed 1,040 event
+records and retained 786 after checking the quoted character ranges,
+subject, actor, and date literals against the originals. Event roles
+distinguish deadlines, plans, and decisions from the time a message
+was posted. The source check establishes provenance for the quoted
+fields. The assigned event type and status are model annotations.
+[Event coreference and event arguments](https://aclanthology.org/Q15-1037/)
+
+Both active arms kept every frozen passage and appended the same 13
+original messages and the same exact excerpts per question. The second
+arm added typed annotations and marked direct replies with an identical
+distinctive event subject in the same discussion. Three questions had
+one or more of those links. Both arms used the frozen answer and judge
+prompts with `deepseek-v4-flash-0731`.
+
+| Question type | Frozen selective reads | Raw additions | Raw additions with event annotations |
+| --- | ---: | ---: | ---: |
+| Temporal | 10/12 | 11/12 | 12/12 |
+| Multi-hop | 11/12 | 11/12 | 11/12 |
+| User implicit | 5/6 | 5/6 | 4/6 |
+| Term ambiguity | 9/12 | 8/12 | 10/12 |
+| Knowledge update | 10/12 | 8/12 | 7/12 |
+| Abstention | 4/6 | 4/6 | 3/6 |
+| All | 49/60 | 47/60 | 47/60 |
+
+The event annotations rescued six questions and regressed six relative
+to the matched raw additions (two-sided exact paired p = 1.000).
+Mean reader evidence grew from 7,950 to 8,349 tokens. This
+category-balanced pilot had a higher frozen score than the full
+benchmark. The event prototype remains a local experiment, and the
+reserved holdout was unused. The verified full score is 470/715.
+
+The offline audit replayed 72 extraction calls, 120 answer calls, and
+87 judge calls. These used 1,185,099 input tokens, including 464,640
+cache hits, and 248,987 output tokens. Across the two stages, the cost
+upper bound before cache discounts was CNY 5.796180. Carrying in the
+previous CNY 312.568973 gives CNY 318.365153 used and CNY 81.634847
+remaining under the CNY 400 project cap. The local evidence and usage
+ledgers are under `bench-results/groupmem-event-identity-20261207/`.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
