@@ -3054,9 +3054,49 @@ All 715 verdicts and every settled request were reconciled.
 The run used 9,025,327 input and 1,221,186 output tokens. The upper
 cost was CNY 38.066655 at the applicable peak rates before discounts.
 The cumulative upper cost is CNY 389.473487. At the later CNY 450
-project cap this leaves CNY 60.526513. The protocol, case results, and usage ledger are
-under `bench-results/groupmem-main-52e2c3d-full-20261208/`.
+project cap this leaves CNY 60.526513. The protocol, case results, and
+usage ledger are under `bench-results/groupmem-main-52e2c3d-full-20261208/`.
 [Model Studio pricing](https://help.aliyun.com/zh/model-studio/model-pricing#deepseek)
+
+### Compare an actual reply parent with an equally sized search result
+
+The pilot selected 36 cases from 240 that met a question-and-source
+rule across four domains. A reply had to enter the first 26
+contextual BM25 candidates after falling outside the first 26
+original BM25 and original hybrid candidates. Its earlier same-channel
+parent had to add a distinctive question term missing from the reply.
+The original reader had seen neither message.
+The sample excluded the reserved 60, the two earlier retrieval
+development cohorts, and the five manually reviewed examples.
+Preparation used no stored answer or verdict to select cases.
+
+Both arms kept the complete fresh-main evidence and appended the
+same original reply with its reply-to ID. One arm added its actual
+parent. The control added a ranked earlier original in
+the same channel. Per-case added evidence differed by at most 24
+tokens. The actual-parent and control arms averaged 216.5 and 218.8
+additional tokens respectively. Both used the frozen DeepSeek
+answerer and judge.
+
+| Question type | Fresh main | Reply with ranked original | Reply with actual parent |
+| --- | ---: | ---: | ---: |
+| Multi-hop | 4/12 | 4/12 | 4/12 |
+| Knowledge update | 6/12 | 7/12 | 7/12 |
+| Term ambiguity | 3/12 | 6/12 | 5/12 |
+| All | 13/36 | 17/36 | 16/36 |
+
+The actual parent added zero correct answers and lost one relative
+to the matched active control (two-sided exact paired p = 1.000).
+Both active arms improved on the archived answers in this selected
+sample. They shared the new reply and the extra reading budget,
+so this trial leaves the reply selection effect for a separate
+matched test. Adding the parent by default remains unsupported.
+
+The audit reconstructed all 36 evidence pairs and replayed 72 answer
+calls and 62 judge calls. Exact duplicate answers reused their existing
+verdicts. The pilot cost at most CNY 2.110350. Total upper cost is
+CNY 391.583837, leaving CNY 58.416163 of CNY 450. Artifacts are under
+`bench-results/groupmem-reply-parent-pair-20261208/`.
 
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
