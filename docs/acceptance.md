@@ -3159,6 +3159,53 @@ verdicts to select among completed answers. The reachable candidates
 still require a selection policy that works from the question and
 the evidence alone. This diagnostic made no API calls.
 
+### Fuse the original messages opened by two independent selections
+
+The offline experiment combined the opened message IDs from the
+two full runs on the same previews. It preserved the first three
+starting passages and packed canonical originals using the fresh
+reader's actual token count as each question's ceiling. Both
+policies used the same union of candidates. One ranked by
+reciprocal rank fusion. The other balanced rank agreement and
+query overlap against similarity to messages already selected.
+[Reciprocal Rank Fusion](https://cormack.uwaterloo.ca/cormack/cormacksigir09-rrf.pdf)
+[Maximal Marginal Relevance](https://www.cs.cmu.edu/afs/cs/Web/People/jgc/publication/MMR_DiversityBased_Reranking_SIGIR_1998.pdf)
+
+Both policies included the same set of opened originals on all
+655 questions outside the reserved cohort. The resulting contexts
+differed in 614 cases. Both averaged 5,438.3 tokens, below the
+fresh reader's 5,618.3 token average on these cases. The audit
+froze all candidate contexts before checking reference phrases.
+
+| Cohort with a searchable reference phrase | Eligible | Earlier run | Fresh run | Fused context | Fused with diversity reranking |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All | 275 | 158 | 159 | 162 | 162 |
+| Previous misses | 98 | 31 | 30 | 32 | 32 |
+| Previous misses outside the development cohort | 70 | 19 | 19 | 20 | 20 |
+
+The two additional prior-miss hits contained source text relevant
+to the questions. One identified what needed stabilizing before
+rework, and one recorded the earlier sign-off constraint. Of the
+98 prior misses, 66 still lacked a visible reference phrase.
+Neither selection had opened any message containing a matching
+rare phrase on those 66 questions. This limits the effect of
+reordering the same selected sources.
+
+A separate diagnostic looked for those missing clues among five
+already computed archive rankings. For the 50 remaining misses
+outside the development cohort, taking the union of the first
+26 results from each route exposed a clue on nine cases. Taking
+the first 240 from each exposed a clue on 26 cases. The strongest
+individual route, token-level late interaction, covered seven and
+nineteen respectively. These are candidate availability counts.
+A matching phrase still needs to be verified in its original
+discussion before it can support the requested answer.
+
+The evidence fusion remains an experimental benchmark component.
+The run made no model API calls. The cumulative upper cost
+remains CNY 396.572201, with CNY 53.427799 remaining. The outputs
+are under `bench-results/groupmem-selection-fusion-20261208/`.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
