@@ -3020,6 +3020,44 @@ made zero model API calls. The upper API cost remains CNY 351.406832
 with CNY 48.593168 of CNY 400 remaining. The verified full benchmark
 result is 470/715.
 
+### Fresh full replay of December 8 main
+
+The replay used a clean `52e2c3d` snapshot and all 715 public questions
+from GroupMemBench `461f00c`. It rebuilt the selective-original-read
+preview lists from the same frozen channel-day and hybrid-span inputs.
+All 715 lists reproduced the historical source IDs, excerpt offsets,
+and token counts. The reply-context index remains an optional experiment.
+Selection, answering, and judging ran anew on every case with
+`deepseek-v4-flash-0731`, using the previous prompts and evidence ceilings.
+
+| Question type | Previous full result | Fresh main replay |
+| --- | ---: | ---: |
+| Temporal | 131/162 | 124/162 |
+| Multi-hop | 125/182 | 131/182 |
+| User implicit | 37/49 | 35/49 |
+| Term ambiguity | 57/106 | 55/106 |
+| Knowledge update | 57/107 | 55/107 |
+| Abstention | 63/109 | 69/109 |
+| All | 470/715 (65.73%) | 469/715 (65.59%) |
+
+Fifty-one previous errors became correct and 52 previous correct
+answers became errors (two-sided exact paired p = 1.000). The
+reader averaged 5,621.5 evidence tokens and opened 9.93 originals
+or reply neighbors per case. The fresh run is 103 correct answers
+short of 80%. The historical full result remains the higher score.
+
+The audit replayed 2,168 model responses, including 23 answer
+retries. It rebuilt the decisions on which originals to open and
+checked 71,574 preview offsets and 7,098 opened original messages.
+All 715 verdicts and every settled request were reconciled.
+
+The run used 9,025,327 input and 1,221,186 output tokens. The upper
+cost was CNY 38.066655 at the applicable peak rates before discounts.
+The cumulative upper cost is CNY 389.473487. At the later CNY 450
+project cap this leaves CNY 60.526513. The protocol, case results, and usage ledger are
+under `bench-results/groupmem-main-52e2c3d-full-20261208/`.
+[Model Studio pricing](https://help.aliyun.com/zh/model-studio/model-pricing#deepseek)
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
