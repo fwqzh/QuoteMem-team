@@ -3206,6 +3206,52 @@ The run made no model API calls. The cumulative upper cost
 remains CNY 396.572201, with CNY 53.427799 remaining. The outputs
 are under `bench-results/groupmem-selection-fusion-20261208/`.
 
+### Read the complete late-interaction candidate bank with DeepSeek
+
+This diagnostic focused on 66 previous misses whose short reference
+phrases remained outside the fused reader context. It used 16 cases
+from development and 50 from the comparison cohort. Each case
+exposed the same 240 canonical messages to `deepseek-v4-flash-0731`
+in one request. The model proposed at most ten new source IDs with
+contiguous quotes. The validator checked membership, previously
+visible sources, and the original message body before opening the
+selected originals. The fixed-rank and DeepSeek readers both had a
+limit of ten originals and 1,200 source tokens.
+
+| Evidence stage | Development (16) | Separate comparison (50) | All (66) |
+| --- | ---: | ---: | ---: |
+| Reference clue in the complete 240-message bank | 8 | 21 | 29 |
+| Raw ranking, first 26 originals | 1 | 7 | 8 |
+| Fixed rank packed under the reader limit | 0 | 4 | 4 |
+| DeepSeek named a matching original | 4 | 6 | 10 |
+| Matching original passed validation and reader packing | 3 | 5 | 8 |
+
+In the 50-case comparison the DeepSeek packet gained three cases
+with literal matches and lost two relative to the fixed rank
+packet (two-sided paired p = 1.000). Of the 21 available clues,
+15 matching originals were left unselected. One more was removed
+when checking the requested quote. Packing retained every
+validated matching original. Manual review found that one new
+date match described a different event. This result measures
+clue coverage and provides insufficient evidence for a paid
+answer replay or a default selection change.
+
+The audit reconstructed all 66 requests and the 508 valid quotes.
+It replayed 69 successful response records and reconciled
+85 requests. A serial retry completed four initially throttled
+cases. One complete evidence array recovered a missing closing
+brace before each quote was checked normally. The two policies
+used the actual frozen bank from this experiment. Rebuilding this
+bank with the smaller query batch moved two matching originals
+inside rank 240 compared with the historical full-batch run. A
+separate reconstruction reproduced both boundary changes.
+
+The experiment cost at most CNY 6.130455 for 1,962,047 input
+tokens and 27,146 output tokens. The cumulative upper cost is
+CNY 402.702656, leaving CNY 47.297344 of CNY 450. The archived
+requests and diagnostics are under
+`bench-results/groupmem-deep-rerank-20261208/`.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
