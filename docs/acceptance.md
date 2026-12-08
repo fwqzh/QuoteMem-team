@@ -3098,6 +3098,67 @@ verdicts. The pilot cost at most CNY 2.110350. Total upper cost is
 CNY 391.583837, leaving CNY 58.416163 of CNY 450. Artifacts are under
 `bench-results/groupmem-reply-parent-pair-20261208/`.
 
+### Compare one contextual reply with one ordinary search result
+
+The follow-up drew a fresh 72-case sample from 227 eligible cases
+using seed 121221. It excluded the parent pilot, the reserved 60,
+and the earlier development and manual-review cases. An eligible
+reply was in the first 26 contextual BM25 hits and outside the first
+26 original BM25 and original hybrid hits. Its earlier reply parent
+contributed a distinctive question term missing from the reply body.
+The reply and its parent were absent from the fresh reader's visible sources.
+Selection used the question and source data before observing answers
+or correctness.
+
+Both arms preserved the fresh main context and appended one original.
+The control used the earliest suitable original among the first 20
+ordinary hybrid hits. The contextual arm used the selected reply.
+Both messages used the same rendering. The added evidence differed
+by at most 18 tokens per pair and averaged 104.1 tokens in the
+control and 100.4 in the contextual arm. The answerer and judge
+remained `deepseek-v4-flash-0731`.
+
+| Question type | Fresh main | Ordinary hybrid hit | Contextual reply |
+| --- | ---: | ---: | ---: |
+| Multi-hop | 18/24 | 14/24 | 14/24 |
+| Knowledge update | 15/24 | 18/24 | 16/24 |
+| Term ambiguity | 13/24 | 13/24 | 14/24 |
+| All | 46/72 | 45/72 | 44/72 |
+
+Relative to the active control, the contextual reply rescued two
+questions and regressed three (two-sided exact paired p = 1.000).
+Relative to fresh main, both active arms regressed on the same
+four multi-hop questions. The test provides insufficient evidence
+to make single-reply supplementation the default.
+
+The audit reconstructed all evidence pairs and replayed 148 answer
+calls, including four retries, and 130 judge calls. The run cost at
+most CNY 4.988364. The cumulative upper cost is CNY 396.572201, with
+CNY 53.427799 remaining under the CNY 450 cap. Records are under
+`bench-results/groupmem-reply-selection-20261208/`.
+
+### Check original-source selection across identical preview lists
+
+An offline comparison excluded the reserved 60 and used the 655
+remaining questions from the two full selective-read runs. The
+first opened source set differed on 525 cases. The source set
+matched but the rendered context differed on 50 cases. The complete
+reader contexts were identical on the remaining 80.
+
+Both runs scored 432/655 on these cases. They disagreed on correctness
+in 94 cases, including 80 with different opened source sets, six with
+the same source set and different context, and eight with identical
+context. In one disagreement the answer text was exactly the same.
+The comparison measures repeatability at each stage. It leaves the
+effect of a specific source change to controlled tests.
+
+Choosing a correct answer retrospectively among the five earlier
+policies covers 508/655. Adding the fresh replay increases this
+retrospective count to 529/655. This calculation uses reference
+verdicts to select among completed answers. The reachable candidates
+still require a selection policy that works from the question and
+the evidence alone. This diagnostic made no API calls.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
