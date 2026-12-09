@@ -4031,6 +4031,27 @@ comparison and leaves its exact Codex tool trace and memory settings
 unspecified.
 [EvoGroup, Table 4, Appendix B, and Table 7](https://arxiv.org/pdf/2611.03868)
 
+The category comparison uses Table 4 and the latest verified local replay.
+The local and published scores use different judges and question sets.
+
+| Question type | QuoteMem-team | Codex | Codex lead, percentage points |
+| --- | ---: | ---: | ---: |
+| Knowledge update | 55/107 (51.40%) | 85.05% | 33.65 |
+| Abstention | 69/109 (63.30%) | 92.81% | 29.51 |
+| User implicit | 35/49 (71.43%) | 81.63% | 10.20 |
+| Multi-hop | 131/182 (71.98%) | 75.27% | 3.29 |
+| Term ambiguity | 55/106 (51.89%) | 54.72% | 2.83 |
+| Temporal | 124/162 (76.54%) | 70.99% | −5.55 |
+
+In the latest replay, all 40 abstention errors lacked an explicit
+missing-evidence signal as detected by `explicitly_missing`. The same
+detector flagged 66 of the 69 correct abstentions. This is a check on the
+form of the answers from a frozen run. To test the relevance of Codex's
+iterative browsing loop, give both harnesses the same originals, question
+roster, DeepSeek deployment, judging prompt, and tool and model budgets.
+Inspect whether a second search disproves a premise or locates a later
+decision, and record both corrected answers and newly introduced errors.
+
 The complete-phase probe tests source breadth independently of running a
 tool loop. Across 655 non-reserved questions, a 128,000-token limit fit the
 first selected phase on every question. Among the 72 historical misses
@@ -4129,6 +4150,64 @@ matching source on three cases. The semantic and rank-fused orders each
 matched two cases each. This check used cached BGE embeddings and made
 no model API calls. Its records are under
 `bench-results/groupmem-tool-hybrid-probe-20261209/`.
+
+A second offline replay kept those 231 search strings fixed. On the same
+eight errors with a searchable phrase missing from the starting evidence,
+the first twelve lexical results reached a matching original on three.
+Enumerating all lexical matches within the requested filters reached five.
+Relaxing the search filters within the same benchmark domain reached six.
+Ranks were saved before matching reference phrases. This separates the
+effect of ranking and search scope on literal source coverage. On two
+cases, the existing query words would still miss the phrase-bearing
+original anywhere in the domain. See `scope-ceiling/audit.json` in the
+same run directory.
+
+### Audit where independent evidence would have to come from
+
+Six frozen full runs produced a historically correct candidate on 580
+of 715 questions, including 74/107 knowledge updates and 88/109
+abstentions. These retrospective totals use the historical verdict to
+choose an answer for each question. On 135 questions all six missed, the
+source audit reconstructed five distinct reader contexts. A rare reference
+phrase appeared somewhere in the original archive on 67 cases. The latest
+context contained it on 13 cases, and the union of all five contexts
+contained it on 14. The remaining 53 include 20 of 27 knowledge-update
+cases and 17 of 19 multi-hop cases with matchable archive phrases. The
+test measures literal clues in fixed evidence. It does not establish
+that the same answer could never be inferred from other wording. The
+record is `bench-results/groupmem-independent-candidate-evidence-20261209/frontier-audit.json`.
+
+### Read original evidence independently before comparing candidates
+
+The trial froze 60 questions whose archived answers differed. It sampled
+by question type without using past correctness to select cases. The
+identical anonymized answer candidates came from six historical runs.
+Both selectors saw the same original passages, averaging 7,364.5 source
+tokens per question. One selector also received notes from a separate
+source reader that had not seen the candidates. The trial checked note
+quotes against the original bodies and kept the latest answer on a tie.
+All distinct selected answers were judged anew with the same pinned
+DeepSeek-V4-Flash deployment and judging prompt.
+
+| Policy | Correct | Improved / regressed vs. freshly judged default |
+| --- | ---: | ---: |
+| Latest archived answer, judged anew | 35/60 | — |
+| Select directly from the original passages | 35/60 | 5 / 5 |
+| Read independently, then select | 35/60 | 4 / 4 |
+| Select an exact match to the independently extracted value | 34/60 | 0 / 1 |
+
+The independent read changed 21 choices relative to direct selection. It
+corrected three answers and regressed three (two-sided exact paired
+p = 1.000), and both selectors scored 7/14 on abstention. The trial
+required four net corrections over direct selection and no net abstention
+loss. It remains an opt-in benchmark prototype.
+
+The initial reservation cap of CNY 14 paused the replay after 49 cases.
+The resume cap of CNY 18 kept the case roster, requests, and prompts
+fixed and reused the original responses. The audit replayed all 368
+model responses. Modeled cost was at most CNY 15.681546, bringing the
+cumulative upper cost to CNY 519.017990 with CNY 30.982010 remaining out
+of CNY 550. See `bench-results/groupmem-independent-candidate-evidence-20261209/paired/`.
 
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
