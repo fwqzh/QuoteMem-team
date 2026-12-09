@@ -111,3 +111,20 @@ class DecisionStatesTest(unittest.TestCase):
             results, _ = states.ingest(json.dumps({"observations": [row]}), {"Msg_1"})
             self.assertEqual(results[0][1], "uncommitted")
             self.assertEqual(states.heads, {})
+
+    def test_history_retains_proposals_without_altering_the_active_value(self):
+        states = DecisionStates(self.archive)
+        rows = [observation("Msg_1", self.m1, "Friday"),
+                observation("Msg_2", self.m2, "Monday", "proposal"),
+                observation("Msg_3", self.m3, "Tuesday", "replace", "Msg_1")]
+        states.ingest(json.dumps({"observations": rows}), self.archive.transcript.by_node)
+        proposal_reply = json.dumps({"observations": rows[1:2]})
+        states.ingest(proposal_reply, self.archive.transcript.by_node)
+        scope = self.archive.membership["Msg_1"]
+        timeline = states.history(scope, "rollout window")
+        self.assertEqual([(row.value, kind) for row, kind in timeline],
+                         [("Friday", "committed"), ("Monday", "proposal"), ("Tuesday", "committed")])
+        cutoff = self.archive.transcript.by_node["Msg_2"].time
+        self.assertEqual(states.history(scope, "rollout window", as_of=cutoff), timeline[:2])
+        self.assertEqual([row.value for row in states.heads.values()], ["Tuesday"])
+        self.assertEqual(states.history(self.archive.membership["Msg_4"], "rollout window"), ())

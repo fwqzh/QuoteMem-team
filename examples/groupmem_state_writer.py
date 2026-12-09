@@ -97,6 +97,18 @@ class DecisionStates:
         self.archive = archive
         self.heads = {}
         self.histories = {}
+        self.proposals = {}
+
+    def history(self, scope, subject, *, as_of=None):
+        """Return separate proposal and admitted-version events for one authorized subject."""
+        key = scope, normalized_label(subject)
+        admitted = ((row, "committed") for row in self.histories.get(key, ()))
+        proposed = ((row, "proposal") for row in self.proposals.get(key, ()))
+        events = (event for event in (*admitted, *proposed)
+                  if as_of is None or event[0].span.message.time <= as_of)
+        return tuple(sorted(events, key=lambda item: (
+            item[0].span.message.time, item[0].span.message.node, item[0].span.start, item[1],
+        )))
 
     def writer_context(self, messages):
         """Expose active same-scope state handles separately from incoming source excerpts."""
@@ -164,6 +176,7 @@ class DecisionStates:
         if not subject_bound and not linked:
             return "subject"
         if row.kind == "proposal":
+            self.proposals.setdefault(key, {}).setdefault(row, None)
             return "proposal"
         if (TENTATIVE.search(quote) or SPECULATIVE.search(quote) or NEGATED_COMMIT.search(quote)
                 or CONDITIONAL.search(quote) or quote.endswith("?")):

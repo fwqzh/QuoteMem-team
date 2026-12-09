@@ -3652,6 +3652,64 @@ logs are under `bench-results/groupmem-discussion-index-20261209/`,
 full evaluation remains 469/715 for the December 8 replay and 470/715
 for the best historical replay.
 
+### Read a scoped timeline with original evidence
+
+The second-stage reader starts with messages opened by the ordinary
+reader and additional anchors from the discussion index. For each
+distinct discussion it scores members and their same-scope immediate
+reply neighbors against the question. It offers at most 24 messages
+and two original excerpts per message. It uses original source offsets,
+authors, dates and discussion scope. A visible earlier parent may be
+marked as a reply target. A separate source cue can mark tentative,
+commitment, or change wording. The cues describe what a message says.
+Established facts and the current value still require supporting
+evidence. [EGMemory reader and evidence chain design](https://arxiv.org/html/2609.23465v2#S3)
+
+The state prototype now retains source-grounded proposals alongside
+admitted versions in its historical read. Proposals have their own
+history entries and do not advance the subject's head. The read can
+apply a timestamp cutoff. Replaying the 16 archived writer windows
+from the numbered preflight retained all 82 admitted proposals and
+four admitted versions. Repeating a window preserved its head and
+history size on those records. This offline replay exercised proposal
+retention, without new extraction calls.
+
+Both selection arms in the answering pilot receive the identical
+offered excerpts. The flat selector receives the rank order, while
+the timeline selector receives chronological discussion groups and
+wording cues. It may return up to six original excerpt IDs. Each
+answerer keeps the ordinary prefix and uses the same cap of 1,200
+additional tokens. Only raw original excerpts and their provenance
+are added to the answerer's evidence. All arms use the same fixed
+answer and judge prompts with `deepseek-v4-flash-0731`. The reader
+allows 8,192 output tokens and retries empty or truncated responses.
+Seed 121802 sampled 72 questions without using earlier verdicts,
+excluding the reserved cohort and the specified earlier diagnostics.
+
+| Paired answer protocol | Correct | Knowledge updates | Abstention |
+| --- | ---: | ---: | ---: |
+| Fresh answer with the ordinary context | 42/72 | 12/20 | 6/16 |
+| New sources from the flat selector | 41/72 | 11/20 | 7/16 |
+| New sources from the timeline selector | 48/72 | 15/20 | 5/16 |
+
+The timeline selector rescued nine and regressed three against the
+fresh ordinary answer (exact paired p = 0.146). Relative to the flat
+selector it rescued ten and regressed three (p = 0.092). The two
+selectors produced different final source packets in 65 cases. The
+offered excerpts displayed a searchable reference phrase for three of
+31 eligible cases. Each selected packet displayed one. The archived
+ordinary context already displayed such a phrase for 27 cases. The
+result supports retesting how the selector chooses evidence from the
+available original messages. The sample score does not estimate
+full-benchmark accuracy directly.
+
+The audit replayed 530 requests and checked both selectors' original
+excerpt offsets. The pilot cost at most CNY 8.230020, bringing the
+cumulative upper bound to CNY 432.981635. CNY 67.018365 remained.
+The pilot passed the registered trigger for independently retesting
+the unchanged strategy on the 60 reserved questions. Local records are
+under `bench-results/groupmem-timeline-reader-20261209/`.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
