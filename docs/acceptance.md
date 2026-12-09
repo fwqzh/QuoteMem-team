@@ -3730,6 +3730,71 @@ are still 469/715 for the most recent full replay and 470/715 for the
 best historical run. The independent run artifacts are under
 `bench-results/groupmem-timeline-reserved-20261209/`.
 
+### Verify which original decision a change refers to
+
+This diagnostic starts with a later message that appears to describe
+a change. It retrieves up to six earlier originals in the same project,
+phase and topic. The revised candidate stage reserves a slot for a direct
+reply parent and includes earlier occurrences of an explicit former value.
+The model selects an earlier source and two short original passages.
+The validator checks canonical source identity and exact offsets. Original
+punctuation in quantities and dates is preserved. The later quotation
+retains the change cue, and the full message is checked for explicit
+proposal wording. A distant predecessor must name the former value
+explicitly. These results are candidate evidence links for review.
+[EGMemory verification and evidence chains](https://arxiv.org/html/2609.23465v2#S3)
+
+The first source-only cohort contained 20 manually reviewed originals
+across four domains, with five designated predecessors. Questions and
+benchmark answers were absent from the source requests and label
+selection. The first ranker offered two of the five designated
+predecessors, and the first validator accepted one matching link and
+twelve links outside those labels. Reserving the reply parent and
+former-value anchors offered all five. With the full-message proposal
+check and the distant-predecessor rule, a replay of the second model
+run accepted four matching links and zero others on those 20 examples.
+These examples informed the revision.
+
+A separate 13-anchor check contained four designated predecessors.
+DeepSeek-V4-Flash selected all four and also nominated links on the
+nine remaining anchors. The validator accepted none of the four
+designated links and accepted one different link. Several of the four
+correct nominations relied on a paraphrase in an older non-parent
+record. These counts use manually chosen original predecessors in a
+small diagnostic cohort. They do not estimate corpus-wide precision.
+The analysis distinguished a particular designated original from
+other messages that may discuss the same plan.
+
+An exploratory second model review checked 31 frozen nominations
+from the two cohorts. It independently checked whether each pair
+referred to the same field, described two distinct values, and
+established the replacement. With exact source restoration, it
+accepted one of four correct nominations in each cohort and accepted
+no incorrect nominations. Rechecking the 31 responses under the
+format-preserving validator reproduced these results. The source
+reader remains a prototype.
+
+The offline benchmark coverage check matched the first 26 ranked
+originals on 51 knowledge-update questions, excluding the reserved
+questions and specified development sets. The original-text change
+signal identified 124 messages in the archive. Among 17 prior errors
+with a matchable phrase absent from the ordinary context, the ordinary
+ranker found a matching original for one and the interleaved change
+ranker found one additional match. Gold phrases were only inspected
+after the candidate rankings were saved. This replay did not generate
+benchmark answers.
+
+All four model runs used the pinned `deepseek-v4-flash-0731`
+version. The three predecessor-selection passes and the second review
+settled 84 calls at an upper cost of CNY 0.266763. The cumulative upper
+bound is CNY 440.220386, with CNY 59.779614 remaining. The local
+protocols, original outputs and audits are under
+`bench-results/groupmem-state-anchors-20261209/`,
+`bench-results/groupmem-state-anchors-revised-20261209/` and
+`bench-results/groupmem-state-anchors-holdout-20261209/`.
+The verified complete GroupMemBench runs remain 469/715 for the latest
+full replay and 470/715 for the strongest verified historical run.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
