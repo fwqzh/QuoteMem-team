@@ -3795,6 +3795,112 @@ protocols, original outputs and audits are under
 The verified complete GroupMemBench runs remain 469/715 for the latest
 full replay and 470/715 for the strongest verified historical run.
 
+### Separate question interpretation from evidence reading
+
+Across the two complete selective-read runs, 194 questions were wrong
+in both, including 44 knowledge updates and 36 abstention questions.
+The existing missing-answer detector classified both answers as
+concrete on 171 of those 194. The exact normalized answer words
+matched on 37 persistent errors. Of 103 changed verdicts, only one
+had identical normalized answer words. Nine of 90 cases with
+identical reader contexts changed verdict, and 94 of 625 cases
+with changed contexts changed verdict. This comparison combines
+selection, reader variation and judge variation. It uses detection
+of explicit missing-answer phrasing as a proxy for concreteness.
+
+The 176 persistent errors outside the reserved cohort were checked
+for rare, searchable reference phrases after freezing the original
+contexts and rankings. Eighty had a match somewhere in the archive.
+Twenty-two matched in the current reader evidence. For 37 further
+cases a phrase appeared in one of the first three predicted episodes
+but was missing from that reader context. Two of the missed phrases
+appeared in the top 26 new dense candidates and four in the
+discussion-lane variant's first 26 across all persistent errors.
+Strictly within the 37 episode-covered cases, the corresponding
+counts were one and three. A phrase match identifies potential
+evidence for part of an answer. It does not establish the requested
+relationship or provide an accuracy estimate.
+
+The paired question-interpretation test sends the original question
+alone to a planner. The plan identifies the requested fact, answer
+type and a nearby relationship that could be confused with it. Scope
+strings must come directly from the question. The plan is tentative
+and does not supply archive facts. Both readers receive exactly the
+same original evidence and use the original answer system prompt.
+The treatment adds the valid interpretation and a short instruction
+to consider evidence for the precise relationship. For example,
+asking someone to find an approver does not name the approver.
+The normal date inference from the original message timestamp
+remains available. If the planner returns no usable interpretation,
+the two requests share the same evidence and instructions.
+
+Seed 121884 selected 80 questions before consulting prior verdicts.
+The sample includes 16 updates, 16 abstention questions, and 12
+from each other type. The previously reserved cohort, the
+72-question timeline cohort, and the 96-question claim-review
+cohort were excluded. All model roles use pinned
+`deepseek-v4-flash-0731`. The fixed judge sees the original question
+and reference answer for scoring.
+
+| Initial paired test | Fresh ordinary reader | With question interpretation |
+| --- | ---: | ---: |
+| All | 54/80 | 58/80 |
+| Knowledge updates | 12/16 | 12/16 |
+| Abstention | 10/16 | 11/16 |
+
+Six answers improved and two regressed (exact paired p = 0.289).
+The planner supplied 65 valid interpretations after retries.
+The audit replayed all 377 requests at a cost upper bound of
+CNY 4.809384. The improvement qualified for a disjoint replication
+under the registered threshold.
+
+A formatting-only replay found 64 valid first attempts. Thirteen
+more could be parsed by dropping an overlong scope field that
+copied a contiguous part of the question. No reader answers were
+generated with this relaxed parser. In a separate no-cost probe using
+the saved plans as query vectors, seven cases had a literal reference
+clue absent from the original reader input and a prior wrong answer.
+At 26 results, scoped dense, scoped interpretation, and scoped
+interpretation with a contrast term each found zero of those seven
+clues. The same source IDs were excluded from all three policies.
+
+A separate depth probe kept the query and source exclusions fixed
+on the 176 persistent errors outside the reserved cohort. Within
+the 61 cases with at least one searchable phrase absent from the
+fresh ordinary evidence, the rankings matched as follows.
+
+| New candidates sent to source selection | Global dense | Dense in the top three episodes | Dense plus lexical in those episodes |
+| --- | ---: | ---: | ---: |
+| First 26 | 2 | 5 | 4 |
+| First 100 | 11 | 15 | 12 |
+| First 240 | 21 | 23 | 25 |
+
+These are offline counts of accessible original evidence. They
+do not measure whether a model can pick the right original from
+the larger list or answer correctly.
+
+The disjoint replication used seed 121920 and sampled ten questions
+per category. It excluded the complete initial 80-question cohort and
+retained the same prompts, parser and frozen evidence. Fifty-three
+questions received valid interpretations. The fresh ordinary reader
+scored **34/60**, and the interpreted reader **35/60**. Five cases
+improved and four regressed (exact paired p = 1.000). The archived
+reader scored 38/60 on the same evidence and questions. Abstention
+moved from 5/10 to 7/10 and knowledge updates moved from 4/10 to 3/10.
+Across the two samples, abstention moved from 15/26 to 18/26, while
+knowledge updates moved from 16/26 to 15/26. These are stratified
+samples and do not supply a full-benchmark estimate. The interpretation uses the original
+question alone and is confined to the experimental reader.
+
+The independent audit replayed 287 requests at an upper cost of
+CNY 4.022292. The two tests together cost at most CNY 8.831676.
+Cumulative cost is at most CNY 449.052062, leaving CNY 50.947938
+under the CNY 500 cap. The full benchmark is 469/715 in the most
+recent full replay and 470/715 in the best historical run. The full
+pair-by-pair audit and the local source diagnostics are under
+`bench-results/groupmem-question-contract-20261209/` and
+`bench-results/groupmem-question-contract-confirmation-20261209/`.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
