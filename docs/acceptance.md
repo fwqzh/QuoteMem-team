@@ -3252,6 +3252,68 @@ CNY 402.702656, leaving CNY 47.297344 of CNY 450. The archived
 requests and diagnostics are under
 `bench-results/groupmem-deep-rerank-20261208/`.
 
+### Follow missing evidence within an opened discussion
+
+`examples.groupmem_scoped_followup` starts from originals opened by the
+December 8 selective reader. It follows up to three reply edges within
+each original discussion and examines nearby messages and occurrences
+of distinctive terms from that original. The ranker emphasizes question
+terms absent from the anchor. The same-pool control ranks by question
+overlap. Both use the original authors, text, timestamps, and discussion
+information from the public archive.
+[T-Mem temporal evidence discovery](https://arxiv.org/html/2610.12874v1#S4)
+
+The offline audit froze both rankings for all 655 questions outside the
+reserved 60 before comparing them with reference phrases. In the 499
+questions outside the recent development cohort, 70 prior misses had a
+matchable reference phrase somewhere in the archive. Sources already
+opened or visible to the reader were excluded from the candidate banks.
+
+| Ranking of new sources | Matching cases in the first 10 | Matching cases in the first 26 |
+| --- | ---: | ---: |
+| Archived dense ranking | 6/70 | 7/70 |
+| Dense interleaved with local question-only ranks | 6/70 | 9/70 |
+| Dense interleaved with source-conditioned ranks | 8/70 | 13/70 |
+
+At rank 26, the source-conditioned mixture gained six matches and lost
+none relative to dense. It gained five and lost one relative to the
+question-only mixture. The six newly matched cases included three
+knowledge-update cases, two multi-hop cases, and one term-ambiguity case.
+All six came from Finance and Technology. This measures candidate source
+availability. This stage made no API calls. Its records are under
+`bench-results/groupmem-scoped-followup-20261208/`.
+
+Seed 121260 selected 48 cases from the 499-case cohort for live paired
+evaluation. The sample includes 12 cases each for knowledge update,
+multi-hop, and term ambiguity, and four per remaining type. Both active
+readers preserved the complete frozen context and packed up to 1,800
+extra tokens from their first 26 results with the same excerpt rule.
+All new answers and verdicts used `deepseek-v4-flash-0731` and the frozen
+prompts. Four cases shared identical reader inputs.
+
+| Reader | Correct out of 48 | Mean extra evidence tokens |
+| --- | ---: | ---: |
+| Frozen selective original reads | 25 | 0 |
+| Dense follow-up | 28 | 1,769 |
+| Dense plus source-conditioned follow-up | 27 | 1,763 |
+
+Source-conditioned follow-up rescued seven and regressed eight relative
+to dense (two-sided exact paired p = 1.000). Seven rescues and five
+regressions were observed against the saved baseline. Of the 16 cases
+with a distinctive reference phrase in the archive, 13 had a match in
+both reader inputs and three had a match in neither. Six verdict changes
+occurred on cases where both inputs already contained a matching phrase.
+Case review found examples of a correct date shortened to a weekday and
+an answer following a differently scoped safety check. The paired scores
+support retaining the route as a benchmark experiment. The verified full
+result remains 470/715.
+
+The audit replayed 177 model responses and reconciled all requests.
+The run cost at most CNY 3.407478, bringing the cumulative upper bound
+to CNY 406.110134. Under the subsequently updated CNY 500 project cap,
+CNY 93.889866 remains. The paired inputs, scores, and audit are under
+`bench-results/groupmem-scoped-followup-20261208/paired/`.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
