@@ -21,6 +21,49 @@ def dense_order(documents, queries, *, depth):
     return np.argsort(-(queries @ documents.T), axis=1, kind="stable")[:, :depth]
 
 
+def fit_query_projection(queries, sources, *, penalty=2.0):
+    """Fit a regularized adjustment from source descriptions to their original-message vectors.
+
+    A separate validation set determines how much of the adjustment to use.
+    Only queries change; stored room vectors keep their original embedding space.
+    """
+    if queries.ndim != 2 or not len(queries) or queries.shape != sources.shape:
+        raise ValueError("Expected paired description and source vectors")
+    if not np.isfinite(penalty) or penalty <= 0:
+        raise ValueError("The ridge penalty must be positive and finite")
+    center = queries.mean(axis=0)
+    centered = queries - center
+    shift = sources - queries
+    offset = shift.mean(axis=0)
+    identity = np.eye(queries.shape[1], dtype=centered.dtype)
+    weights = np.linalg.solve(centered.T @ centered + penalty * identity, centered.T @ (shift - offset))
+    return weights, offset - center @ weights
+
+
+def draft_followups(nodes, documents, questions, drafts, excluded, use_draft, *, depth=26):
+    """Interleave ordinary and draft-assisted searches over the same caller-visible room vectors.
+
+    Inputs are normalized embeddings. A draft is only a search key. Results contain
+    original source IDs and skip the evidence already displayed in that case.
+    """
+    if depth < 0 or len(nodes) != len(documents) or len(set(nodes)) != len(nodes):
+        raise ValueError("Expected distinct source IDs aligned with document vectors and nonnegative depth")
+    if questions.ndim != 2 or questions.shape != drafts.shape or not (
+            len(questions) == len(excluded) == len(use_draft)):
+        raise ValueError("Each question needs a draft vector, exclusion set and routing decision")
+    scan = min(len(nodes), depth + max(map(len, excluded), default=0))
+    ordinary = dense_order(documents, questions, depth=scan)
+    expanded = dense_order(documents, (questions + drafts) / 2, depth=scan)
+    rows = []
+    for before, after, seen, active in zip(ordinary, expanded, excluded, use_draft, strict=True):
+        first = [nodes[i] for i in before if nodes[i] not in seen][:depth]
+        second = [nodes[i] for i in after if nodes[i] not in seen][:depth] if active else first
+        # Both ranked lists use the same visible corpus, giving them equal lengths.
+        merged = dict.fromkeys(node for pair in zip(first, second, strict=True) for node in pair)
+        rows.append({"question": first, "draft_blend": second, "interleaved": list(merged)[:depth]})
+    return rows
+
+
 def export_cached_room(db, cases, existing, *, depth=40, limit=24):
     """Load only current published fixture-room heads and its cached query vectors."""
     vectors = db.execute(

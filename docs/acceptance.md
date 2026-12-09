@@ -3467,6 +3467,104 @@ and `bench-results/groupmem-change-escalation-20261209/paired/`.
 The full-benchmark scores remain 469/715 for the December 8 replay
 and 470/715 for the best prior replay.
 
+### Verify the relationship asserted by a short answer
+
+Seed 121610 drew 96 of 310 eligible short concrete answers uniformly
+from the December 8 replay, excluding the reserved cohort and eight
+examples used in diagnosis. The reviewer received the original question,
+asker, draft, and displayed messages. It could retain the draft, withdraw
+a value attached to another fact or explicitly unresolved, or copy a
+replacement from a verified message. Changes needed a quotation that
+matched its displayed source body after whitespace normalization.
+Changed answers went to the same pinned DeepSeek-V4-Flash judge. Identical
+answers reused their original verdict. No reference or verdict entered
+the reviewer request.
+
+The first reviewer omitted messages whose headers identified the source
+via `msg_node=` and messages with a rendered phase footer. After the
+source resolver was corrected, all 96 inputs gained evidence. Across
+cases, the first run included 4,439 distinct normalized bodies, and
+the corrected run included all 5,444. Both the corrected evidence and
+review decisions were independently replayed.
+
+| Same questions and drafts | Correct |
+| --- | ---: |
+| Original reader | 71/96 |
+| First review with incomplete evidence | 66/96 |
+| Review after restoring all displayed source bodies | 69/96 |
+
+The corrected review retained 91 drafts, withdrew four, and supplied
+one replacement. Two previously correct temporal answers regressed and
+zero errors were rescued (exact paired p = 0.500). Four sampled cases
+were abstention questions and all four remained incorrect. This uniform
+short-answer pilot gives limited evidence about abstention alone.
+The verified full-context reviewer remains experimental.
+
+### Retrieve originals using the first answer as a second query
+
+The reader's previously generated answer supplies an extra search vector.
+The ordinary vector search uses the question. The second search averages
+the normalized question and draft embeddings. Interleaving their ranked
+source IDs preserves ordinary candidates. An explicitly unsupported draft
+uses the ordinary search alone. The second reader sees original messages
+with speaker, time and source identifiers. The draft is absent from its
+prompt. This adapts document-style query expansion to a stored reader
+answer. [HyDE](https://aclanthology.org/2023.acl-long.99/)
+
+Across 655 non-reserved cases, both searches used the same BGE encoder,
+source matrix and exclusions at a cutoff of 26. Source ranks were frozen
+before matching rare reference phrases. Among 70 eligible previous
+misses outside development, interleaving covered 11 references against
+seven for the ordinary search. Requiring the phrase to be absent from
+both the draft and the ordinary evidence left 53 cases. Coverage was
+six against two. These counts are retrieval diagnostics. The benchmark
+ranker reproduced all three ordered lists for every case.
+
+Seed 121639 selected 72 questions, twelve per category, excluding the
+reserved cohort, prior development questions and the 96-case review.
+Each new reader saw the full ordinary prefix and up to 1,800 additional
+tokens of original excerpts. On the same sample the archived reader,
+the new question-only follow-up and the draft-assisted follow-up each
+scored **52/72**. Between the two follow-up arms, three cases improved
+and three regressed (paired p = 1.000). The paired pilot replayed
+257 requests. The coverage increase did not pass the answer-quality
+criterion for expanding the trial.
+
+### Learn a query projection from a team's own records
+
+This offline experiment used the previously verified Healthcare source
+descriptions to learn how to retrieve the original message. It used
+no benchmark questions for training or calibration. In an initial
+hard-negative experiment, exact-source recall at ten on 384 held-out
+descriptions dropped from 252 to 84; the transfer run was skipped.
+A separate ridge regression fit the difference between description and
+source vectors on 2,048 pairs. Two other project channels supplied 384
+validation descriptions and selected a blend weight of 0.5. On 384 new
+descriptions in two held-out channels, exact-source hits improved from
+253 to 277 at ten and from 286 to 310 at 26. The domains and project
+split apply to descriptions, and exact-source hits measure the retrieval
+task. [Domain adaptation with source-derived training pairs](https://aclanthology.org/2022.naacl-main.168/)
+
+The fixed projection then searched 534 non-reserved *benchmark*
+questions in the three other domains. Of 222 with matchable references,
+the ordinary top-26 covered 21, the adapted top-26 covered 24 and their
+interleave covered 24. Among 56 previous misses outside development,
+the corresponding counts were 6, 10 and 7. The predeclared interleave
+criterion required four net additional misses covered and achieved one.
+No paid answer run or production rollout followed this transfer check.
+
+The initial review cost at most CNY 1.434576, the draft-assisted paired
+reader cost CNY 4.544667, and the repaired review cost CNY 1.919748.
+The cumulative upper bound is CNY 417.953231, leaving CNY 82.046769
+under the 500 budget. Full-benchmark scores remain 469/715 for the
+December 8 replay and 470/715 for the best verified historical replay.
+The local evidence, case-level answers and cost audits are under
+`bench-results/groupmem-claim-review-20261209/`,
+`bench-results/groupmem-claim-review-complete-20261209/` and
+`bench-results/groupmem-draft-dense-20261209/`. The offline projection
+audits are under `bench-results/groupmem-source-adaptation-20261209/`
+and `bench-results/groupmem-source-calibrated-20261209/`.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
