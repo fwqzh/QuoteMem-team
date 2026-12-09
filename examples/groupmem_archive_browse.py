@@ -54,10 +54,16 @@ TOOLS = [
     _tool("decision_history", "Find related earlier and later decision sources for a named subject.", ["query"],
           {"query":STRING}),
 ]
+SCOPE_PAGE = _tool(
+    "read_scope_page", "Read a contiguous page of originals in the same room and phase. Start with a visible "
+    "source ID and optional message offset, or continue using an opaque cursor from an earlier page. "
+    "Provide exactly one of anchor and cursor.", [],
+    {"anchor": STRING, "cursor": STRING, "offset": {"type": "integer", "minimum": -64, "maximum": 64}},
+)
 
 
 class BrowseSession:
-    def __init__(self, archive, timeline, initial, count, limits):
+    def __init__(self, archive, timeline, initial, count, limits, *, page_tokens=0):
         self.archive = archive
         self.timeline = timeline
         self.count = count
@@ -70,6 +76,8 @@ class BrowseSession:
         self.lookups = {}
         self.calls = 0
         self.source_tokens = 0
+        self.page_tokens = page_tokens
+        self.scope_pages = {}
 
     def can_browse(self):
         return self.calls < self.limits.calls and self.source_tokens < self.limits.source_tokens
@@ -145,6 +153,46 @@ class BrowseSession:
             messages.append(record.later.span.message)
         return self._results(messages,limit=2600)
 
+    def read_scope_page(self, anchor=None, cursor=None, offset=0):
+        """Page through canonical originals without accepting an arbitrary room or phase."""
+        if (anchor is None) == (cursor is None):
+            raise ValueError("Provide one visible source or an issued page cursor")
+        if type(offset) is not int or not -64 <= offset <= 64 or (cursor is not None and offset):
+            raise ValueError("An offset must be within 64 messages of a visible source")
+        if cursor is not None:
+            if not isinstance(cursor, str) or cursor not in self.scope_pages:
+                raise ValueError("Page cursor is unavailable in this session")
+            messages, offset = self.scope_pages[cursor]
+        else:
+            if not isinstance(anchor, str) or anchor not in self.visible:
+                raise ValueError("A page must start with a visible source")
+            original = self.archive.index.by_node[anchor]
+            phase = self.archive.phase_by_node.get(anchor)
+            messages = tuple(item for item in self.archive.index.by_channel[original.channel]
+                             if self.archive.phase_by_node.get(item.node) == phase)
+            position = next(i for i, item in enumerate(messages) if item.node == anchor)
+            offset = max(0, position + offset)
+
+        budget = min(self.page_tokens, self.limits.source_tokens - self.source_tokens)
+        continuation = f"page-{len(self.scope_pages) + 1}"
+        blocks, displayed = [], []
+        value = "No complete source fits the available page budget."
+        for item in messages[offset:offset + 64]:
+            block = self._render(item)
+            end = offset + len(displayed) + 1
+            footer = f"Next cursor: {continuation}" if end < len(messages) else "End of discussion."
+            trial = "\n\n".join([*blocks, block, footer])
+            if self.count(trial) > budget:
+                break
+            blocks.append(block)
+            displayed.append(item.node)
+            value = trial
+        if displayed and offset + len(displayed) < len(messages):
+            self.scope_pages[continuation] = (messages, offset + len(displayed))
+        self.visible.update(displayed)
+        self.opened.update(displayed)
+        return value
+
     def execute(self, name, content):
         if not self.can_browse():
             return "Source budget exhausted."
@@ -153,6 +201,8 @@ class BrowseSession:
         tools = {"find_phases":self.find_phases,"search_messages":self.search_messages,
                  "open_sources":self.open_sources,"follow_thread":self.follow_thread,
                  "decision_history":self.decision_history}
+        if self.page_tokens:
+            tools["read_scope_page"] = self.read_scope_page
         method = tools.get(name)
         try:
             value = method(**args) if method is not None and args is not None else "Invalid tool request."
@@ -186,10 +236,11 @@ class BrowseSession:
                 "calls":self.calls,"source_tokens":self.source_tokens,"trace":self.trace}
 
 
-def browse(archive, timeline, question, asker, initial, turn, count, *, limits=Limits()):
+def browse(archive, timeline, question, asker, initial, turn, count, *, limits=Limits(), page_tokens=0):
     """Use native tools and return only excerpts a source has authenticated."""
     leading = compact([],initial,lambda passages:count("\n\n".join(passages)),3000)
-    session = BrowseSession(archive,timeline,leading,count,limits)
+    session = BrowseSession(archive,timeline,leading,count,limits,page_tokens=page_tokens)
+    tools = [*TOOLS, SCOPE_PAGE] if page_tokens else TOOLS
     atlas = archive.directory(question,asker,count,1300)
     draft = f"Question: {question}\nAsking user: {asker}\n\nArchive directory:\n{atlas}\n\nInitial evidence:\n" + "\n\n".join(leading)
     history = [{"role":"system","content":INSTRUCTIONS},{"role":"user","content":draft}]
@@ -198,7 +249,7 @@ def browse(archive, timeline, question, asker, initial, turn, count, *, limits=L
         permitted = step<limits.turns and session.can_browse()
         if not permitted:
             history.append({"role":"user","content":FINAL})
-        response = turn(history,TOOLS,permitted,step)
+        response = turn(history,tools,permitted,step)
         actions = response.get("tool_calls") or []
         if not actions or not permitted:
             result = session.report(response.get("content"))

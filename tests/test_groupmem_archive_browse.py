@@ -41,3 +41,49 @@ class ArchiveBrowseTest(unittest.TestCase):
         packed=reader_evidence(initial,result,lambda values:len("\n".join(values)),4000)
         self.assertEqual(packed[:3],initial)
         self.assertIn("Instead, the registry freeze moves to Monday.",packed[3])
+
+    def test_scope_pages_require_a_visible_start_and_keep_the_room_and_phase(self):
+        data = {"Ops": [
+            {"msg_node": "Msg_1", "timestamp": "2026-06-01T11:00:00", "author": "Sam", "role": "Lead",
+             "phase_name": "Deployment", "content": "The registry mentioned a Friday freeze."},
+            {"msg_node": "Msg_2", "timestamp": "2026-06-02T11:00:00", "author": "Pat", "role": "Owner",
+             "phase_name": "Deployment", "content": "The registry freeze moves to Monday."},
+            {"msg_node": "Msg_3", "timestamp": "2026-06-03T11:00:00", "author": "Sam", "role": "Lead",
+             "phase_name": "Support", "content": "Another phase has a different freeze."},
+        ], "Other": [
+            {"msg_node": "Msg_4", "timestamp": "2026-06-02T11:00:00", "author": "Sam", "role": "Lead",
+             "phase_name": "Deployment", "content": "Another room uses a Thursday freeze."},
+        ]}
+        archive = ArchiveCatalog(data)
+        initial = [archive.index.by_node["Msg_2"].render()]
+        session = BrowseSession(archive, DecisionTimeline(data), initial, len, Limits(), page_tokens=175)
+        hidden = session.execute("read_scope_page", '{"anchor":"Msg_4"}')
+        self.assertIn("visible source ID", hidden)
+        first = session.execute("read_scope_page", '{"anchor":"Msg_2","offset":-1}')
+        self.assertIn("Msg_1", first)
+        self.assertNotIn("Msg_2", first)
+        self.assertIn("Next cursor: page-1", first)
+        last = session.execute("read_scope_page", '{"cursor":"page-1"}')
+        self.assertIn("Msg_2", last)
+        self.assertIn("End of discussion.", last)
+        self.assertNotIn("Msg_3", last)
+        self.assertNotIn("Msg_4", last)
+        self.assertIn("visible source ID", session.execute("read_scope_page", '{"cursor":"page-99"}'))
+
+    def test_browse_can_read_and_cite_an_original_from_a_scope_page(self):
+        initial = [self.archive.index.by_node["Msg_1"].render()]
+
+        def turn(history, tools, allow, step):
+            self.assertIn("read_scope_page", [tool["function"]["name"] for tool in tools])
+            if step == 0:
+                return {"role": "assistant", "tool_calls": [{"id": "call_page", "function": {
+                    "name": "read_scope_page", "arguments": '{"anchor":"Msg_1"}',
+                }}]}
+            self.assertIn("Msg_2", history[-1]["content"])
+            return {"role": "assistant", "content": json.dumps({"answer": "Monday", "citations": [
+                {"id": "Msg_2", "quote": "the registry freeze moves to Monday"},
+            ]})}
+
+        result = browse(self.archive, self.timeline, "When is the registry freeze?", "Sam", initial,
+                        turn, len, page_tokens=2500)
+        self.assertEqual(result["quotes"], [{"id": "Msg_2", "quote": "the registry freeze moves to Monday"}])

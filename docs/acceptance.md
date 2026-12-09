@@ -3971,6 +3971,87 @@ retained a matching excerpt. This trial made no model API calls. The
 audit is under `bench-results/groupmem-coverage-sets-20261209/`.
 [Coverage-aware context construction](https://arxiv.org/abs/2610.40314)
 
+### Retrieve an earlier proposal and its actual reply together
+
+The experimental reply index uses same-room, same-phase and same-topic
+originals. A later message must reply to an earlier one from a different
+speaker. The initial index records wording cues, including reservations
+and possible agreement. The source assessment evaluates any claimed adoption.
+The reader can check both messages before relying on a decision. A source
+assessment may use a value present only in the parent if the reply adopts
+it. A replacement must provide distinct old and new values tied to source
+messages and an original reply excerpt. The benchmark uses authorized
+originals as the source of each proposed relation.
+[Zep's valid-time and source-tracking design](https://arxiv.org/abs/2501.13956)
+[LEDGER's distinction between proposed and admitted facts](https://arxiv.org/abs/2611.20927)
+
+The local index found 22,692 cue-bearing pairs across 120,000 public source
+messages. It changed the added evidence for 144 of 655 non-reserved
+questions. Both arms protected the same first two added messages and
+allowed up to ten new originals and 1,400 source tokens. Among 72 old
+misses with a searchable phrase absent from the ordinary evidence, direct
+selection delivered two and paired selection delivered three.
+
+The matched paid comparison sampled 45 cases where the evidence changed,
+including 24 knowledge-update questions. The reader and judge used
+`deepseek-v4-flash-0731`. Fresh direct selection scored **27/45** and
+adding paired originals scored **29/45**. Three previously incorrect
+answers improved and one regressed (exact paired p = 0.625). The separate
+relation assessment received only the original pair and proposed 19
+adoptions in 123 calls. Zero proposals passed source checks, so the
+annotated reader reused every paired-original result. The gain measures
+paired retrieval on this sample. The experiment replayed all 296 model
+calls for at most CNY 3.188124. Cumulative spend through this run was at
+most CNY 459.926726. See `bench-results/groupmem-reply-pairs-20261209/`.
+
+### Compare the Codex archive-reading loop
+
+The reviewed Codex source at commit `189bd94` exposes a shell tool with
+an output-token limit. Its session loop prepares another model request
+when tools or other pending input require a follow-up. This lets the model
+use one tool result to decide what source to read next. The project adds
+an experimental read-only page operation to its existing archive browser.
+The first page requires an already visible anchor and an optional bounded
+offset. Subsequent pages use session-local cursors. Pages stay in the
+anchor's room and phase, show complete original messages, and honor both
+the page limit and the cumulative source budget.
+[Codex session loop](https://github.com/openai/codex/blob/189bd94899bd42bf242e9777ca0d92c3128b896f/codex-rs/core/src/session/turn.rs#L665-L750)
+[Codex shell output limits](https://github.com/openai/codex/blob/189bd94899bd42bf242e9777ca0d92c3128b896f/codex-rs/core/src/tools/handlers/shell_spec.rs#L23-L83)
+
+The EvoGroup paper reports Codex at 76.51% with DeepSeek-V4-Flash on 745
+questions, using GPT-5.6-luna to judge all six categories. It reports mean
+27.59 tool calls, 554,000 aggregate model tokens including cache hits, and
+166.77 seconds per completed question. Our best full score is 470/715
+(65.73%). The latest full run, 469/715, used DeepSeek for selecting,
+answering and judging. Its provider ledger averaged 14,331 combined
+input and output tokens per question across those calls. The difference
+in judge, questions and resource use limits direct attribution to the
+retrieval or memory implementation alone. The paper describes the harness
+comparison and leaves its exact Codex tool trace and memory settings
+unspecified.
+[EvoGroup, Table 4, Appendix B, and Table 7](https://arxiv.org/pdf/2611.03868)
+
+The complete-phase probe tests source breadth independently of running a
+tool loop. Across 655 non-reserved questions, a 128,000-token limit fit the
+first selected phase on every question. Among the 72 historical misses
+with a novel archive phrase, the selected phases contained the phrase
+in 43 cases. The corresponding count at 64,000 tokens was 33. The phase
+and scope order were fixed before inspecting reference phrases. This
+measures source availability. See `bench-results/groupmem-complete-phase-20261209/`.
+
+The real-model comparison used 36 separate questions, six per type, and
+the same frozen starting evidence, DeepSeek reader and judge. Appending
+complete selected phases added 71,410 source tokens per question on
+average. Both arms scored **23/36**. The phase arm gained two answers and
+lost two. Its knowledge-update result rose from 3/6 to 5/6. It lost one
+temporal answer and one user-implicit answer. A serial retry completed
+the four cases initially limited by the provider. The final audit replayed
+all 137 successful responses and reconciled 33 throttled attempts. The
+phase replay cost at most CNY 10.059219. Cumulative modeled cost is at
+most CNY 469.985945, leaving CNY 80.014055 of the CNY 550 cap. The page
+tool has local unit and browse-loop tests. Its answer-quality comparison
+requires a separate model-directed paging run.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
