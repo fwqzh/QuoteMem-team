@@ -58,3 +58,21 @@ def close_selection_object(reply):
     completed = stripped + "}"
     payload = decode(completed)
     return completed if isinstance(payload, dict) and isinstance(payload.get("evidence"), list) else reply
+
+
+def batched_sources(offered, nominate, select, *, batch_size=60, nomination_limit=3):
+    """Give each part of an authorized evidence list its own nomination pass."""
+    if batch_size < 1 or nomination_limit < 1:
+        raise ValueError("Expected positive batch and nomination sizes")
+    ordered = list(offered)
+    nominees = {}
+    for start in range(0, len(ordered), batch_size):
+        block = {node: offered[node] for node in ordered[start:start + batch_size]}
+        checked = nominate(start // batch_size, block)
+        if len(checked) > nomination_limit or not checked.keys() <= block.keys():
+            raise ValueError("Invalid source nominations")
+        nominees.update(checked)
+    finalists = select({node: offered[node] for node in nominees}) if nominees else {}
+    if not finalists.keys() <= nominees.keys():
+        raise ValueError("Final selection must use nominated sources")
+    return nominees, finalists

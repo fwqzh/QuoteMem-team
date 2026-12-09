@@ -3565,6 +3565,93 @@ The local evidence, case-level answers and cost audits are under
 audits are under `bench-results/groupmem-source-adaptation-20261209/`
 and `bench-results/groupmem-source-calibrated-20261209/`.
 
+### Index recurring discussions across time
+
+The experimental discussion index clusters original messages inside each
+project, phase and topic using existing BGE document embeddings. The
+clusters are produced before any question is read. Each original
+belongs to one cluster and remains accessible in chronological order.
+The reader can follow immediate reply edges inside the same scope and
+apply a historical cutoff. Same-scope reply links are used as evidence of
+conversation structure. A semantic cluster does not authorize a change
+to an existing decision. The prototype currently rebuilds its index
+from an authorized archive snapshot. It has no persistent cluster IDs.
+[Hierarchical retrieval in RAPTOR](https://arxiv.org/abs/2401.18059)
+[Versioned evidence in EGMemory](https://arxiv.org/abs/2609.23465)
+
+The four domains supplied 120,000 original messages and 4,150 clusters.
+A 30-message chronological partition of the same project, phase and
+topic boundaries also produced 4,150 groups. Of 89,497 valid
+chronologically ordered same-scope replies, 27,283 linked originals in
+the same semantic cluster and 40,752 shared the same chronological
+group. For the 26,806 replies at least a day after their parents, the
+figures were 6,533 and 124. Both time and direct replies remain useful
+inputs for a state-history reader. The chronology test measures whether
+both endpoints share a group before explicit reply expansion.
+
+The retrieval probe held the limit at 26 new original IDs. The direct
+arm ranked documents with the question vector. The other interleaved
+that ranking with up to five discussion lanes selected by the best and
+mean of up to four highly matched originals. The source resolver
+excluded displayed messages inside windows as well as separately
+opened originals. Both rankings were frozen before checking reference
+phrases.
+
+| Cohort | Number eligible | Direct | Discussion lanes |
+| --- | ---: | ---: | ---: |
+| All non-reserved cases with searchable phrases | 275 | 13 | 22 |
+| Prior misses outside development with searchable phrases | 70 | 5 | 8 |
+| Prior misses outside development with phrases absent from original context | 53 | 2 | 3 |
+
+The final row gained two matches and lost one (paired p = 1.000).
+The index and chronological reader are benchmark prototypes. The
+probe used 655 non-reserved questions and zero model API calls.
+The counts measure source availability.
+
+### Source-style queries and batched evidence selection
+
+The same strict resolver excluded messages already shown in the
+December 8 reader when comparing two additional retrieval methods.
+Within the 244 questions naming a project or phase, 16 previous
+misses outside development had searchable phrases absent from the
+reader context. Ordinary search matched zero. An interleave with a
+scope-filtered ranking matched one. Refining the scope ranking with
+similar outside-scope messages as contrast examples also matched one.
+The method follows the relevance-feedback principle using only
+original discourse and declared scope. [Relevance models](https://doi.org/10.1145/383952.383972)
+
+A separate run asked Flash to produce source-style search queries
+from 193 questions, without answers, previous verdicts or corpus
+passages. The reply supplied three valid variants on 192 questions.
+At cutoff 26, the interleave with source-style search covered two of
+22 previous misses with novel phrases, compared with zero for the
+question-only ranker. These queries serve as retrieval keys. The
+generation audited 197 requests and cost at most CNY 0.166305.
+
+A third run used the previous 66 diagnostic questions, each with the
+same bank of 240 original messages. Four independent Flash passes
+could each nominate up to three originals with exact quotes. The
+final pass inspected the nominated originals and selected a packet
+within the same ten-message and 1,200-token limits used by the earlier
+single pass. Both modes used `deepseek-v4-flash-0731`. In the
+50-case comparison cohort, the bank contained a searchable phrase on
+21 cases. Splitting the bank increased quote-validated nominations
+from five to seven and packed matches from five to six. Across all 66, the packed
+counts were eight and ten. The comparison reused historical archives
+and measures retrieval coverage. It cost at most CNY 6.632079 across
+330 fully replayed requests. The registered criterion for repeating
+answer generation was four more packed matches in the 50-case
+comparison cohort.
+
+These experiments bring the cumulative upper cost to CNY 424.751615,
+leaving CNY 75.248385 of the CNY 500 budget. The local protocols and
+logs are under `bench-results/groupmem-discussion-index-20261209/`,
+`bench-results/groupmem-scope-feedback-20261209/`,
+`bench-results/groupmem-source-queries-20261209/` and
+`bench-results/groupmem-batched-selection-20261209/`. The verified
+full evaluation remains 469/715 for the December 8 replay and 470/715
+for the best historical replay.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
