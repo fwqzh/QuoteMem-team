@@ -3323,6 +3323,64 @@ to CNY 406.110134. Under the subsequently updated CNY 500 project cap,
 CNY 93.889866 remains. The paired inputs, scores, and audit are under
 `bench-results/groupmem-scoped-followup-20261208/paired/`.
 
+### Share scope labels across follow-up evidence
+
+An offline replay compared two packings of the same 26 ranked
+follow-up candidates. Both retained the complete December 8 reader
+prefix and capped additions at 1,800 tokens. The compact arm renders
+an exact excerpt from each candidate before spending remaining tokens
+on adjacent clauses. Repeated channel and phase labels appear once.
+Source ID, speaker, timestamp, and original offsets accompany each
+excerpt. The replay used all 655 questions outside the reserved 60.
+
+| Cases with an archive phrase match | Count | Previous packing with phrase | Shared scope packing with phrase |
+| --- | ---: | ---: | ---: |
+| All eligible cases | 275 | 30 | 31 |
+| Remaining cohort, previous misses | 70 | 8 | 11 |
+| Remaining cohort, previous successes | 129 | 14 | 11 |
+
+The counts cover phrases displayed in the added excerpts. On the 275
+eligible cases, the original packing averaged 18.9 new source IDs and
+1,769.8 added tokens. Shared scope packing averaged 25.4 IDs and 1,687.1
+added tokens. Both traces include exact original offsets or whole
+originals. The offline effect supports an optional compact format.
+The replay generated no new answers or paid requests. Records are under
+`bench-results/groupmem-followup-pack-20261209/`.
+
+### Ground decision updates in a specific prior state
+
+The decision writer prototype tracks a subject within a conversation
+scope. A confirmed change must resolve the current predecessor and
+show either its old value in the new quote or a validated reply path.
+The earlier value stays in the history. A suggestion, conditional
+proposal, or competing assertion stays outside the active state.
+The model may cite a numbered original excerpt. The runtime obtains
+its text and offsets directly from the public message. A later batch
+can receive active-state references for the same scope and use them as
+predecessors. Tests check that these references are unavailable as
+new sources and cannot bind a different scope.
+[EGMemory evidence chains and active state registry](https://arxiv.org/html/2609.23465v2#S3)
+
+On seed 121403, DeepSeek-V4-Flash processed 16 source-only windows
+across four domains, with the same 320 message occurrences in both
+variants. The scorer examined writer records and original evidence.
+No question, reference answer, or benchmark verdict entered the writer.
+
+| Writer interface | Proposed records | Invalid source reference, format, or copied value | Established heads | Verified replacements |
+| --- | ---: | ---: | ---: | ---: |
+| Copy the quote and name the message | 284 | 148 | 1 | 0 |
+| Select a numbered original excerpt | 200 | 5 | 5 | 0 |
+
+These counts describe source validation and rule-based admission. The
+numbered interface resolves quote-copy errors, while resolving the
+correct decision subject and its existing state requires further work.
+The next-batch registry was tested with fixture messages and was outside
+the 16-window comparison. The two probes cost at most CNY 0.583575,
+bringing the cumulative upper bound to CNY 406.693709. CNY 93.306291
+remains under the CNY 500 cap. The live writer receipts and audits are
+under `bench-results/groupmem-state-writer-20261209/` and
+`bench-results/groupmem-state-writer-numbered-20261209/`.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
