@@ -4346,6 +4346,35 @@ The [CoMemBench leaderboard](https://comembench.world/#leaderboard)
 reports verified handoffs and isolation in multi-agent workflows. Its
 official scoring also uses withheld evaluation oracles.
 
+### Run Codex CLI on the same archive tools
+
+Codex CLI `0.174.0-alpha.17` used the pinned `deepseek-v4-flash-0731`
+deployment through the provider's Responses API. The 36 questions used
+the same starting passages, archive directory, source tools, and judge
+as the archived Team browser comparison. Both had a 30-tool-call and
+18,000-source-token limit. The Team browser used Chat Completions.
+
+| Reader | Correct | Valid answer packets |
+|---|---:|---:|
+| QuoteMem-team browser | 22/36 | 36/36 |
+| Codex CLI, strict packet decoding | 17/36 | 23/36 |
+| Codex CLI, exact trailing packet extraction | 22/36 | 34/36 |
+
+The final row is a secondary analysis. It extracts a complete trailing
+JSON packet from 11 existing outputs, preserving the answer and quotes,
+and applies the same source checks and judge. Three answers improve and
+three regress relative to the browser. The two readers expose different
+source sets on 35 questions. Among the three prior misses with a
+matchable clue outside their initial context, both expose a clue on one
+question. This small controlled comparison measures the local Codex
+setup with shared tools and a fixed budget. The public Codex result
+uses a different evaluation protocol.
+
+See `bench-results/groupmem-codex-reference-20261210/` for the audit,
+packet regrade, trace comparison, and exact relay source used in the
+run. The Codex diagnostic, including its endpoint probe, smoke runs,
+and packet regrade, added at most CNY 9.902490.
+
 ### Codex-to-DSH test on two machines
 
 Run the same DFX test with `TEAM_DFX_DSH_SSH_HOST` set to the intended DSH
