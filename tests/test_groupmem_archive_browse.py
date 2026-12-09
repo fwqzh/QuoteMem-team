@@ -87,3 +87,20 @@ class ArchiveBrowseTest(unittest.TestCase):
         result = browse(self.archive, self.timeline, "When is the registry freeze?", "Sam", initial,
                         turn, len, page_tokens=2500)
         self.assertEqual(result["quotes"], [{"id": "Msg_2", "quote": "the registry freeze moves to Monday"}])
+
+    def test_contextual_search_returns_citable_originals_in_one_tool_call(self):
+        def turn(history, tools, allow, step):
+            if step == 0:
+                return {"role": "assistant", "tool_calls": [{"id": "call_search", "function": {
+                    "name": "search_messages", "arguments": '{"query":"registry freeze","phase":"Deployment"}',
+                }}]}
+            self.assertIn("Search match:", history[-1]["content"])
+            self.assertIn("We agreed to freeze the registry on Friday.", history[-1]["content"])
+            return {"role": "assistant", "content": json.dumps({"answer": "Monday", "citations": [
+                {"id": "Msg_2", "quote": "the registry freeze moves to Monday"},
+            ]})}
+
+        result = browse(self.archive, self.timeline, "Which day is the registry freeze?", "Sam", [],
+                        turn, len, context_tokens=2500)
+        self.assertEqual(result["calls"], 1)
+        self.assertEqual(result["quotes"], [{"id": "Msg_2", "quote": "the registry freeze moves to Monday"}])

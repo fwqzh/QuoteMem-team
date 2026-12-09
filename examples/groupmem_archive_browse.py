@@ -7,6 +7,7 @@ from examples.groupmem_bridges import SEARCH_NOISE
 from examples.groupmem_decision_timeline import visible_message_ids
 from examples.groupmem_evidence_inquiry import make_lookup, reader_context
 from examples.groupmem_investigator import compact
+from examples.groupmem_search_context import MatchWindows, match_context
 from examples.groupmem_source_spans import spans
 from quotemem_team.search import terms
 
@@ -63,7 +64,7 @@ SCOPE_PAGE = _tool(
 
 
 class BrowseSession:
-    def __init__(self, archive, timeline, initial, count, limits, *, page_tokens=0):
+    def __init__(self, archive, timeline, initial, count, limits, *, page_tokens=0, context_tokens=0):
         self.archive = archive
         self.timeline = timeline
         self.count = count
@@ -78,6 +79,8 @@ class BrowseSession:
         self.source_tokens = 0
         self.page_tokens = page_tokens
         self.scope_pages = {}
+        self.context_tokens = context_tokens
+        self.match_windows = MatchWindows(archive) if context_tokens > 0 else None
 
     def can_browse(self):
         return self.calls < self.limits.calls and self.source_tokens < self.limits.source_tokens
@@ -123,6 +126,13 @@ class BrowseSession:
             raise ValueError("Unsupported search request")
         already = self.lookups.setdefault(request,set())
         hits = self.archive.search(request,already)
+        if self.match_windows is not None:
+            budget = min(self.context_tokens, self.limits.source_tokens - self.source_tokens)
+            rendered, shown = match_context(hits, self.match_windows, self.opened, self._render, self.count, budget)
+            self.visible.update(shown)
+            self.opened.update(shown)
+            already.update(shown)
+            return rendered or "No matching source rows."
         return self._results(hits,query=request.query,preview=True,limit=1400,seen=already)
 
     def open_sources(self, ids):
@@ -236,11 +246,19 @@ class BrowseSession:
                 "calls":self.calls,"source_tokens":self.source_tokens,"trace":self.trace}
 
 
-def browse(archive, timeline, question, asker, initial, turn, count, *, limits=Limits(), page_tokens=0):
+def browse(archive, timeline, question, asker, initial, turn, count, *, limits=Limits(), page_tokens=0,
+           context_tokens=0):
     """Use native tools and return only excerpts a source has authenticated."""
     leading = compact([],initial,lambda passages:count("\n\n".join(passages)),3000)
-    session = BrowseSession(archive,timeline,leading,count,limits,page_tokens=page_tokens)
+    session = BrowseSession(archive,timeline,leading,count,limits,page_tokens=page_tokens,context_tokens=context_tokens)
     tools = [*TOOLS, SCOPE_PAGE] if page_tokens else TOOLS
+    if context_tokens:
+        tools = [*tools]
+        tools[1] = _tool(
+            "search_messages", "Find original messages with neighboring messages in the same room and phase. "
+            "Use a compact query and optional phase, author, or dates. Recent mode can find a later revision. "
+            "Exact mode locates a literal phrase.", ["query"], TOOLS[1]["function"]["parameters"]["properties"],
+        )
     atlas = archive.directory(question,asker,count,1300)
     draft = f"Question: {question}\nAsking user: {asker}\n\nArchive directory:\n{atlas}\n\nInitial evidence:\n" + "\n\n".join(leading)
     history = [{"role":"system","content":INSTRUCTIONS},{"role":"user","content":draft}]
