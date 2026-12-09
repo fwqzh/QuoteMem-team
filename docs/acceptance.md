@@ -3901,6 +3901,76 @@ pair-by-pair audit and the local source diagnostics are under
 `bench-results/groupmem-question-contract-20261209/` and
 `bench-results/groupmem-question-contract-confirmation-20261209/`.
 
+### Local reranking and fixed-budget evidence selection
+
+The reranking cascade starts with the fixed banks of 240 original messages
+for 66 previously missed questions. It alternates the late-interaction and
+MiniLM orders until it has 48 unique source IDs. A local four-bit
+Qwen3-Reranker-0.6B checkpoint rescores those 48 source messages on Apple
+silicon. The benchmark-only wrapper caches the shared question prefix and
+computes the difference between the two relevance logits. An independent
+check of five inputs reproduced the difference from the full vocabulary
+logits within 0.092 for the cached path. Ranking uses no model API calls.
+[Qwen3-Reranker model card](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B)
+
+All arms pack up to ten original sources and 1,200 source tokens. In the
+50-case comparison cohort, 21 banks contained a searchable new reference
+phrase and 15 still contained one after the shortlist. The metrics below
+count possible evidence. They depend on literal phrase matching after
+ranking, and some matches may refer to unrelated events.
+
+| Ordered view | First 10, out of 50 | First 26, out of 50 | Packed, out of 50 |
+| --- | ---: | ---: | ---: |
+| Late interaction on the shared shortlist | 5 | 7 | 4 |
+| MiniLM on the shared shortlist | 4 | 11 | 4 |
+| Alternating shortlist | 5 | 10 | 5 |
+| Qwen3 on the shared shortlist | 7 | 12 | 9 |
+
+Against MiniLM, Qwen3 added five packed matches and lost none (two-sided
+exact paired p = 0.0625). Across all 66 cases, packed matches were seven
+for MiniLM and twelve for Qwen3. The 3,168 local scores took 312 seconds
+after model loading. Ranked packets and the checks are recorded under
+`bench-results/groupmem-evidence-cascade-20261209/`.
+
+On those 50 historical misses, a matched answer replay used
+`deepseek-v4-flash-0731` as reader and judge. The two readers kept the same
+starting passages and received 1,005 additional tokens on average. MiniLM
+scored **8/50** and Qwen3 scored **11/50**. Qwen3 recovered three cases and
+regressed none (two-sided exact paired p = 0.250). The three rescues were
+different cases from the five newly packed literal matches. The audit
+replayed all 196 requests. The answer run cost at most CNY 4.264398,
+bringing cumulative spend to at most CNY 453.316460. This sample consists
+of old misses and estimates conversion on that group.
+
+An independent confirmation used seed 121990 and 48 different GroupMemBench
+questions, with 24 correct and 24 incorrect in the archived full run. It
+sampled four questions per archived outcome and category, with three for
+implicit questions and five for knowledge updates. Both arms searched the
+same archives, used the same 48 candidates per question, and applied the
+same packing limits. The pinned DeepSeek reader and judge scored both
+MiniLM and Qwen3 **23/48**. Qwen3 rescued five and regressed five relative
+to MiniLM. The archived reader scored 24/48 on these cases. Qwen3 scored
+3/8 on abstention compared with 5/8 for MiniLM. The separately audited
+source packets changed for all 48 questions. Of two cases with searchable
+phrases absent from the base, one phrase reached the 240-message bank and
+none reached the shared shortlist. The evidence is under
+`bench-results/groupmem-evidence-cascade-independent-20261209/`.
+
+The confirmation replayed all 184 requests for at most CNY 3.422142.
+Cumulative spend is at most CNY 456.738602, leaving CNY 93.261398 under
+the updated CNY 550 limit. The reranker remains a benchmark component.
+The full-replay figures above continue to be the available full results.
+
+A separate coverage-based experiment compared source sets with per-source
+ranking. The 193 question-only plans provided up to three archived search
+variants for each question. Both policies saw the same 96 candidates and
+selected up to ten sources under the same 1,200-token budget. Among 22
+past misses with a searchable phrase absent from the archived answer
+context, five candidate lists contained the phrase. Neither policy
+retained a matching excerpt. This trial made no model API calls. The
+audit is under `bench-results/groupmem-coverage-sets-20261209/`.
+[Coverage-aware context construction](https://arxiv.org/abs/2610.40314)
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
