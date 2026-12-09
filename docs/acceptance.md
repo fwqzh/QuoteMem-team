@@ -3308,6 +3308,15 @@ an answer following a differently scoped safety check. The paired scores
 support retaining the route as a benchmark experiment. The verified full
 result remains 470/715.
 
+An offline replay applied the exact paid-reader packing to the 70
+eligible misses. The dense and source-conditioned arms supplied an
+excerpt with a reference phrase in five and eight cases, respectively.
+All five dense matches were retained. Of the six cases with a novel
+matching candidate in the source-conditioned mixture, four retained
+the source after packing and three displayed the matching phrase.
+This check isolates losses from the token limit and excerpt selection.
+It generated no new answers or paid requests.
+
 The audit replayed 177 model responses and reconciled all requests.
 The run cost at most CNY 3.407478, bringing the cumulative upper bound
 to CNY 406.110134. Under the subsequently updated CNY 500 project cap,
