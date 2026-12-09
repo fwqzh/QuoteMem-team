@@ -3710,6 +3710,26 @@ The pilot passed the registered trigger for independently retesting
 the unchanged strategy on the 60 reserved questions. Local records are
 under `bench-results/groupmem-timeline-reader-20261209/`.
 
+The independent replay used the same selection and reading code on
+the reserved 60 questions, ten per category. All frozen source prompts
+and answer and judge calls were replayed. The ordinary reader scored
+40/60, the flat selector 41/60, and the timeline selector 37/60.
+The timeline rescued three and regressed six against the fresh ordinary
+reader (exact paired p = 0.508). Against the flat selector, it rescued
+two and regressed six (p = 0.289). Both the ordinary and timeline
+readers scored 3/10 for knowledge updates. Abstention went from 6/10
+to 5/10, multi-hop from 9/10 to 8/10, and temporal from 9/10 to 8/10.
+The independent replay failed to reproduce the first sample's
+improvement. The chronological selection route remains experimental.
+
+The reserved run audited 439 requests and cost at most CNY 6.971988.
+Across this pilot and the independent replay, modeled cost was
+CNY 15.202008. The cumulative upper bound is CNY 439.953623, with
+CNY 60.046377 remaining under the CNY 500 cap. Full benchmark results
+are still 469/715 for the most recent full replay and 470/715 for the
+best historical run. The independent run artifacts are under
+`bench-results/groupmem-timeline-reserved-20261209/`.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
