@@ -91,3 +91,23 @@ class DecisionStatesTest(unittest.TestCase):
         results, rejected = states.ingest_numbered(json.dumps({"observations": [new, invalid]}), incoming, priors=old)
         self.assertEqual([verdict for _, verdict in results], ["committed"])
         self.assertEqual(rejected, 1)
+
+    def test_future_heads_are_hidden_from_a_historical_batch(self):
+        states = DecisionStates(self.archive)
+        later = observation("Msg_5", self.m5, "Monday")
+        results, _ = states.ingest(json.dumps({"observations": [later]}), {"Msg_5"})
+        self.assertEqual(results[0][1], "committed")
+        early = self.archive.transcript.by_node["Msg_1"]
+        text, _, priors = states.writer_context([early])
+        self.assertEqual(priors, {})
+        self.assertNotIn("Monday", text)
+
+    def test_a_decision_request_does_not_settle_either_option(self):
+        for message in ("Decision: keep the rollout window or shift to Monday.",
+                        "Please deliver the rollout window decision by Thursday."):
+            source_archive = EpisodeIndex({"release": [source("Msg_1", 1, message)]}, declared=True)
+            states = DecisionStates(source_archive)
+            row = observation("Msg_1", message, "rollout window")
+            results, _ = states.ingest(json.dumps({"observations": [row]}), {"Msg_1"})
+            self.assertEqual(results[0][1], "uncommitted")
+            self.assertEqual(states.heads, {})

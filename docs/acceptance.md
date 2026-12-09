@@ -3381,6 +3381,92 @@ remains under the CNY 500 cap. The live writer receipts and audits are
 under `bench-results/groupmem-state-writer-20261209/` and
 `bench-results/groupmem-state-writer-numbered-20261209/`.
 
+### Read the reason for a changed plan
+
+A participant can explain why a plan needs to change before anyone
+approves it. The change-brief index keeps that participant's whole
+message, including any reservation, with the speaker, time, and
+conversation scope. It indexes a reason together with a change cue,
+then ranks matching originals by subject overlap, discussion and
+dense retrieval rank. The ordinary state writer still requires
+evidence of a settled choice. A request for a decision cannot settle
+the choice, and a historical ingestion batch cannot see active heads
+dated later than its first message in the same scope.
+
+Replaying the 200 previously saved numbered writer proposals admitted
+four initial states, down from five. The excluded record asked someone
+to deliver an approve/hold decision by Thursday. Both versions admitted
+zero replacements. On the separate 16 previously hand-reviewed decision
+witnesses, a source-only search indexed ten and placed eight in the top
+three. Those diagnostic witnesses informed the design and were excluded
+from both answer comparisons below.
+
+The first paired DeepSeek-V4-Flash pilot used 32 update questions and
+three from each other category. The ordinary reader received the exact
+December 8 evidence and answered afresh. The experimental reader
+received up to three complete change messages when at least two qualified
+within 2,200 tokens. It reused the ordinary read in nine cases. Both
+readers used the same prompts, pinned model and judge. The source selector
+had no access to the question category, gold answer, or prior verdict.
+
+| December 9 broad routing | Ordinary read | Change messages |
+| --- | ---: | ---: |
+| Knowledge updates | 17/32 | 16/32 |
+| Other sampled questions | 11/15 | 6/15 |
+| All sampled questions | 28/47 | 22/47 |
+
+Seven questions improved and thirteen regressed (exact paired p = 0.263).
+All three sampled temporal questions regressed. Five of the seven update
+regressions included a short reader reply explicitly declining to give
+a definite answer. This motivated testing a narrower plan-question
+route with a return to the ordinary evidence when the short read reports
+insufficient support. The broad route stays outside the default reader.
+The first pilot audited 171 calls and cost at most CNY 1.898058.
+
+The second pilot excluded all 47 questions from the first, the 16
+manual witnesses and the reserved 60. It took all 42 remaining questions
+matching a current-plan intent, without sampling by verdict or category.
+Questions asking for a date, person or quantity bypassed the short read.
+An explicit statement of insufficient support sent the reader back to the
+ordinary context. Both arms reused the same answer and judge verdict
+whenever they returned identical text. The short route had enough
+sources for 36 cases and returned to the ordinary context on nine of
+those. Neither reference answers nor judge decisions entered routing.
+
+| December 9 plan questions with fallback | Ordinary read | Short read with fallback |
+| --- | ---: | ---: |
+| Knowledge updates | 21/40 | 19/40 |
+| Other plan questions | 1/2 | 0/2 |
+| All eligible questions in the second pilot | 22/42 | 19/42 |
+
+Three questions improved and six regressed (exact paired p = 0.508).
+This missed the predeclared expansion criterion. Neither short reader
+is enabled by default. Under the December 8 baseline, the narrower
+intent matched 89 of 655 non-reserved questions and included 43 prior
+misses. Even rescuing all 43 would leave substantial work in other
+parts of the benchmark.
+
+In a separate offline check, 37 non-reserved abstention questions
+had a negative baseline verdict. Of these, 23 contained a concrete
+short answer of at most twelve words under the stated opening-phrase
+filter. Twelve of those answers appeared verbatim after token
+normalization in displayed message bodies, excluding timestamps and
+speaker headings. For example, “Risk” appeared in discussion of who
+should name a fallback approver, and the question requested the name
+of the primary approver. This distinction motivates testing whether
+the source establishes the requested relationship. The counts measure
+literal occurrence and do not assign a failure cause to all 37 cases.
+[Measuring Attribution in Natural Language Generation Models](https://arxiv.org/abs/2112.12870)
+
+The follow-up replay audited 156 calls and cost at most CNY 1.462473.
+The two pilots together cost at most CNY 3.360531, bringing the
+project upper bound to CNY 410.054240 with CNY 89.945760 remaining
+under the CNY 500 cap. Protocols, both readers' answers, costs and
+audits are in `bench-results/groupmem-change-briefs-20261209/paired/`
+and `bench-results/groupmem-change-escalation-20261209/paired/`.
+The full-benchmark scores remain 469/715 for the December 8 replay
+and 470/715 for the best prior replay.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
