@@ -4209,6 +4209,58 @@ model responses. Modeled cost was at most CNY 15.681546, bringing the
 cumulative upper cost to CNY 519.017990 with CNY 30.982010 remaining out
 of CNY 550. See `bench-results/groupmem-independent-candidate-evidence-20261209/paired/`.
 
+### Use corpus scope statistics to plan follow-up searches
+
+The scope survey groups lexical matches by their recorded phase and
+channel. It reports matching question terms and frequently co-occurring
+archive terms from each group. It operates on the supplied archive and
+adds counts and vocabulary to the search planner input. Source contents
+still reach the reader through the existing catalog searches. Each new
+reader input keeps its entire frozen evidence prefix. Both arms can issue
+four searches and add up to twelve originals and 2,200 source tokens.
+[Interleaving retrieval with multi-step reasoning](https://aclanthology.org/2023.acl-long.557/)
+
+Seed 122519 selected 54 cases by question type before using any prior
+verdicts. It excluded the reserved cohort and six specified recent
+cohorts. Both arms used pinned `deepseek-v4-flash-0731` and the same
+planner, answerer, and evaluator prompts. The treatment appended only
+the scope survey to the planner input.
+
+| Policy | All | Knowledge update | Abstention | Multi-hop |
+| --- | ---: | ---: | ---: | ---: |
+| Frozen selective reads | 39/54 | 6/12 | 10/12 | 10/12 |
+| Archive directory | 37/54 | 6/12 | 9/12 | 11/12 |
+| Archive directory and scope survey | 33/54 | 6/12 | 8/12 | 10/12 |
+
+The survey changed the set of added originals on 50 cases. It corrected
+one verdict and regressed five relative to the directory arm (exact paired
+p = 0.219). Both arms missed all nine novel reference-phrase clues on
+previously incorrect cases. The controls averaged 1,206.8 added source
+tokens against 1,307.6 with the survey. The cohort required five net
+gains with no net abstention loss. In one abstention regression, the
+reader selected a person mentioned in the common evidence as responsible
+for pulling interval data. A separate message said that Ops still had to
+name the CMMS owner. The survey had changed the evidence but had not
+introduced the selected name. The route remains a benchmark prototype.
+
+The audit reconstructed all 309 model responses. The modeled cost
+ceiling was CNY 6.180222, for a cumulative ceiling of CNY 525.198212
+and CNY 24.801788 remaining out of CNY 550. The 54 case records, prompts,
+and audit are under `bench-results/groupmem-scope-survey-20261210/paired/`.
+
+A separate offline comparison used 655 questions and excluded the
+reserved cohort. It tested searching short verbatim phrases from the
+question separately, then interleaving their results. Already opened
+source IDs were excluded and ranks were frozen before reference matching.
+Among 72 prior errors with a matching archive phrase missing from the
+frozen context, standard BM25 exposed three matching originals in the
+first 26 candidates. Phrase-first and interleaved ranking each reached
+six. At 100 candidates the counts were 6, 10, and 9, respectively. At 240
+they were 11, 15, and 15. In the first 26, multi-hop matches rose from
+2/21 to 5/21 and update matches moved from 1/26 to 0/26. These are counts
+of literal clue availability. This replay made no API calls. See
+`bench-results/groupmem-scope-survey-20261210/phrase-probe/`.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
