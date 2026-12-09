@@ -3058,6 +3058,69 @@ project cap this leaves CNY 60.526513. The protocol, case results, and
 usage ledger are under `bench-results/groupmem-main-52e2c3d-full-20261208/`.
 [Model Studio pricing](https://help.aliyun.com/zh/model-studio/model-pricing#deepseek)
 
+### Full replay with question interpretation
+
+The December 10 candidate at `facf7c7` starts from main `64f7889`. It
+keeps the selective original reader and lets a separate call identify
+what the question asks for before the reader answers. The interpretation
+sees only the question. When its output passes validation, the reader
+receives the note and the original evidence in its existing order. This
+was the strongest candidate before the full run because the two
+disjoint paired pilots improved from 88/140 to 93/140 with fixed
+evidence.
+
+The full run fixed the 715 public questions at GroupMemBench `461f00c`
+and used `deepseek-v4-flash-0731` for interpretation, source selection,
+answering, and judging. The preview lists matched the historical input
+on all 715 questions. All source choices, answers, and verdicts were
+generated anew. The answer step kept its 8,192-token output limit and
+retried empty or truncated answers.
+
+| Question type | Best archived full run | Fresh December 8 replay | December 10 candidate |
+| --- | ---: | ---: | ---: |
+| Temporal | 131/162 | 124/162 | 132/162 |
+| Multi-hop | 125/182 | 131/182 | 126/182 |
+| User implicit | 37/49 | 35/49 | 35/49 |
+| Term ambiguity | 57/106 | 55/106 | 51/106 |
+| Knowledge update | 57/107 | 55/107 | 44/107 |
+| Abstention | 63/109 | 69/109 | 73/109 |
+| All | 470/715 (65.73%) | 469/715 (65.59%) | 461/715 (64.48%) |
+
+Against the best archived result, 52 answers improved and 61 regressed
+(two-sided exact paired p = 0.452). Against the fresh baseline, 50
+improved and 58 regressed (p = 0.501). On the 575 questions outside the
+two interpretation pilots, the candidate scored 369/575, versus
+373/575 and 377/575 for the two baselines. Source selection ran
+independently, so these comparisons measure the complete candidate.
+The candidate remains an experiment. The selective original reader
+retains the best recorded full score.
+
+The candidate produced 603 valid interpretation notes. The offline
+audit reconstructed 3,040 model replies, including 41 answer retries,
+and verified 71,574 preview offsets, 7,074 opened originals, all
+715 verdicts, and every request in the cost ledger.
+
+The run cost at most CNY 21.664386 according to the token ledger. The reconciled
+project upper cost was CNY 561.656000, leaving CNY 38.344000 of the
+CNY 600 cap. The frozen full-run budget also reserves the maximum cost
+of the concurrent Codex diagnostic. The reconciliation uses the
+diagnostic's settled ledger.
+
+The full-run protocol, per-case answers, request receipts, and cost
+ledger live under `bench-results/groupmem-best-full-20261210/`. The
+runner expects the local benchmark assets from the December 8 full
+replay, including its preview lists, tokenizer, source data, and judge
+prompts. It verifies the pinned commit and input hashes. From
+`facf7c7`, the saved run can be replayed without a credential.
+
+```sh
+python -m examples.groupmem_best_full \
+  --assets bench-results \
+  --output bench-results/groupmem-best-full-20261210 \
+  --budget-ledger bench-results/groupmem-best-full-20261210/budget-reservation.json \
+  --audit
+```
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
