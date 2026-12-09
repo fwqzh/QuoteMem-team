@@ -4261,6 +4261,82 @@ they were 11, 15, and 15. In the first 26, multi-hop matches rose from
 of literal clue availability. This replay made no API calls. See
 `bench-results/groupmem-scope-survey-20261210/phrase-probe/`.
 
+### Distinguish an open ownership request from a named holder
+
+The prototype indexes clause-level ownership statements and explicit
+requests to name a holder. Each entry carries exact original offsets
+and its author, time, channel, and episode. A nearby named person and a
+request to fill a different role stay separate even when they occur in
+one original message. A direct response can be linked mechanically if
+it is later, in the same episode, and names a holder for the same
+normalized field. This preserves the original source history while
+making the requested field available before the answer reader runs.
+[Evidence-Grounded Memory](https://arxiv.org/abs/2609.23465)
+[Zep temporal knowledge graph](https://arxiv.org/abs/2501.13956)
+
+The source-only index scanned 120,000 originals across four domains and
+produced 4,606 candidate ownership observations, including 1,124 open
+requests. Of those requests, 582 had a later direct reply in the same
+episode. A lexical holder statement appeared in a direct reply for 48
+requests, and only one used the same normalized field. Searching all
+later messages in the same episode for up to seven days found only
+eight requests with an exact field match, including one with at least
+two distinguishing terms after omitting role words. These counts
+measure candidate coverage. A random source inspection found mistakes,
+including a descriptive phrase parsed as a holder. The index keeps
+these observations outside the authority store.
+
+The paired question trial used all 42 triggered cases outside the
+reserved set and the two most recent specified cohorts. Both new arms
+received the same complete frozen prefix and added exact clauses from
+the index. The treatment also showed the candidate field and holder or
+open-request status. No selected case had a mechanically linked response.
+The answerer and judge used pinned `deepseek-v4-flash-0731`.
+
+| Policy | All | Abstention | Knowledge update |
+| --- | ---: | ---: | ---: |
+| Frozen selective reads | 23/42 | 7/18 | 1/1 |
+| Same original clauses without ownership labels | 23/42 | 6/18 | 1/1 |
+| Same original clauses with ownership labels | 24/42 | 9/18 | 1/1 |
+
+Ownership labels corrected five and regressed four relative to the
+matched control (exact paired p = 1.000). For abstention, the same
+comparison corrected five and regressed two. The experiment required
+five net gains with no net abstention loss and remains a benchmark
+prototype. The audit reconstructed all 163 model responses at an upper
+cost of CNY 3.616203, bringing cumulative upper cost to CNY 528.814415.
+Under the subsequently revised CNY 600 limit, CNY 71.185585 remained.
+See `bench-results/groupmem-assignment-evidence-20261210/`.
+
+### Check a direct reply for an explicit ownership resolution
+
+The ingestion replay grouped every indexed ownership request with its
+available direct replies within seven days in the same episode. The
+model received 580 groups in 86 batches. It saw only original messages
+and the extracted field, without benchmark questions or judgments. Its
+output had to cite a numbered reply from the same group and copy a holder
+from that exact clause. Source validation retained 228 candidates.
+
+Several candidates named the person responsible for finding an owner,
+or came from a reply that covered only part of a compound request. A
+post-run check required an explicit assignment clause, the same named
+holder, and all distinguishing terms of the requested field in that
+clause. Three of the 228 candidates passed. The check also excluded
+paraphrases, such as a source saying “security config checks” when the
+request said “security configuration checks.” The three records remain
+source-backed candidates outside the authority store.
+
+An offline retrieval replay used the 228 source-validated candidates on
+655 questions outside the reserved cohort. It offered candidates on 24
+questions, including 13 earlier errors. One of those errors had an
+archive phrase missing from its frozen evidence. None of the offered
+replies supplied that phrase. This measured literal clue availability
+without new answer generation. The ingestion audit replayed 86 model
+responses at an upper cost of CNY 1.274709. Together with the 42-question
+trial, this turn incurred at most CNY 4.890912. The cumulative upper cost
+is CNY 530.089124 with CNY 69.910876 remaining under the CNY 600 limit.
+See `bench-results/groupmem-assignment-replies-20261210/`.
+
 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) covers longer
 cross-session recall, conflicting updates, and abstention.
 [MemoryAgentBench](https://github.com/HUST-AI-HYZ/MemoryAgentBench) covers
