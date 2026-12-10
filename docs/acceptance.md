@@ -3587,6 +3587,56 @@ The per-domain manifests and sealed reader packets are under
 `bench-results/groupmem-bge-segments-20261210/`.
 The continuation policy remains experimental.
 
+### Compare candidate depth and reader coverage
+
+The offline replay preserves all evidence from the 475/715 run and
+adds up to ten previously unseen originals and 1,600 tokens. The
+narrow and wide arms fuse BGE and distinct-term BM25 rankings over
+the first 26 and 240 complete BGE candidates, respectively. The
+coverage arm starts from the same wide ranking and discounts
+question terms already covered by the preserved evidence and
+accepted additions. A message consumes coverage only when it fits.
+Reference phrases are checked after all packets are sealed.
+[Explicit query aspect coverage](https://terrierteam.dcs.gla.ac.uk/publications/santos2012irj.pdf)
+
+| Added evidence policy | Literal matches over all 715 | Matches on prior misses with a new searchable clue | Mean added tokens |
+| --- | ---: | ---: | ---: |
+| First 26 original BGE candidates | 5 | 1/68 | 1,178.7 |
+| Sparse and dense fusion over 26 | 7 | 1/68 | 1,201.4 |
+| Sparse and dense fusion over 240 | 6 | 1/68 | 1,189.3 |
+| Wide fusion with coverage | 6 | 1/68 | 1,190.0 |
+
+Twenty-three of the 68 prior misses had a searchable reference
+phrase in the 240-source bank. Every policy delivered the same one
+of those clues. The audit verifies the presence of a literal phrase
+in a delivered source and leaves answer accuracy unmeasured.
+This replay made no hosted model calls.
+
+A separate retrospective check ran the pinned MiniLM model on the
+23 misses with a match inside the wide bank. The narrow packet
+delivered a reference phrase on 2/23 and the wide packet on 7/23.
+The wide packet gained six and lost one (two-sided exact paired
+p = 0.125). Coverage-based selection also delivered matches on
+7/23. At a shortlist of 80, plain BGE retained the matching source
+for four of the seven wide MiniLM hits, and sparse fusion retained
+three. These checks use prior misses with known searchable phrases.
+Several matches supply only part of the needed evidence.
+
+For the pinned DeepSeek tokenizer, the packer caches token counts
+between the isolated numeric passage labels. It uses the original
+counter when the tokenizer archive changes. The audit used the
+original counter to check the token budget and reconstructed all
+2,860 packets. Four-domain timing on the same sampled 32 questions
+produced identical selected messages, packet hashes, and token
+counts for both counters. The four-arm packing loop took 34.05
+seconds with whole-context counting and 0.97 seconds with cached
+counting. The timing covers only local evidence packing.
+
+Run `examples.groupmem_reader_coverage_trial pack` and then
+`audit` with `--reranker sparse`, the continuation ranking directory,
+and the same benchmark inputs. Records are under
+`bench-results/groupmem-reader-sparse-20261210/`.
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
