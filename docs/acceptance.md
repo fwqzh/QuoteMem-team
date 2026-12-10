@@ -3572,6 +3572,47 @@ The sealed contexts, per-case answers, evidence-funnel report and
 usage ledger live under `bench-results/groupmem-evidence-budget-20261210/`.
 The verified full result remains 475/715.
 
+### Frontload original decision clauses from one discussion
+
+The reader builds a query-local view from sources already displayed
+to the ordinary reader. It uses the channel, phase and topic to group
+exact original clauses and selects one discussion with a clear lead.
+Cards distinguish the wording of an open request, proposal, change
+or commitment. An earlier clause is marked as revised only when an
+explicit replacement is present in a later displayed reply in the
+same discussion, with shared subject terms. The stored originals and
+their authority are independent of these read-time labels.
+[CoMMA read-time control](https://aclanthology.org/2026.aacl-long.88/)
+
+The offline audit checked all 715 questions over the frozen MiniLM
+evidence, including the previously sealed semantic additions where
+available. The scope route activated on 389 questions. Cards alone
+kept a searchable phrase for 44 of the 82 active cases that had a
+phrase in the ordinary context. This result motivated using the
+cards as a reading aid above the full original context.
+
+The paired test used fresh `deepseek-v4-flash-0731` answers and
+verdicts. Both readers received the same full evidence, and the
+experimental reader also received a mean of 867.5 tokens of
+scoped cards at the front. The fixed sample scored 9/12 in both
+arms, with one gain and one regression. Of the six previously
+inspected cases with a directly supporting excerpt, the route
+activated on two. Their scores were 0/2 and 1/2. In the rescued
+case, the reader gave the requested post-retry ordering update
+instead of describing the broader ordering policy.
+
+Only two of the 389 offline packets carried an explicit revision
+annotation and neither appeared in the paid comparison. The paired
+trial measures scoped evidence placement rather than the effect of
+reliable supersession inference. It supports keeping the card
+reader experimental. The 54 requests succeeded and replayed from
+their receipts. The peak-price upper cost was CNY 1.221684, taking
+the project to CNY 649.696868 and leaving CNY 0.303132 under the
+CNY 650 cap. The papers, cards, per-question answers, and audit
+are recorded locally in
+`bench-results/groupmem-scoped-reader-frontloaded-20261210/`.
+The verified full benchmark score remains 475/715.
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
