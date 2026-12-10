@@ -4780,6 +4780,51 @@ python -m examples.groupmem_revision_documents_trial audit \
 Omit `--discourse` and use the strict output directory to reproduce
 the heading-only comparison.
 
+### Compare listwise reranking at a fixed candidate budget
+
+The local experiment uses the publisher's Jina reranker v3 MLX port.
+It presents 48 candidate originals from the event and dense banks and
+includes the revision bank whenever the question asks about a current
+or updated plan. The prior interleaves the banks to reserve candidates
+for each route, then puts them in reciprocal-rank order. The model
+scores exactly the same candidates in prior and reversed order. The
+two model rankings can be fused with each other or with the starting
+prior. No generated answer enters reranking. The reader packet keeps
+all frozen passages and uses the same ten-original, 1,600-token
+supplement budget. Jina is used only as an offline research comparator.
+[Publisher's model and license](https://huggingface.co/jinaai/jina-reranker-v3-mlx/tree/1d19fe38ae4e6658221479747c1152d6136dd6ab)
+[Listwise reranking paper](https://arxiv.org/abs/2509.25085)
+
+The protocol freezes 68 evidence-gap cases and 48 other cases drawn
+by type without using their saved verdicts. Before scoring, a
+separate comparison checked whether an earlier topic-bank channel
+adds evidence at the same 48-candidate limit. The topic bank covered
+64 of the evidence-gap cases. Both variants contained a matching
+source on 17 of these 64. Adding the topic lane gained one and lost
+one. At 26 candidates the counts were 15 without the lane and 11
+with it. The topic lane comparison used source references only after
+the pools were constructed. A matching reference phrase measures
+evidence coverage.
+
+The sealed plan, candidate-pool audit, and local rank records are
+under `bench-results/groupmem-listwise-20261210/`. No hosted model
+calls are made by this runner. Set up an isolated environment with
+the Team benchmark dependencies and the publisher's MLX dependencies.
+Place the pinned model files in `model/` under the output directory.
+The runner checks the model file hashes before importing the adapter.
+
+```sh
+run=bench-results/groupmem-listwise-20261210
+python -m examples.groupmem_listwise_trial plan \
+  --dataset-dir groupmem-source --assets bench-results --output "$run"
+python -m examples.groupmem_listwise_trial audit-pool \
+  --dataset-dir groupmem-source --assets bench-results --output "$run"
+HF_HUB_OFFLINE=1 python -m examples.groupmem_listwise_trial rank \
+  --dataset-dir groupmem-source --assets bench-results --output "$run"
+python -m examples.groupmem_listwise_trial audit \
+  --dataset-dir groupmem-source --assets bench-results --output "$run"
+```
+
 ### Read the reason for a changed plan
 
 A participant can explain why a plan needs to change before anyone
