@@ -60,6 +60,11 @@ each arm. The ordinary reader scored 26/48. Adding linked quotes scored
 scored 24/48. On the 16 knowledge-update cases the three arms scored
 7, 7 and 4 respectively. The experiment did not improve the chosen policy.
 
+In a separate refusal study on 27 disjoint cases with disagreement among
+readers, an evidence recheck improved abstention from 3/14 to 8/14.
+The answerable score stayed at 4/13. No fresh full run was made with
+this policy. [Paired study and audit](https://github.com/fwqzh/QuoteMem-team/blob/1e67fa86a1eccc6e0c03de0604d3623e18212717/docs/acceptance.md#recheck-source-disagreements-before-abstaining).
+
 ## How to read the other benchmarks
 
 - **Team Memory Score** is the permission/correctness half. It is a project
