@@ -1,13 +1,15 @@
 # QuoteMem-team
 
-QuoteMem-team extends QuoteMem with evidence-backed Room memory for teams
-using DeepSeek Harness, Pi, or MCP clients. A teammate can publish a verified
-conclusion once. Other members can recall it on their next request, and
-withdrawing the evidence removes the conclusion from future recalls. The
-service uses QuoteMem's bundled HeavenBase runtime as its authoritative store.
+QuoteMem-team is a shared memory plugin for teams using DeepSeek Harness, Pi,
+or MCP clients. It publishes evidence-backed findings to a Room and lets the
+next teammate or agent read the current decision, its author, and the source
+quote. When a decision changes or its evidence is withdrawn, the next read
+reflects that change. QuoteMem supplies evidence binding and the bundled
+HeavenBase runtime stores Room state.
 
-Start with the [two-person DSH trial](docs/dsh-room-intake.md#two-person-trial)
-for the full publish, recall, and withdrawal flow.
+Try an [incident handoff](docs/incident-handoff.md) to see an on-call agent
+recover a rollout decision that changed mid-incident. The
+[DSH trial](docs/dsh-room-intake.md#two-person-trial) covers live plugin setup.
 For the combined accuracy and permission score, see the
 [Team Memory Score](docs/team-memory-score.md).
 On GroupMemBench, the local MiniLM policy scored **475/715 (66.43%)** in
@@ -21,13 +23,14 @@ Requires Python 3.12 or later. Install the package and run the example from the 
 
 ```sh
 python3 -m pip install .
-python3 -m examples.two_agents
+python3 -m examples.two_agents --incident-handoff
 ```
 
-The demo starts an ephemeral HTTP service, creates two credentials and shows
-task handoff, selective sharing, context refresh and source withdrawal. The
-package installs `quotemem-team` and `quotemem-team-mcp`. For a persistent
-workspace, issue credentials and start the service:
+The incident demo runs a local HTTP service with disposable credentials
+and fixture quotes. It reads the Room using the same MCP adapter as a
+connected agent. The package installs `quotemem-team` and `quotemem-team-mcp`.
+For the task-handoff demo with a persistent workspace, issue credentials
+and start the service:
 
 ```sh
 export ALICE_TOKEN="$(python3 -m quotemem_team member demo alice)"
