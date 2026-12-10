@@ -3637,6 +3637,88 @@ Run `examples.groupmem_reader_coverage_trial pack` and then
 and the same benchmark inputs. Records are under
 `bench-results/groupmem-reader-sparse-20261210/`.
 
+### Reanswer with 100 or 240 candidates reranked by MiniLM
+
+Seed 2026121041 selected 16 questions per domain, stratified across all
+six question types. The selection excludes the retrospective diagnostic,
+the reserved 60 questions, and five specified prior pilot rosters.
+Reference answers and previous verdicts do not select the sample.
+Each arm starts from the complete saved context of the 475/715 run.
+Both active arms use the same pinned MiniLM scores and may add ten
+original messages and 1,600 tokens. One ranks the first 100 complete
+BGE candidates and the other ranks the first 240. The ordinary arm
+reanswers the saved context without an addition. All answers and
+judgments use the same `deepseek-v4-flash-0731` prompts and retry handling.
+
+| Question type | Fresh ordinary | MiniLM over 100 | MiniLM over 240 |
+| --- | ---: | ---: | ---: |
+| Multi-hop | 11/16 | 12/16 | 13/16 |
+| Knowledge update | 8/16 | 9/16 | 6/16 |
+| Temporal | 11/12 | 11/12 | 11/12 |
+| Term ambiguity | 4/8 | 5/8 | 5/8 |
+| Abstention | 5/8 | 6/8 | 6/8 |
+| User implicit | 3/4 | 3/4 | 3/4 |
+| All | 42/64 | 46/64 | 44/64 |
+
+The 240-candidate arm changed the added evidence on 63 questions.
+It rescued two and regressed four against the 100-candidate arm
+(two-sided exact paired p = 0.688). Against the fresh ordinary arm,
+it rescued six and regressed four (p = 0.754). In the 16
+knowledge-update cases, the deeper arm lost three against the
+100-candidate arm and rescued none. A reviewed Finance regression
+answered a different handling instruction from the same channel.
+The active arms added means of 1,166.8 and 1,172.3 tokens.
+
+Thirty of the 64 questions had a matchable archive phrase. Fourteen
+lacked that phrase in the saved starting context. The complete
+240-candidate bank exposed a matching original on two of those
+14 cases. Neither active packet delivered a newly matched phrase.
+The sample supports retaining the deeper ranker as an experiment.
+
+The audit reconstructed 353 model responses and reconciled all
+requests. The cost upper bound before cache discounts was
+CNY 6.635367. The cumulative upper cost is CNY 667.463969, leaving
+CNY 82.536031 under the CNY 750 cap. The full recorded score remains
+475/715. Local manifests, packets, results, and cost records are
+under `bench-results/groupmem-reader-depth-holdout-20261210/`.
+Use `examples.groupmem_reader_depth_pilot` with `seal`, `preflight`,
+`live`, or `audit`.
+[Model Studio pricing](https://help.aliyun.com/zh/model-studio/model-pricing#deepseek)
+
+### Route complete chronological windows within a channel
+
+In the saved 475/715 reader, 68 prior misses have a searchable archive
+phrase absent from the reader context. Of those, 58 have a matching
+source in at least one channel already represented in that context.
+The highest-ranked channel by query overlap contains a matching
+source on 47/68. Its median size is 296,706 tokens when complete
+originals are rendered with author, channel, date, and phase.
+The smallest complete channel in the four domains requires more than
+131,072 tokens.
+
+A separate offline index divided the four archives into 3,383
+chronological windows targeting 3,900 tokens each. It ranked windows
+using lexical scores, their high dense-ranked original messages,
+or both. All 715 question rankings were sealed before consulting
+reference phrases. The comparison on the 68 earlier misses applied
+the same 16,384 additional-token ceiling and verified actual token
+counts after packing.
+
+| Input added to the saved context | Cases with a new phrase | Mean added tokens |
+| --- | ---: | ---: |
+| Full originals from the first 240 BGE candidates | 15/68 | 16,358.1 |
+| Full chronological windows ranked by dense and lexical scores | 12/68 | 15,776.4 |
+
+The window arm gained seven matches and lost ten against direct
+originals (two-sided exact paired p = 0.629). Reserving space for one
+window from the top two channels and filling the remaining budget
+with ranked originals covered 16/68, gaining three and losing two
+against direct originals. Reserving two windows covered 14/68.
+These observations measure candidate evidence for existing errors.
+The channel and window comparisons made no answer or judge calls. The source-channel and window manifests
+are under `bench-results/groupmem-channel-scope-20261210/` and
+`bench-results/groupmem-channel-windows-20261210/`.
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
