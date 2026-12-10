@@ -5271,6 +5271,87 @@ paired answers, usage and propagation audit are under
 `bench-results/groupmem-window-preview-reader-20261210/`.
 
 
+
+### Search complete discussion phases with reply and revision links
+
+The earlier misses often have a useful phase anchor. Of 54 questions
+whose matching original was missing from the preview list, 39 had a
+match in one of the phases represented by the first 24 previews. Seven
+had a match within three same-channel reply edges of those previews,
+and two had a match in an explicitly named revision family. These are
+post hoc reachability checks against literal phrases.
+
+The prototype selects up to five complete phases from the same first
+24 previews and exact phase names. A name shared across channels needs
+an anchor in that channel. The ranked-original control combines BGE
+original and event scores with distinctive question terms. The second
+ranking adds distance to an anchored reply path and gives weight to an
+explicit replacement on current-state questions. Only earlier,
+same-channel reply parents are accepted. Replacement proposals remain
+proposals. Both policies can interleave their results with the same
+frozen hybrid bank and have up to 240 slots. The document-level and
+passage-level comparison is informed by DAPR.
+[Document-aware passage retrieval](https://arxiv.org/abs/2305.13915)
+
+| Candidate policy | First 26 on 54 missed decks | First 100 | First 240 | First 26 across all questions |
+| --- | ---: | ---: | ---: | ---: |
+| Frozen query-only hybrid | 7 | 14 | 22 | 20 |
+| Phase only | 6 | 14 | 21 | 19 |
+| Phase with reply and revision ranking | 11 | 14 | 22 | 27 |
+| Hybrid interleaved with phase only | 9 | 14 | 24 | 21 |
+| Hybrid interleaved with phase, reply and revision ranks | 10 | 15 | 24 | 27 |
+
+The selected phases still contained a match in 34 of the 54 cases.
+The last mixture added three and lost one at 240 on this cohort.
+Across all 715 cases its first 240 added 15 matching cases and lost
+eight. In the first 26, knowledge-update matches moved from 9 to 16
+on 107 questions, with seven gains and zero losses. Multi-hop matches
+moved from five to six on 182 questions, with three gains and two
+losses. Among the 60 reserved questions the first 26 stayed at one
+match. The counts concern searchable originals outside the frozen previews.
+A retrospective route based on existing question wording activated on
+162 questions that asked about current state without an earlier-state cue.
+At rank 26 it matched the unconditional mixture’s 27 hits. Against
+query-only hybrid it gained seven cases without losing any. All seven
+additional hits were on knowledge-update questions. The reserved cohort was flat under this
+route. Reference answers and stored verdicts were read after the rankings
+were sealed. These runs made zero model API calls.
+
+A matched follow-up ran the same pinned MiniLM message-and-window
+scoring over the 240-source query-only bank and the 240-source mixed
+bank. It kept the first 64 previews and the original per-question
+preview budgets on both arms.
+
+| Cohort | Matching originals offered, hybrid → mixed | Matching text shown, hybrid → mixed |
+| --- | ---: | ---: |
+| 54 diagnostic questions | 9 → 10 | 7 → 6 |
+| 48 stratified comparison questions | 13 → 13 | 9 → 9 |
+
+The complete bodies of the two additional diagnostic originals
+state the requested changes. One changes the August 8 slot to calibration and moves validation to
+August 9–10. The other changes the source used to reconcile Line 3.
+Both visible excerpts described the earlier plan or the reason for
+the change. Neither displayed the replacement action.
+
+A final local check leaves all source IDs, their order, and the first
+64 excerpts intact. When a current-state request retrieves a source
+whose preview ends before an explicit replacement, the renderer tries
+an exact excerpt of the replacement under the same token ceiling.
+It preserves provenance by changing only character offsets in the
+original message. This brought the mixed bank from six to eight
+visible matches on the 54 diagnostics and recovered both action
+excerpts above. The original bank stayed at seven matches with the
+same renderer. Both runs stayed at nine on the 48 stratified
+questions. The two new excerpt hits were selected for diagnostic
+review and do not establish an end-to-end score gain.
+
+The reproducible comparisons are `examples.groupmem_phase_branch_trial`
+and `examples.groupmem_transition_preview_trial`. The sealed rankings,
+reachability check, query-route analysis, and preview audits are in
+`bench-results/groupmem-phase-branch-disambiguated-20261210/`. All
+stages used zero API calls. The published benchmark policy continues
+to be the verified 475/715 MiniLM replay on `main`.
+
 ### Verify delivery and isolate question-specific supporting passages
 
 The delivery audit replays every saved selector, answer, and judge response
