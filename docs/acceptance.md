@@ -4421,6 +4421,128 @@ python -m examples.groupmem_event_index_answer_trial audit \
   --output bench-results/groupmem-event-index-20261210
 ```
 
+### Qualify additional event evidence before answering
+
+A retrospective replay isolated the nine prior misses with a new literal
+reference phrase in the sealed event-key packet. The ordinary reader
+answered 0/9 correctly. The event-key supplement answered 3/9 correctly,
+one each in knowledge updates, multi-hop reasoning, and term ambiguity.
+Both arms used fresh answers and grading with the pinned
+`deepseek-v4-flash-0731`. This sample was selected using the earlier
+reference-based audit, and its score describes only this diagnostic.
+All 36 model responses were replayed from receipts at an upper cost of
+CNY 0.693183.
+
+The subsequent offline replay tests which retrieved sources to pass to
+the original reader. Corrective RAG uses a relevance assessment before
+deciding how to use retrieved material. Here the relevance checks run
+locally over original text and verified project, phase, and reply
+metadata. The original context remains the starting point for each arm.
+The checks never receive the answer or a previous verdict.
+[Corrective Retrieval-Augmented Generation](https://arxiv.org/abs/2401.15884)
+
+The subject check uses query terms, declared scope, and an answer-type
+cue. The stronger requirement also asks the candidate to match the
+question more closely than every visible original. The linked-source
+check permits an exact named artifact path or local subject matches.
+When a reply refers to an earlier rule or decision, this check can
+include the verified parent in the same phase. It admits up to three
+candidate messages and any qualifying parent originals within the
+same 1,600-token cap.
+
+| Supplement policy | Cases with an addition | New phrases in 68 prior misses | Preserved phrases from the 3 retrospective rescues |
+| --- | ---: | ---: | ---: |
+| Ungated event-key results | 715/715 | 9/68 | 3/3 |
+| Subject and answer type | 291/715 | 3/68 | 0/3 |
+| Stronger than visible evidence | 13/715 | 0/68 | 0/3 |
+| Linked-source qualification | 202/715 | 3/68 | 3/3 |
+
+The linked-source check retained the three verified clues from
+development with mean additional context of 297.4 tokens when active.
+Among the 32 earlier fresh comparisons, the policy would reuse the
+ordinary context for 26 and change six. Its answer outcome for those
+six requires a fresh response. The 202 triggered cases include 85 of
+the archived 240 errors. With the other 513 answers held fixed, this
+route's maximum possible score is 560/715, below the 572 required for
+80%.
+
+The conversion receipts are under
+`bench-results/groupmem-event-conversion-20261210/`. The qualification
+packets and audit are in
+`bench-results/groupmem-event-linked-qualification-20261210/`. These
+commands replay the two audits with the local assets.
+
+```sh
+python -m examples.groupmem_event_conversion_trial audit \
+  --dataset-dir groupmem-source --assets bench-results \
+  --output bench-results/groupmem-event-conversion-20261210
+python -m examples.groupmem_event_qualification_trial audit \
+  --dataset-dir groupmem-source --assets bench-results \
+  --output bench-results/groupmem-event-linked-qualification-20261210
+```
+
+The 24-case answer comparison sampled six triggered questions per
+domain, excluding the conversion cases, the earlier event and
+independent-bank pilots, and the reserved cohort. The ordinary reader
+scored 16/24. The linked-source reader scored 19/24, rescuing three
+with zero regressions (exact paired p = 0.25). Both used fresh answers
+and grading with the pinned model. The linked reader added 219.7
+tokens per selected question on average. All 91 responses were
+replayed from receipts. The upper cost was CNY 1.584396, bringing
+cumulative upper cost to CNY 708.641 and leaving CNY 41.359 before
+the final comparison. The sample conditions on activation of the
+new policy and does not estimate accuracy across all 715 questions.
+
+The full paired test covers all 715 questions pinned at
+`461f00c`. Both arms start from the same archived selective-retrieval
+context. The qualified route appends event evidence on its 202
+activations. The model answers and the judge evaluates every question
+afresh. When the two contexts are identical, both arms share the
+newly generated answer within that case. This protocol measures the
+effect of the qualified supplement on a fixed retrieval stage.
+
+| Group | Ordinary | Linked-source qualification | Improved | Regressed |
+| --- | ---: | ---: | ---: | ---: |
+| Knowledge update | 51/107 | 53/107 | 6 | 4 |
+| Multi-hop | 125/182 | 127/182 | 3 | 1 |
+| Temporal | 131/162 | 129/162 | 0 | 2 |
+| Term ambiguity | 51/106 | 49/106 | 3 | 5 |
+| User implicit | 37/49 | 39/49 | 3 | 1 |
+| Abstention | 66/109 | 67/109 | 3 | 2 |
+| All | 461/715 | 464/715 | 18 | 15 |
+| Activated cases | 116/202 | 119/202 | 18 | 15 |
+| Outside the three event development and pilot cohorts | 417/650 | 421/650 | 15 | 11 |
+
+The full difference is three cases (exact paired p = 0.728). The
+event route added 84.0 tokens per question on average. The full
+candidate scored 11 fewer correct answers than the archived 475/715
+reference, and the fresh ordinary reader scored 14 fewer. The paired
+comparison measures the effect of the added source route amid this
+variation. The results leave the qualified event reader experimental.
+
+Of the archived reference's 240 misses, 44 had a matching literal
+phrase in the existing reader input, 68 had one elsewhere in the
+archive, and 128 had no searchable literal phrase under this audit.
+The last group includes all 43 abstention misses. This audit measures
+literal overlap, so it leaves semantic and inferred evidence for a
+separate analysis.
+
+The audit reconstructed 1,817 successful model responses, including
+26 answer retries, and all 715 paired outcomes. The full replay took
+19.5 minutes from the first request to the final result. Its cost
+upper bound was CNY 34.114917. The total project upper cost is
+CNY 742.755917, with CNY 7.244083 remaining under the CNY 750 cap.
+
+The full protocol, answers, and audits are under
+`bench-results/groupmem-event-linked-full-20261210/`. The following
+command replays the results from their saved responses.
+
+```sh
+python -m examples.groupmem_event_qualification_full audit \
+  --dataset-dir groupmem-source --assets bench-results \
+  --output bench-results/groupmem-event-linked-full-20261210
+```
+
 ### Read the reason for a changed plan
 
 A participant can explain why a plan needs to change before anyone
