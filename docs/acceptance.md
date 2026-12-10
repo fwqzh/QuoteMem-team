@@ -5511,6 +5511,85 @@ records. The run cost at most CNY 4.772769, bringing cumulative upper
 spend to CNY 814.746512 with CNY 35.253488 remaining. The sealed
 reader comparison is under `bench-results/groupmem-calendar-reader-20261210/`.
 
+
+### Organize original actions and compare linked records during answering
+
+A question-independent index processes all 120,000 original messages
+with the pinned local parser. Its 496,085 action records retain exact
+character offsets for the clause, predicate, actor and object, with
+source and timestamp. First-person singular wording resolves to the
+message author. A separately named actor remains the actor named in the
+clause. The action record also retains cues for conditional, negative,
+proposed or changed wording. Links connect same-channel replies that
+share a predicate or object wording, rare exact artifact references,
+and specific shared object words in the same discussion or revision
+family. The links carry original message IDs and do not assign Room
+decision authority. This follows the use of relational extraction with
+original context in OpenIE and structure-assisted retrieval.
+[Open information extraction survey](https://arxiv.org/abs/1806.05599) · [HippoRAG 2](https://arxiv.org/abs/2502.14802)
+
+The all-715 offline comparison preserves the full historical MiniLM
+reader evidence and evaluates each route under the same ten-message
+and 1,600-token additions limit. It compares the pinned original
+retrieval bank, the clause index, the indexed graph, and mixtures. The
+following counts are questions with an additional original containing
+a searchable reference phrase. The references enter only the audit.
+
+| Policy | Within 26 on all 715 | Within 120 | In the reader additions |
+| --- | ---: | ---: | ---: |
+| Original-message control | 18 | 43 | 8 |
+| Action clauses | 17 | 43 | 11 |
+| Action clauses and links | 17 | 41 | 9 |
+| Mixed control and action clauses | 21 | 48 | 11 |
+| Mixed control and linked actions | 19 | 51 | 12 |
+
+On the 68 historical misses with a searchable phrase outside the reader,
+the mixed graph increased top-26 matches from ten to eleven and added
+one more match after packing. On 60 reserved questions the top-26 count
+rose from one to two and the two mixtures packed zero. These are
+source-availability counts. The local ranks and graph proof records are
+under `bench-results/groupmem-action-graph-20261210/evaluation/`.
+
+The reader pilot compares the fresh original packet, linked verbatim
+clauses, and the same linked clauses with their actor, action, object
+and status fields displayed. Both link arms receive identical original
+messages in the same order. The complete original packet stays in
+all arms. The added originals and notes together fit under the same
+1,600-token cap. Both link arms use one validated pair with evidence
+visible for both endpoints. Admission requires a question-term match
+at both endpoints and the named discussion scope when present.
+
+The qualified pool contains 125 cases. The pilot draws sixteen cases
+each for multi-hop, knowledge update, and term ambiguity without using
+the saved verdicts. The reserved cases and the two recent calendar
+and missing-relation samples were excluded. The 48 selected cases
+include 45 original reply links and three same-scope object links.
+The answerer and judge are `deepseek-v4-flash-0731`. The primary contrast
+is displaying the action fields versus displaying the same linked clauses.
+
+| Question type | Original reader | Linked quotes | Same quotes with action roles |
+| --- | ---: | ---: | ---: |
+| Multi-hop | 11/16 | 12/16 | 12/16 |
+| Knowledge update | 7/16 | 7/16 | 4/16 |
+| Term ambiguity | 8/16 | 6/16 | 8/16 |
+| All | 26/48 | 25/48 | 24/48 |
+
+With the quotes held fixed, displaying the fields rescued five answers
+and regressed six (two-sided exact paired p = 1.0). Against the original
+reader, linked quotes rescued four and regressed five. Displaying action
+fields rescued three and regressed five. The two supplements averaged
+926.8 and 990.4 additional tokens respectively. In the 27 cases with a
+searchable reference phrase, the original packet displayed one on 17.
+The linked quotes added none. This check counts verbatim matches and
+leaves other forms of support unmeasured.
+
+The pilot did not warrant selecting a new full policy. Its 48 cases test
+admitted links and describe that population. The audit replayed and
+verified all 274 model responses and saved request receipts. The run
+cost at most CNY 5.743932, leaving CNY 29.509556 under the CNY 850 project
+cap. The sealed protocol, witnesses, paired answers, audit, and usage
+are in `bench-results/groupmem-action-reader-qualified-20261210/`.
+
 ### Verify delivery and isolate question-specific supporting passages
 
 The delivery audit replays every saved selector, answer, and judge response
