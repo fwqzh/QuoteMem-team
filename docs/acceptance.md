@@ -4171,6 +4171,100 @@ GroupMemBench score remains 475/715. Use
 `audit`. Protocols, original selections, grades, and attribution
 checks are under `bench-results/groupmem-witness-ablation-20261210/`.
 
+### Look inside and beyond the dense bank for missing updates
+
+This diagnostic covers the 30 prior knowledge-update errors for
+which the semantic audit did not find complete support in the
+displayed evidence. Each input retains the complete saved context.
+The dense bank includes all 240 ranked originals. An alternate
+240-original bank excludes every dense candidate and every visible
+source. It uses lexical overlap with the question and reference
+answer to find additional candidates for diagnosis. Both banks
+were frozen before selecting sources. Their mean lengths were
+28,301.5 and 26,295.7 source tokens, respectively.
+
+The question-only and reference-assisted selectors see the same
+dense bank. The additional reference-assisted selector sees the
+outside bank. A complete selection can add verified originals
+under 2,000 tokens. The same fresh ordinary reader, all three
+answerers, and the judge use `deepseek-v4-flash-0731`. The answer
+prompt receives only the displayed evidence and question.
+
+| Reader | Correct out of 30 | Cases with appended originals |
+| --- | ---: | ---: |
+| Ordinary context | 1 | 0 |
+| Question-only dense selection | 1 | 1 |
+| Reference-assisted dense selection | 7 | 15 |
+| Reference-assisted selection outside the dense bank | 6 | 21 |
+
+The dense diagnostic rescued six and the outside diagnostic rescued
+five relative to the fresh ordinary reader. The two sets of rescues
+were disjoint. Each rescue appended at least one original from a
+discussion phase already represented in the reader's context. In the
+six dense rescues, only two kept all appended sources within the
+first 160 dense results. The literal audit found a matching phrase
+in the dense bank for ten questions and in the outside bank for 14.
+The union covered 20. These are source-discovery diagnostics and
+leave the capability of a reference-blind system unproven.
+
+The question-only selector returned complete on 24 questions. On
+23 of those it selected no new source. This identifies a failure
+to pursue new evidence even when the existing context was judged
+incomplete in the previous diagnostic.
+
+The audit replayed all 223 responses, with a cost upper bound of
+CNY 11.666280. The cumulative upper cost through this stage was
+CNY 690.857111. The protocol, source checks, and paired reads are
+under `bench-results/groupmem-missing-update-probe-20261210/`.
+Use `examples.groupmem_missing_update_probe` with `preflight`,
+`live`, or `audit`.
+
+### Select new evidence before comparing it with the retained context
+
+A follow-up uses the same 30 diagnostic cases and the same complete
+dense banks. The selector reads only previously unseen originals.
+The answerer still receives the saved context in full. Allowing
+sources that support only part of the decision yielded 6/30 correct,
+with additions on 29 cases. The fresh ordinary reader scored 1/30,
+and opening new sources only when their support was complete also
+scored 1/30. The partial-source policy rescued five and regressed none
+on this set of prior errors (two-sided exact paired p = 0.063).
+The audit replayed 148 responses at a cost upper bound of CNY 4.567371.
+
+The independent comparison selected 48 other questions using a fixed
+seed from questions matching the question-only update trigger. It
+excluded the 30 development cases and the reserved cohort. Each
+domain contributed eight knowledge updates and four other questions.
+Selection did not use earlier answers or verdicts. The reader received
+the identical original context in both arms, with up to 2,000 tokens of
+complete or partial new evidence available only in the supplement arm.
+
+| Independent cohort | Fresh ordinary | Independent selection with appended evidence |
+| --- | ---: | ---: |
+| Knowledge updates | 24/32 | 22/32 |
+| Other matched questions | 10/16 | 11/16 |
+| All | 34/48 | 33/48 |
+
+The supplement rescued three and regressed four (two-sided exact
+paired p = 1.000). All four regressions were knowledge updates.
+The supplement was active on 44 cases and added an average of 341.5
+tokens across the cohort. One regression used a different sequence
+for timestamp schema verification and QA after seeing additional
+same-phase messages about QA. A retrospective fallback allowing supplementation
+only when all appended sources were in an already visible phase
+scored 31/48. It suppressed two rescues and retained all four regressions.
+The scope condition alone is insufficient to adopt the supplement.
+
+The independent audit replayed 228 responses and cost at most
+CNY 7.203312. The cumulative upper cost across the project was
+CNY 702.627794, leaving CNY 47.372206 under the CNY 750 cap.
+The verified full GroupMemBench score remains 475/715.
+The runners, receipts, and retrospective phase analysis are under
+`bench-results/groupmem-unanchored-selection-20261210/` and
+`bench-results/groupmem-independent-bank-20261210/`.
+Use `examples.groupmem_independent_bank_trial` with `preflight`,
+`live`, or `audit` for the independent trial.
+
 ### Read the reason for a changed plan
 
 A participant can explain why a plan needs to change before anyone
