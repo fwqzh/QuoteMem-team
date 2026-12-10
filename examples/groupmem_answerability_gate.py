@@ -4,7 +4,9 @@ from dataclasses import dataclass
 
 from examples.groupmem_archive_agent import decode
 from examples.groupmem_archive_answerability import explicitly_missing
+from examples.groupmem_bridges import SEARCH_NOISE
 from examples.groupmem_claim_review import cited, includes
+from quotemem_team.search import terms
 
 
 ABSTAIN = "The available conversation does not establish the requested fact."
@@ -58,6 +60,10 @@ def evidence_text(packets):
                        for number, message in enumerate(packets, 1))
 
 
+def scope_terms(question, quote):
+    return {word for word in terms(question) & terms(quote) - SEARCH_NOISE if len(word) >= 3}
+
+
 def gap_from_reply(question, reply, sources):
     data = decode(reply)
     reason = data.get("gap") if isinstance(data, dict) else None
@@ -65,17 +71,25 @@ def gap_from_reply(question, reply, sources):
         return None
     witness = cited(data.get("witness"), sources)
     anchor = data.get("anchor")
-    if (witness is None or not isinstance(anchor, str) or not 3 <= len(anchor) <= 100
-            or not includes(question, anchor) or not includes(witness[1], anchor)):
+    if witness is None:
         return None
-    return Gap(reason, anchor, *witness)
+    if (isinstance(anchor, str) and 3 <= len(anchor) <= 100
+            and includes(question, anchor) and includes(witness[1], anchor)):
+        return Gap(reason, anchor, *witness)
+    shared = scope_terms(question, witness[1])
+    if len(shared) < 2:
+        return None
+    return Gap(reason, ", ".join(sorted(shared)), *witness)
 
 
-def confirmed_gap(reply, sources, gap):
+def confirmed_gap(question, reply, sources, gap):
     data = decode(reply)
     if not isinstance(data, dict) or data.get("decision") != "withdraw":
         return None
     witness = cited(data.get("witness"), sources)
-    if witness is None or not includes(witness[1], gap.anchor):
+    if witness is None:
+        return None
+    overlap = scope_terms(question, witness[1]) & scope_terms(question, gap.quote)
+    if len(overlap) < 2 and not includes(witness[1], gap.anchor):
         return None
     return witness

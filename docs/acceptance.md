@@ -5614,6 +5614,15 @@ The pilot failed the preregistered advancement threshold. The
 check audited all 92 responses. Its upper cost was CNY 2.088057.
 The sealed results are in `bench-results/groupmem-answerability-gate-20261210/`.
 
+The follow-up reused the blinded reviewer responses and accepted an
+exact shared phrase or at least two shared content terms. Twelve
+witnesses passed the new binding. On the same 90 cases the first review
+alone rescued three abstentions and regressed seven answerable cases.
+The two-review policy rescued zero and regressed one answerable case.
+Neither passed the advancement criterion. The 25 newly generated
+responses audited at CNY 0.684780 before discounts.
+The results are in `bench-results/groupmem-answerability-grounding-20261210/`.
+
 ### Verify delivery and isolate question-specific supporting passages
 
 The delivery audit replays every saved selector, answer, and judge response
