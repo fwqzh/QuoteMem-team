@@ -5017,12 +5017,26 @@ document. The answer, judge, retry cap, and question formatting are
 identical across arms. The reader and judge both use
 `deepseek-v4-flash-0731`. The paired trial is capped at CNY 10.50.
 
+| Pilot group | Ordinary MiniLM | Event sources | Event plus revision |
+| --- | ---: | ---: | ---: |
+| Knowledge updates | 22/32 | 20/32 | 19/32 |
+| All active cases | 34/48 | 35/48 | 32/48 |
+
+Compared with ordinary MiniLM, the revised arm rescued three and
+regressed five (exact paired p = 0.727). It added 1,169 tokens per
+case on average. The event arm gained one correct answer overall
+and lost two on knowledge updates. The independent cohort contained
+none of the previously diagnosed literal-phrase gains, so these
+results describe the broader activation policy. The audit replayed
+all 273 model responses, costing at most CNY 5.516706. The project
+upper cost at pilot completion was CNY 750.686594.
+
 The selection rule was frozen before the pilot completed. A follow-up
 must gain at least three correct answers overall and at least one on
 knowledge updates. Select the highest-scoring eligible policy.
-Use the independently verified MiniLM reader if neither follow-up
-qualifies. The complete replay rebuilds source selection, original
-reads, local reranking, answers and verdicts. If a follow-up qualifies,
+Neither follow-up qualified, so the frozen full policy uses the
+ordinary MiniLM reader. The complete replay rebuilds source selection,
+original reads, local reranking, answers and verdicts. If a follow-up qualifies,
 it recomputes its evidence using only the newly visible source IDs,
 with the same 1,600-token addition limit. The 48 selection cases are
 separately accounted for when reporting the remaining 667 questions.
@@ -5033,6 +5047,36 @@ The pilot and frozen decision are under
 uses `examples.groupmem_minilm_full` with the sealed
 `--selection` and the reconciled pilot `--budget-ledger`. Its upper
 cost is CNY 64 under the CNY 850 project cap.
+
+| Full replay group | Previous run | Fresh run |
+| --- | ---: | ---: |
+| Multi-hop | 128/182 | 122/182 |
+| Knowledge update | 55/107 | 54/107 |
+| Term ambiguity | 62/106 | 59/106 |
+| User implicit | 35/49 | 36/49 |
+| Temporal | 129/162 | 133/162 |
+| Abstention | 66/109 | 60/109 |
+| All questions | 475/715 (66.43%) | 464/715 (64.90%) |
+| Outside the 48 selection cases | 441/667 | 432/667 |
+
+The full replay reused the pinned candidate previews and reran
+source selection, local reranking, answering, and judgment from
+commit `5b53ea4`. Forty-six answers improved and 57 regressed
+(two-sided exact paired p = 0.324). The evidence set changed
+on 594 questions and the same passages were reordered on another
+49. Of the 103 questions whose verdict changed, 91 had a different
+passage set and seven had the same passages in a different order.
+The 72 questions with identical ordered evidence moved from
+53 to 52 correct. These are repeated runs of
+the same MiniLM policy. The difference cannot isolate the effect of
+source selection from the other stochastic stages.
+
+The full evaluation cost at most CNY 41.066049, bringing the project
+upper cost to CNY 791.752643 and leaving CNY 58.247357 under CNY 850.
+The offline audit verified all 715 verdicts and 2,169 model responses,
+including 24 answer retries. The older 470/715 reader is the baseline
+embedded in `audit.json`. The table above compares the two MiniLM
+runs using `comparison-archive.json` in the same result directory.
 
 ### Compare listwise reranking at a fixed candidate budget
 
