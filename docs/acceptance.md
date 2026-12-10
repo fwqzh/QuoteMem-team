@@ -3366,6 +3366,49 @@ python -m examples.groupmem_minilm_full \
   --audit
 ```
 
+### Follow declared revisions and corroborated source vocabulary
+
+An offline replay kept the entire reader context from the
+475/715 MiniLM run and considered up to 100 additional source IDs
+per route. The final evidence could gain up to ten originals and
+1,600 tokens. The replay used question text, original transcripts,
+and the original IDs already opened by the frozen reader.
+Reference phrases were checked only after the candidate and
+reader contexts were sealed.
+
+The phase route links a phase labeled as a revision to its earlier
+counterpart in the same channel and topic. It uses the exact
+phase label in a question when available, or support from the
+opened messages. A linked phase supplies original messages and
+keeps their own author and timestamp. Fourteen phase families
+qualified. They routed 16 questions, including four knowledge
+updates. On the six prior errors in this subset, the revision bank
+found two previously unseen matching phrases among 100 originals.
+Neither phrase reached the final evidence. The same-topic control
+found one at 100 and delivered none.
+[Temporal Evidence Forests](https://arxiv.org/abs/2610.12874)
+
+The vocabulary route uses terms shared by at least two authors
+among the opened originals that overlap with the question. It
+searches with the question and those terms and optionally alternates
+its ranks with direct lexical search. At least one shared term was
+available for 647 of the 715 questions.
+
+| Search route | New phrase in the first 100 on the 240 prior errors | New phrase in the final reader on the same 240 errors |
+| --- | ---: | ---: |
+| Direct lexical search | 8 | 0 |
+| Expand with corroborated terms | 9 | 2 |
+| Alternate the two rankings | 10 | 1 |
+
+These counts describe literal clues available for an answer. The
+routes made zero model API calls and remain offline experiments.
+The highest verified answer score remains 475/715. Sealed inputs
+and audits are in `bench-results/groupmem-phase-revisions-20261210/`
+and `bench-results/groupmem-source-feedback-20261210/`. Use
+`python -m examples.groupmem_evidence_routes_trial` with `phases`
+or `feedback`, then `prepare` or `audit`, and pass `--assets`,
+`--dataset-dir`, and `--output`.
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
