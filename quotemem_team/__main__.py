@@ -18,7 +18,7 @@ from .store import Problem, Store, digest, encode, text
 DSH_BUNDLE = Path(__file__).with_name("dsh_bundle").resolve()
 
 
-def handler(store, *, classifier=None, embed=None):
+def handler(store, *, classifier=None, embed=None, compat_workspace=None):
     class Handler(BaseHTTPRequestHandler):
         timeout = 15
 
@@ -43,13 +43,21 @@ def handler(store, *, classifier=None, embed=None):
         def do_POST(self):
             try:
                 parts = urlsplit(self.path).path.strip("/").split("/")
-                if len(parts) < 4 or parts[:2] != ["v1", "workspaces"]:
+                compat_route = compat_workspace is not None and parts in (["add"], ["search"])
+                if not compat_route and (len(parts) < 4 or parts[:2] != ["v1", "workspaces"]):
                     raise Problem(404, "not_found")
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
                     if not 0 < size <= 65536:
                         raise ValueError
-                    body = json.loads(self.rfile.read(size))
+                    raw = self.rfile.read(size)
+                    if compat_route:
+                        from .compat import execute
+
+                        result = execute(store, compat_workspace, self.headers.get("Authorization"), parts[0], raw, embed)
+                        self.reply(200, result)
+                        return
+                    body = json.loads(raw)
                     encode(body).encode("utf-8")
                     if not isinstance(body, dict):
                         raise ValueError
@@ -314,6 +322,8 @@ def main():
     migration.add_argument("source", type=Path)
     migration.add_argument("destination", type=Path)
     serve = commands.add_parser("serve")
+    serve.add_argument("--compat-workspace", metavar="WORKSPACE",
+                       help="Enable QuoteMem-style /add and /search. user_id names an existing Team room.")
     serve.add_argument("--port", type=int, default=8770)
     args = cli.parse_args()
     if args.command == "dsh-bundle":
@@ -505,7 +515,8 @@ def main():
         try:
             classifier = SharingModel.from_environment()
             with semantic.open_embedder() as embed, ThreadingHTTPServer(
-                ("127.0.0.1", args.port), handler(store, classifier=classifier, embed=embed),
+                ("127.0.0.1", args.port), handler(store, classifier=classifier, embed=embed,
+                                                  compat_workspace=args.compat_workspace),
             ) as server:
                 try:
                     server.serve_forever()

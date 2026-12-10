@@ -115,6 +115,40 @@ Rebuild on HTTP 410 `context_audience_changed`. An optional `Idempotency-Key`
 deduplicates retries of the exact request. Replayed receipts are checked
 against current access.
 
+### QuoteMem-style Add and Search
+
+Start the service with a workspace name to enable two additional routes on the same
+loopback listener. The example assumes an existing workspace `demo`, a room
+`payments`, and a Team bearer token for a member of that room.
+
+```sh
+quotemem-team --data-dir team-authority serve --compat-workspace demo --port 8770
+```
+
+```sh
+curl -sS http://127.0.0.1:8770/add -H "Authorization: Bearer $TEAM_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"user_id":"payments","session_id":"handoff","request_id":"r1","source_metadata_version":1,"messages":[{"role":"user","speaker":"Li","content":"Mina owns the rollout."}]}'
+curl -sS http://127.0.0.1:8770/search -H "Authorization: Bearer $TEAM_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"user_id":"payments","query":"Who owns the rollout?","top_k":10}'
+```
+
+`user_id` identifies an existing room and the bearer token identifies the caller.
+Add publishes each nonempty message as one quoted Team memory in a single
+transaction. A retry by the same principal with the same room, session,
+request ID and normalized messages returns the original acknowledgment. A
+conflicting payload returns HTTP 409. Rooms with an intake policy require the
+existing intake route. Use `source_metadata_version: 1` to retain speaker names.
+The Team message limit is 4,000 characters and the HTTP body limit is 64 KiB.
+
+Search returns `{"data":[{"id":"…","content":"…"}]}` with up to `top_k`
+visible confirmed revisions (default 10, maximum 100). It uses the same
+room context and delivery tracking as the Team context API. Lexical search
+is available after commit. Hybrid search uses the existing room semantic
+index and configured query embedder. Historical queries, option-conditioned
+search and custom time ordering return HTTP 422.
+
 ## Import a QuoteMem quote
 
 A local administrator can import an exact readable revision from a managed QuoteMem
