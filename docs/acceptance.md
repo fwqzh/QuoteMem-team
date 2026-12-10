@@ -5352,6 +5352,77 @@ reachability check, query-route analysis, and preview audits are in
 stages used zero API calls. The published benchmark policy continues
 to be the verified 475/715 MiniLM replay on `main`.
 
+
+### Search for an unresolved relationship from a witnessed source
+
+The ten archived answer streams left 25 multi-hop questions without a
+consistently correct answer. Eleven reference answers specified a
+calendar day. Each of those eleven days was available, literally or
+after resolving a date expression from the message timestamp, somewhere
+in the historical answer packet. Five named a recognized phase or topic,
+and all five also had a date match in that scope. A date value in a
+source does not establish the event it refers to. Of the other fourteen
+questions, the historical packet displayed a rare literal reference
+phrase on two. For example, the historical packet explicitly said that
+IT should deploy the discharge-screen link by Friday in a July 30
+message, but the reader answered August 8. A July 27 message also
+explicitly said the canonical fingerprint was due Tuesday, and the
+reader answered July 28. On a different question, the matching date
+appeared on an HRIS formatting task and gave no date for the requested
+alignment meeting. This check reads the references after reconstructing
+the original packets and runs without API calls.
+
+The controlled reader starts with the exact full MiniLM packet. The
+ordinary extension searches the scoped archive with the question. The
+second extension first shows the planner a bounded set of originals from
+that packet and the ordinary search. The planner supplies a short query
+for a missing relationship and a verbatim witness in one advertised
+original. If it cannot anchor a search, both extensions use the ordinary
+results. The new query can name a nearby relationship that should rank
+lower. BGE scores the original query and the new query and lowers scores
+where the confusable relation matches better. The candidate list merges
+direct results with results from the witnessed source's recorded phase.
+The validated planner response is a search input. Only canonical original
+messages are appended to the final reader. This uses the search and
+review alternation from work on multi-step retrieval.
+[Interleaving retrieval and reasoning for multi-step questions](https://arxiv.org/abs/2212.10509)
+
+The three arms are a fresh read of the complete archived evidence,
+the question-only extension, and the witnessed follow-up. Both extension
+arms preserve the complete archived evidence with the same additional ten
+originals and 1,600-token limits. The 48-question sample includes 24
+multi-hop, twelve knowledge-update and twelve temporal questions, drawn
+without saved verdicts. The reserved 60, the recent supported-packet
+cohort, and the 54 known preview misses were excluded. The pinned answerer
+and judge are `deepseek-v4-flash-0731`, with an 8,192-token answer budget
+and empty-answer retry. The primary comparison is witnessed follow-up
+against the question-only extension on the 24 multi-hop questions.
+
+| Cohort | Fresh original packet | Question-only extension | Witnessed follow-up |
+| --- | ---: | ---: | ---: |
+| Multi-hop | 19/24 | 20/24 | 19/24 |
+| Knowledge update | 9/12 | 7/12 | 6/12 |
+| Temporal | 9/12 | 10/12 | 10/12 |
+| All | 37/48 | 37/48 | 35/48 |
+
+The witnessed follow-up gained one and lost two on multi-hop against
+the question-only extension (two-sided exact paired p = 1.000), and
+gained four and lost six overall (p = 0.754). The 48 plans all passed
+the source check, and their final evidence packets differed from the
+question-only extension in all 48 cases. The question-only and witnessed
+extensions averaged 1,134.5 and 1,151.2 additional evidence tokens.
+Neither exposed a new literal reference phrase on the five searchable
+questions where the original packet lacked one. One multi-hop regression
+described the absence of an actual closure in response to a question
+about the expected closure, although the planned date and conditions
+were also mentioned. These results keep the follow-up experimental.
+
+The audit replayed 342 responses. The trial cost at most CNY 6.269658,
+with cumulative upper cost CNY 809.973743 and remaining budget
+CNY 40.026257. The verified full result remains 475/715. The evidence
+availability check, sealed trial and exact paired comparison are under
+`bench-results/groupmem-missing-relation-20261210/`.
+
 ### Verify delivery and isolate question-specific supporting passages
 
 The delivery audit replays every saved selector, answer, and judge response
