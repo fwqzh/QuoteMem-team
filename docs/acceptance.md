@@ -3544,6 +3544,49 @@ The reproducible stages are `groupmem_qwen_dense_trial prepare`,
 `groupmem_qwen_dense_trial ranks` and `audit` under
 `bench-results/groupmem-qwen-dense-20261210/technology/`.
 
+### Index BGE continuation spans
+
+The four-domain offline comparison covers all 715 pinned questions
+and 120,000 original messages. It keeps the original 112-token BGE
+vector for each message and embeds only the remaining text in windows
+with a 24-token overlap. A message receives the maximum similarity
+of its leading vector and its continuation vectors, so it occupies
+one position in the ranking. The comparison preserves the frozen
+reader context and applies the same ten-source and 1,600-token
+budget to additions in both arms. Reference phrases enter only the
+audit after ranking and reader selection.
+[Passage max scoring](https://arxiv.org/abs/1903.10972)
+
+| Domain | Questions searched | Messages with continuations | New vectors | Prior misses with a searchable new phrase |
+| --- | ---: | ---: | ---: | ---: |
+| Technology | 213 | 14,423 | 14,690 | 18 |
+| Finance | 214 | 13,004 | 13,250 | 14 |
+| Healthcare | 130 | 11 | 11 | 14 |
+| Manufacturing | 158 | 17 | 17 | 22 |
+| All | 715 | 27,455 | 27,968 | 68 |
+
+| Phrase appears within | Leading vectors | Leading and continuation vectors |
+| --- | ---: | ---: |
+| First 10 ranked originals | 1/68 | 1/68 |
+| First 26 ranked originals | 3/68 | 2/68 |
+| First 100 ranked originals | 13/68 | 14/68 |
+| First 240 ranked originals | 22/68 | 23/68 |
+| Added reader evidence | 1/68 | 1/68 |
+
+The shared reader hit came from Manufacturing. Sending only the exact
+winning span for each new source also covered 1/68. Seven questions
+had the reference phrase only beyond the original truncation point.
+Their top-240 coverage rose from 3/7 to 4/7, while reader coverage
+stayed at 0/7. The audit checks a detectable phrase and does not
+measure answer accuracy or all forms of source support.
+
+Encoding the 27,968 continuation vectors took about 118 seconds
+locally. The experiment made zero hosted calls. The stages are
+`groupmem_bge_segments_trial index`, `ranks`, and `audit`.
+The per-domain manifests and sealed reader packets are under
+`bench-results/groupmem-bge-segments-20261210/`.
+The continuation policy remains experimental.
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
