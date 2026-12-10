@@ -5623,6 +5623,31 @@ Neither passed the advancement criterion. The 25 newly generated
 responses audited at CNY 0.684780 before discounts.
 The results are in `bench-results/groupmem-answerability-grounding-20261210/`.
 
+### Recheck source disagreements before abstaining
+
+The replay found 48 cases where the archived MiniLM answer was concrete
+and at least one of three independently run readers said the evidence was
+insufficient. The trigger uses their answers and leaves case categories
+and verdicts to evaluation. The same reviewer checked either the original
+evidence or that evidence plus up to 1,700 tokens of source excerpts from
+the alternative runs. Added evidence was available in 36 cases. A
+replacement required a verified quote from a visible original.
+
+| Subset | Original answer | Review original evidence | Review with added sources | Both reviewers agree |
+| --- | ---: | ---: | ---: | ---: |
+| Abstention | 4/18 | 9/18 | 9/18 | 8/18 |
+| Answerable | 16/30 | 15/30 | 14/30 | 15/30 |
+| All triggered | 20/48 | 24/48 | 23/48 | 23/48 |
+| Outside pilot and diagnosis | 17/35 | 18/35 | 17/35 | 17/35 |
+
+The best arm rescued five abstention questions and falsely rejected
+one correct answerable question. The source cited for that rejection
+explicitly contained the deadline, expressed as Friday end of day.
+The run failed the no-regression condition. Additional excerpts did
+not improve abstention over the same reviewer on the original packet.
+The audit verified all 108 model calls at CNY 4.982721 before discounts.
+See `bench-results/groupmem-contrast-abstention-20261210/`.
+
 ### Verify delivery and isolate question-specific supporting passages
 
 The delivery audit replays every saved selector, answer, and judge response
