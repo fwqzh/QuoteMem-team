@@ -3481,10 +3481,10 @@ cohort was used for coverage diagnostics.
 
 Seed 12101948 selected 64 questions by category from the available
 ranking roster, excluding the reserved cohort and the prior 48-case
-local reranker experiment. All three arms used fresh
-`deepseek-v4-flash-0731` answers and verdicts with the frozen
-reader and judge prompts. An identical answer could reuse its
-verdict within the same question.
+local reranker experiment. This run used `deepseek-v4-flash-0731`
+with the frozen reader and judge prompts. Every distinct context
+received a new answer. The four identical pairs shared their answer,
+and an identical answer could reuse its verdict within a question.
 
 | Question type | Fresh baseline | First 100 | First 240 |
 | --- | ---: | ---: | ---: |
