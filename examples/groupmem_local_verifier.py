@@ -35,6 +35,7 @@ MODEL_SHA = {
     "config.json": "574349e5a343236546fda55e4744a76e181f534182d7dc60ff1bad7e7a502849",
 }
 SEED = 2026121067
+HOLDOUT_SEED = 2026121083
 PER_TYPE = 16
 SOURCE_CHARS = 5200
 MAX_SOURCES = 18
@@ -117,12 +118,22 @@ def witness_packet(archive, resolver, question, variants, original, earlier, new
 
 def prepare(args):
     current, recent, old, supplements, provenance = portfolios(args.assets)
+    excluded = set()
+    held_out = None
+    if args.holdout_from:
+        prior = read(args.holdout_from / "protocol.json")
+        prior_packets = args.holdout_from / "packets.json"
+        assert prior["inputs"] == provenance and prior["packets"] == sha(prior_packets)
+        excluded = set(read(prior_packets))
+        assert excluded and excluded <= current.keys()
+        held_out = {"packets": prior["packets"], "count": len(excluded)}
+    seed = HOLDOUT_SEED if held_out else SEED
     eligible = {}
     for key, row in current.items():
         _, options = candidates(row, recent[key], old[key])
-        if len(options) >= 2:
+        if key not in excluded and len(options) >= 2:
             eligible.setdefault(row["category"], []).append(key)
-    sample = Random(SEED)
+    sample = Random(seed)
     keys = (set(current) if args.full else
             {key for category in sorted(eligible) for key in sample.sample(sorted(eligible[category]), PER_TYPE)})
     records = {}
@@ -146,13 +157,15 @@ def prepare(args):
     file = args.output / "packets.json"
     write(file, records)
     protocol = {
-        "seed": SEED, "max_source_chars": SOURCE_CHARS, "max_sources": MAX_SOURCES, "inputs": provenance,
+        "seed": seed, "max_source_chars": SOURCE_CHARS, "max_sources": MAX_SOURCES, "inputs": provenance,
         "packets": sha(file), "model": MODEL, "revision": REVISION, "instructions": SYSTEM, "api_calls": 0,
     }
     if args.protected:
         protocol["protected_sources"] = 3
     if args.concise:
         protocol["source_format"] = "shortest contiguous excerpt preserving the same question and claim vocabulary"
+    if held_out:
+        protocol["excluded_cohort"] = held_out
     write(args.output / "protocol.json", protocol)
     print(len(records), "cases sealed before local verification", flush=True)
 
@@ -380,7 +393,9 @@ def main():
     parser.add_argument("--dataset-dir", type=Path, required=True)
     parser.add_argument("--assets", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--full", action="store_true")
+    sample = parser.add_mutually_exclusive_group()
+    sample.add_argument("--full", action="store_true")
+    sample.add_argument("--holdout-from", type=Path)
     parser.add_argument("--concise", action="store_true")
     parser.add_argument("--protected", action="store_true")
     parser.add_argument("--comparison", type=Path)

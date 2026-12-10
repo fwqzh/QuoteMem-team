@@ -4707,6 +4707,66 @@ correct verdict in 84 of these 96 cases. The local verification ran in
 12.8 minutes. This comparison measures selection among saved answers on
 a stratified sample. The best fresh full score remains 475/715.
 
+The independent 96-question cohort excludes every case from the first
+sample and keeps the same model, packet and decision rules. The
+two-order rule scored 54/96 against 55/96 for the historical answers.
+It rescued two, regressed three, and made six switches. Requiring a
+shared source ID yielded the same decisions. Local inference took
+12.6 minutes with zero API calls. Across both cohorts the rule scored
+116/192 against 114/192, with five rescues and three regressions.
+The independent result leaves the verifier outside the default reader.
+For example, both option orders accepted a deadline for locking a
+broader policy in a question about a specific validation deadline.
+
+In a separate audit of the first 96 cases, 25 of the 37 historical misses
+had a consistent correct candidate. The first pass abstained on 11,
+kept the historical answer on five, and proposed a different wrong
+answer on four. It proposed a correct answer on five and the reversed
+option order retained three. A literal reference phrase appeared in the
+packet on five of the 25 recoverable cases. Other wording can convey
+the same relationship, so phrase matching is an exposure measure.
+
+Across all 715 questions, the best two-stream and three-stream subsets
+that include the historical reader have retrospective answer coverage
+of 530 and 559 respectively. Four streams reach 578. Selection of
+these subsets uses saved judgments on the full benchmark. At 80% the
+four-stream subset would have to recover 97 of its 103 available
+historical misses before allowing for regressions. A practical reader
+needs additional evidence or stronger first-pass answers. Across all
+ten streams, the largest group without a judged-correct candidate
+is knowledge update (30/107), followed by multi-hop (25/182).
+Joining those 30 knowledge-update misses to the sealed witness
+ablation found seven with complete support in the original evidence,
+six partial, 16 absent, and one conflicting. Rereading the complete
+historical context answered none of the 30. A question-only
+selection recovered one. The reference-assisted selector recovered
+four when a fresh reader received its selected originals. That
+selection consults the reference and measures diagnostic headroom.
+In the conflicting case, the archive contains a July 11 proposal
+for a 50% threshold or no qualified alternate (Msg_4532) and a
+July 14 project-manager message closing the map at above 70%
+(Msg_10188), followed by further discussion of both rules in the
+same scope. Those sources require separating proposals from closed
+decisions even when the reference favors the proposal.
+
+The lookup traces also quantify how often a larger search budget
+could apply. In the early 96-question native run, 21 reached the
+12-lookup limit. In the later 36-question matched browser run with
+the same archive tools, Team averaged 7.75 admitted lookups and
+Codex 9.58 under a limit of 30. One Team case and two Codex cases
+reached 30. Codex reported 27.59 calls in EvoGroup's external
+evaluation, which counts independently issued requests and uses
+its own protocol. The matched traces motivate improving how the
+reader chooses its next lookup.
+[EvoGroup Appendix A.1](https://arxiv.org/html/2611.03868v1#A1)
+
+Two local batch profiles over the same 16 previously scored cases
+took 123.4 seconds at width four and 132.7 seconds at width eight.
+Both preserved the validated choices on all 16. At width eight the
+machine reported more than 9 GiB of swap in use and the raw decision
+archive failed to seal after the timing comparison. The independent
+sample uses the existing serial inference settings.
+
 A separate audit checked how much evidence survives packet
 construction on all 715 questions. The original full reader inputs
 showed a searchable reference phrase on 178 questions. The
@@ -4718,9 +4778,8 @@ selected by the question added distinct sources within the same
 character limit and left those counts unchanged. The phrase
 comparison reuses the archived `groupmem-selection-fusion-20261208/measure.py`
 diagnostic. Among the 133 prior misses with a consistent correct
-archived candidate, the
-full historical inputs showed a literal phrase on 33 and the
-shared packet on 30. A matching phrase measures availability
+archived candidate, the full historical inputs showed a literal phrase
+on 33 and the shared packet on 30. A matching phrase measures availability
 rather than the correctness of the surrounding relationship.
 
 Offline artifacts are under
@@ -4741,6 +4800,13 @@ HF_HUB_OFFLINE=1 python -m examples.groupmem_local_verifier score \
 python -m examples.groupmem_local_verifier audit \
   --dataset-dir groupmem-source --assets bench-results --output "$run"
 ```
+
+To select the independent cohort, use
+`--holdout-from bench-results/groupmem-local-verifier-witnesses-20261210`
+with `prepare` and a separate output directory. This excludes every
+case in the sealed first sample before stratified sampling. The
+independent cohort and the diagnostic reports are under
+`bench-results/groupmem-local-verifier-holdout-20261210/`.
 
 ### Learn relation-sensitive evidence ranking without benchmark answers
 
