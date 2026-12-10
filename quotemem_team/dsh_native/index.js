@@ -253,8 +253,8 @@ export async function apply(ctx, config) {
   define('memory_context', 'Retrieve the current confirmed memory for an explicit shared search.',
     { query: { ...string, required: true }, room_id: string },
     (args, signal) => post('contexts', selector(args.query, args.room_id || defaultRoom), signal));
-  define('memory_state', 'Read authorized Room decisions and their version metadata. Use known keys for focused lookups.',
-    { room_id: string, key: string, keys: { type: 'array', items: string }, principal: string,
+  define('memory_state', 'Read authorized Room decisions and their versions. Search by current or earlier wording with query, or use known keys.',
+    { room_id: string, key: string, keys: { type: 'array', items: string }, query: string, principal: string,
       at_seq: { type: 'integer' }, history: { type: 'boolean' }, limit: { type: 'integer' } },
     ({ room_id, ...body }, signal) => post('states', { limit: 10, history: false, ...body,
       room_id: validRoom(room_id || defaultRoom) }, signal));

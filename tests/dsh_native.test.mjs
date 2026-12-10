@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { applyPatch, blockFor, rewriteMessages } from '../quotemem_team/dsh_native/index.js';
+import { apply, applyPatch, blockFor, rewriteMessages } from '../quotemem_team/dsh_native/index.js';
 
 test('replace shared data and retain personal QuoteMem and unrelated runtime sections', () => {
   const message = (kind, text) => ({ source: { kind }, content: [{ type: 'text', text }] });
@@ -53,6 +55,42 @@ test('refuse a partial or stale context patch instead of serving old items', () 
   assert.deepEqual(applyPatch(view, delta).items, []);
   assert.throws(() => applyPatch(view, { ...delta, base_generation: 2 }), /generation/);
   assert.throws(() => applyPatch(view, { ...delta, remove: [] }), /Incomplete/);
+});
+
+test('forward a decision query through the native state tool', async t => {
+  const host = mkdtempSync(join(tmpdir(), 'team-dsh-state-'));
+  const before = process.env.DSH_INSTALL_DIR;
+  process.env.DSH_INSTALL_DIR = host;
+  t.after(() => {
+    rmSync(host, { recursive: true, force: true });
+    if (before === undefined) delete process.env.DSH_INSTALL_DIR;
+    else process.env.DSH_INSTALL_DIR = before;
+  });
+  for (const [name, source] of [
+    ['dsh-tools', 'export const defineTool = spec => spec;'],
+    ['dsh-llm', 'export const createUserMessage = x => x; export const isAgentLoopRequest = () => true; export const markAgentLoopRequest = x => x;'],
+  ]) {
+    const module = join(host, 'node_modules', '@deepseek-ai', name);
+    mkdirSync(module, { recursive: true });
+    writeFileSync(join(module, 'package.json'), JSON.stringify({ type: 'module', main: 'index.js' }));
+    writeFileSync(join(module, 'index.js'), source);
+  }
+  const registered = new Map();
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push([url, JSON.parse(init.body)]);
+    return { ok: true, json: async () => ({ states: [{ key: 'migration' }] }) };
+  });
+  await apply({ on() {}, inject() {}, tools: { register: spec => registered.set(spec.name, spec) } }, {
+    TEAM_URL: 'http://127.0.0.1:8042', TEAM_WORKSPACE: 'test', TEAM_TOKEN: 'fixture', TEAM_ROOM_ID: 'backend',
+  });
+  const tool = registered.get('memory_state');
+  assert.equal(tool.parameters.query.type, 'string');
+  const response = await tool.execute({ query: 'earlier tungsten queue', at_seq: 22 }, {});
+  assert.deepEqual(JSON.parse(response.result), { states: [{ key: 'migration' }] });
+  assert.deepEqual(requests, [['http://127.0.0.1:8042/v1/workspaces/test/states', {
+    limit: 10, history: false, query: 'earlier tungsten queue', at_seq: 22, room_id: 'backend',
+  }]]);
 });
 
 test('open a fresh shared panel and download its persisted withdrawal receipt', async () => {

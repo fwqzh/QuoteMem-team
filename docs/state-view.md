@@ -81,6 +81,7 @@ and without clock skew.
 | `room_id` | Required. The Room whose state is read. |
 | `key` | Optional. Return one key with its history. |
 | `keys` | Optional. Return up to 20 named keys from the same Room. Use either `key` or `keys`. |
+| `query` | Optional search text. Rank states by their keys and the wording of confirmed, visible revisions. Named keys can narrow the search. |
 | `at_seq` | Optional non-negative event sequence. Return the state valid at that point. |
 | `principal` | Optional. Return that principal's latest visible belief. |
 | `limit` | Optional 1-500, default 100. Caps returned keys. |
@@ -121,6 +122,20 @@ key has no confirmed head (for example, after a withdrawal). A key with no
 current head is omitted from the default all-current view. Use `key` or
 `keys` to read its visible history.
 
+With `query`, the reader ranks matches before applying `limit`. Earlier
+wording can find a decision whose selected revision uses different
+terminology. For example, a search for the retired queue name can return
+the current routing decision. `match.kind` explains whether the match came
+from the key, the selected revision or an earlier revision. The matching
+revision ID is available for an explicit history read. `history: false`
+keeps the response to the selected revision and its match metadata.
+
+For a query with `at_seq`, both wording matches and the returned history
+use only confirmed, visible revisions established by that sequence. When
+the query also specifies a principal, only their versions contribute to
+the search and the returned belief. The normal withdrawal and audience
+checks apply to earlier wording as well as the selected revision.
+
 ## Host injection
 
 When the native DSH bundle has `TEAM_ROOM_ID` configured, it looks up state
@@ -128,9 +143,11 @@ for the keys actually returned by shared recall. It adds author, kind, and
 logical start sequence to the model prompt when the state revision matches
 the recalled revision. The record and its evidence remain in the recalled
 context. An unavailable or changed state lookup leaves that recall usable.
-DSH also exposes `memory_state` for explicit current, historical, and
-speaker-specific queries. It uses the configured Room unless the caller
-names a Room, then checks the caller's access at the service.
+DSH and MCP expose `memory_state` for explicit current, historical, and
+speaker-specific queries. Either adapter can use `query` when the caller
+knows the subject or earlier terminology and needs to find the relevant
+key. The native DSH adapter uses the configured Room unless the caller
+names one. The service checks access in either case.
 
 ## Benchmark mapping
 
@@ -145,6 +162,14 @@ names a Room, then checks the caller's access at the service.
 The GroupMemBench adapter currently publishes one unique key per chunk, so the
 view exposes no supersession there. To exercise the state layer, the adapter
 must publish by topic or speaker key; that is the next integration step.
+
+The local lineage fixture covers decision discovery through old wording.
+It wrote two confirmed revisions for each decision through the real Room
+authority. All 25 searches at each size found the corresponding current
+revision without a known key. Median query time was 3.69 ms at 100 decisions
+and 37.63 ms at 1,000. The query scans the authorized Room revision
+projection before applying the result limit. This fixture measures state
+retrieval independently of model answering.
 
 ## Read-time ordering (negative result)
 

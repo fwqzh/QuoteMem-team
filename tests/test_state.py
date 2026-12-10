@@ -10,6 +10,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from quotemem_team.__main__ import handler
+from quotemem_team.mcp import Bridge, list_tools
 from quotemem_team.store import Store, encode
 
 
@@ -119,6 +120,58 @@ class StateViewTest(unittest.TestCase):
 
         self.post(self.bob, "states", {"room_id": "other"}, status=404)
         self.post(self.alice, "states", {"room_id": "state", "at_seq": -1}, status=422)
+
+    def test_state_query_uses_old_wording_to_find_the_visible_current_version(self):
+        self.post(self.admin, "rooms", {"room_id": "state"})
+        self.post(self.admin, "rooms/state/members", {"principal": "alice", "role": "member"})
+        self.memory(self.alice, "a-unrelated", "The sprint review moved to Tuesday")
+        first = self.memory(self.alice, "z-cutover", "Use the tungsten queue for incoming requests")
+        second = self.memory(self.admin, "z-cutover", "Use the cobalt stream now", first["revision_id"])
+        earlier = self.post(self.alice, "states", {"room_id": "state", "key": "z-cutover"})["states"][0]["history"][1]
+
+        query = {"room_id": "state", "query": "What was the tungsten queue decision?",
+                 "limit": 1, "history": False}
+        entry, = self.post(self.alice, "states", query)["states"]
+        self.assertEqual(entry["key"], "z-cutover")
+        self.assertEqual(entry["current"]["revision_id"], second["revision_id"])
+        self.assertEqual(entry["match"], {"kind": "earlier_revision", "revision_id": first["revision_id"]})
+        self.assertNotIn("history", entry)
+        self.assertNotIn("tungsten", json.dumps(entry))
+        schema = next(tool["inputSchema"] for tool in list_tools() if tool["name"] == "memory_state")
+        self.assertEqual(schema["properties"]["query"], {"type": "string"})
+        bridge = Bridge(self.base.removesuffix("/v1/workspaces"), "project", self.alice)
+        self.assertEqual(bridge.call({"name": "memory_state", "arguments": query})["structuredContent"]["states"], [entry])
+
+        historical, = self.post(self.alice, "states", {**query, "at_seq": earlier["valid_from_seq"]})["states"]
+        self.assertEqual(historical["current"]["revision_id"], first["revision_id"])
+        self.assertEqual(historical["match"]["kind"], "selected_revision")
+        future_words = self.post(self.alice, "states", {
+            **query, "query": "cobalt stream", "at_seq": earlier["valid_from_seq"],
+        })
+        self.assertEqual(future_words["states"], [])
+        self.assertEqual(self.post(self.alice, "states", {**query, "query": "zirconium"})["states"], [])
+        self.post(self.bob, "states", query, status=404)
+
+        self.post(self.admin, f"memories/{first['revision_id']}/withdraw", {})
+        self.assertEqual(self.post(self.alice, "states", query)["states"], [])
+        selected, = self.post(self.alice, "states", {**query, "query": "cobalt stream"})["states"]
+        self.assertEqual(selected["current"]["revision_id"], second["revision_id"])
+
+    def test_state_query_scopes_speaker_belief_and_respects_as_of(self):
+        self.post(self.admin, "rooms", {"room_id": "state"})
+        self.post(self.admin, "rooms/state/members", {"principal": "alice", "role": "member"})
+        first = self.memory(self.alice, "protocol", "Use the opal procedure")
+        second = self.memory(self.alice, "protocol", "Use the jasper procedure", first["revision_id"])
+        self.memory(self.admin, "protocol", "Use the ruby procedure", second["revision_id"])
+        history = self.post(self.alice, "states", {"room_id": "state", "key": "protocol"})["states"][0]["history"]
+        at = history[-1]["valid_from_seq"]
+        query = {"room_id": "state", "query": "opal", "principal": "alice"}
+        now, = self.post(self.alice, "states", query)["states"]
+        self.assertEqual(now["current"]["revision_id"], second["revision_id"])
+        self.assertEqual({item["author"] for item in now["history"]}, {"alice"})
+        previous, = self.post(self.alice, "states", {**query, "at_seq": at})["states"]
+        self.assertEqual(previous["current"]["revision_id"], first["revision_id"])
+        self.assertEqual([item["revision_id"] for item in previous["history"]], [first["revision_id"]])
 
 
 if __name__ == "__main__":

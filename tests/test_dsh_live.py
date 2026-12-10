@@ -181,9 +181,15 @@ class LiveDshTest(unittest.TestCase):
         client = WorkspaceClient(endpoint, "demo", author)
         client.post("rooms", {"room_id": "backend"})
         client.post("rooms/backend/members", {"principal": "bob", "role": "member"})
+        retired = client.post("evidence", {"scope": "room:backend", "source": "native:old",
+                                          "quote": "Route incoming traffic through tungsten."})
+        old = client.post("memories", {**retired, "scope": "room:backend", "key": "gateway-freeze", "kind": "decision",
+                                       "assertion": "Route incoming traffic through tungsten.", "allow_declared": True})
+        client.post(f"memories/{old['revision_id']}/confirm", {})
         evidence = client.post("evidence", {"scope": "room:backend", "source": "native:local", "quote": marker})
         proposed = client.post("memories", {**evidence, "scope": "room:backend", "key": "gateway-freeze", "kind": "decision",
-                                            "assertion": marker, "allow_declared": True})
+                                            "assertion": marker, "allow_declared": True,
+                                            "expected_revision_id": old["revision_id"]})
         revision = proposed["revision_id"]
         client.post(f"memories/{revision}/confirm", {})
         calendar = client.post("evidence", {"scope": "room:backend", "source": "native:calendar",
@@ -208,10 +214,14 @@ class LiveDshTest(unittest.TestCase):
         bundle = ROOT / "quotemem_team/dsh_native"
         dsh("plugin", "--profile", "headless", "add", "--offline", bundle)
         model.tool_prefix = ""
-        model.plan = (("memory_state", {"keys": ["gateway-freeze"]}),)
+        model.plan = (("memory_state", {"keys": ["gateway-freeze"]}),
+                      ("memory_state", {"query": "tungsten", "limit": 1}))
         explicit = [json.loads(line) for line in dsh("--profile", "headless", "--json", "Check the current state.").splitlines()]
-        details = next(result_content({"content": event["result"]}) for event in explicit if event["type"] == "tool_result")
+        details, searched = [result_content({"content": event["result"]}) for event in explicit if event["type"] == "tool_result"]
         self.assertEqual(details["states"][0]["current"]["revision_id"], revision)
+        self.assertEqual(searched["states"][0]["current"]["revision_id"], revision)
+        self.assertEqual(searched["states"][0]["match"], {"kind": "earlier_revision", "revision_id": old["revision_id"]})
+        self.assertNotIn("tungsten", json.dumps(searched))
         model.plan = ()
         model.requests.clear()
         query = "gateway 当前决定是什么？"

@@ -41,6 +41,23 @@ def rank_score(relevance, key, memory_id, *, decision_fallback=False):
     return (-relevance, key, memory_id) if relevance or decision_fallback else None
 
 
+def rank_state(query, key, current, history):
+    """Use earlier wording to find a lineage without returning it as the current state."""
+    key_hits = query & terms(key)
+    current_hits = key_hits | (query & terms(current["assertion"]))
+    strongest = len(current_hits)
+    match = {"kind": "selected_revision" if current_hits - key_hits else "key",
+             "revision_id": current["revision_id"]}
+    for version in history:
+        hits = key_hits | (query & terms(version["assertion"]))
+        if len(hits) > strongest:
+            strongest = len(hits)
+            match = {"kind": "earlier_revision", "revision_id": version["revision_id"]}
+    if not strongest:
+        return None
+    return (-strongest, -len(current_hits), key), match
+
+
 def selected_cutoff(query, items, limit, shared_only=False):
     memories = [item for item in items if "memory_id" in item and item.get("kind") != "required_memory"]
     if limit is None or len(memories) != limit:

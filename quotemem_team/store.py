@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from . import delivery, evidence_paths, journal, memory_index, rooms, semantic, sharing
 from .migrations import migrate
-from .search import rank, rank_score, selected_cutoff, terms
+from .search import rank, rank_score, rank_state, selected_cutoff, terms
 from .visibility import BLOCKED_TASKS, permits_derivation, readable_support_sql, role_scope, room_audience, scoped, visible_sql
 
 
@@ -351,6 +351,8 @@ class Store:
         """
         room = rooms.room_id(body.get("room_id"))
         rooms.require_member(db, actor, room)
+        query = body.get("query")
+        query_terms = terms(text(query, 2000)) - semantic.STOP_WORDS if query is not None else None
         key = body.get("key")
         if key is not None:
             key = text(key, 120)
@@ -371,6 +373,8 @@ class Store:
         include_history = body.get("history", True)
         if type(include_history) is not bool:
             raise Problem(422, "invalid_history_flag")
+        if query_terms is not None and not query_terms:
+            return {"room_id": room, "at_seq": at, "principal": principal, "states": []}
         scope = f"room:{room}"
         arguments = {**scoped(actor), "scope": scope}
         key_filter = ""
@@ -383,9 +387,10 @@ class Store:
         heads = {row["key"]: row["current"] for row in db.execute(
             "SELECT m.key,m.current FROM memories m WHERE m.workspace=:workspace AND m.scope=:scope "
             "AND m.current IS NOT NULL AND " + visible_sql("m") + key_filter +
-            " ORDER BY m.key LIMIT :limit", {**arguments, "limit": limit})}
+            " ORDER BY m.key" + (" LIMIT :limit" if query_terms is None else ""),
+            {**arguments, "limit": limit})}
         event_filter = ""
-        if key is None and selected_keys is None and heads:
+        if query_terms is None and key is None and selected_keys is None and heads:
             arguments["keys"] = json.dumps(sorted(heads))
             event_filter = " AND h.key IN (SELECT value FROM json_each(:keys))"
         events = [dict(row) for row in db.execute(
@@ -407,14 +412,6 @@ class Store:
                 "WHERE v.id IN (SELECT value FROM json_each(:revisions)) AND m.workspace=:workspace "
                 "AND " + visible_sql("m") + " AND " + sharing.revision_acl("v") +
                 " AND v.id NOT IN (SELECT id FROM invalid)", arguments)}
-        dependencies = {}
-        if revisions:
-            for row in db.execute(
-                "SELECT d.child,d.parent FROM version_dependencies d "
-                "JOIN versions pv ON pv.id=d.parent JOIN memories pm ON pm.id=pv.memory_id "
-                "WHERE d.child IN (SELECT value FROM json_each(:revisions)) AND pm.workspace=:workspace "
-                "AND " + visible_sql("pm") + " AND " + sharing.revision_acl("pv"), arguments):
-                dependencies.setdefault(row["child"], []).append(row["parent"])
         from_seq, to_seq = {}, {}
         for event in events:
             if event["next_revision"]:
@@ -433,12 +430,16 @@ class Store:
                 "revision_id": ref, "assertion": row["assertion"], "kind": row["kind"],
                 "state": row["state"], "author": row["author"],
                 "valid_from_seq": from_seq.get(ref), "valid_to_seq": to_seq.get(ref),
-                "current": heads.get(row["key"]) == ref, "dependencies": dependencies.get(ref, []),
+                "current": heads.get(row["key"]) == ref, "dependencies": [],
                 "evidence": evidence,
             })
-        result = []
+        result, priorities = [], {}
         for state_key, history in sorted(grouped.items()):
             history.sort(key=lambda item: (item["valid_from_seq"] or 0, item["revision_id"]), reverse=True)
+            if query_terms is not None:
+                history = [item for item in history if item["state"] == "confirmed"
+                           and (at is None or (item["valid_from_seq"] or 0) <= at)
+                           and (principal is None or item["author"] == principal)]
             if principal is not None:
                 authored = [item for item in history
                             if item["author"] == principal and item["state"] == "confirmed"]
@@ -452,10 +453,31 @@ class Store:
             else:
                 current = next((item for item in history if item["current"]), None)
             entry = {"key": state_key, "current": current}
+            if query_terms is not None:
+                if current is None:
+                    continue
+                ranked = rank_state(query_terms, state_key, current, history)
+                if ranked is None:
+                    continue
+                priorities[state_key], entry["match"] = ranked
             if include_history:
                 entry["history"] = history
             result.append(entry)
-        return {"room_id": room, "at_seq": at, "principal": principal, "states": result[:limit]}
+        if query_terms is not None:
+            result.sort(key=lambda item: priorities[item["key"]])
+        result = result[:limit]
+        selected = {item["revision_id"]: item for entry in result
+                    for item in [entry["current"], *entry.get("history", ())] if item is not None}
+        if selected:
+            for row in db.execute(
+                "SELECT d.child,d.parent FROM version_dependencies d "
+                "JOIN versions pv ON pv.id=d.parent JOIN memories pm ON pm.id=pv.memory_id "
+                "WHERE d.child IN (SELECT value FROM json_each(:selected)) AND pm.workspace=:workspace "
+                "AND " + visible_sql("pm") + " AND " + sharing.revision_acl("pv"),
+                {**arguments, "selected": json.dumps(sorted(selected))},
+            ):
+                selected[row["child"]]["dependencies"].append(row["parent"])
+        return {"room_id": room, "at_seq": at, "principal": principal, "states": result}
 
     @staticmethod
     def authorized_revision(db, actor, revision):
