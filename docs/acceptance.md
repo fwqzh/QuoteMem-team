@@ -3366,6 +3366,47 @@ python -m examples.groupmem_minilm_full \
   --audit
 ```
 
+### Trace exact subject phrases across original messages
+
+This retrieval-only trial adapts beam search over evidence paths to
+original team messages. It starts from question matches and visible
+source excerpts, then follows same-channel replies or rare exact
+phrases shared between sources. The ranker prefers paths that cover
+complementary question terms, with a time-order check for change
+questions. An unseen part of a displayed excerpt cannot start a
+phrase link. [PropRAG](https://aclanthology.org/2025.emnlp-main.317/)
+
+The trial replayed all 715 frozen ordinary contexts from the audited
+475/715 run. The new supplement placed up to two complete paths
+first, with an 800-token reservation for those paths and the same
+1,600-token ceiling for the full supplement. Remaining space was
+available to the existing MiniLM-ranked messages. Both versions
+retained the ordinary evidence. Selection ran before the audit
+read benchmark answers or prior verdicts.
+
+The audit checked 1,430 paths against original message bodies and
+reply pointers, including 1,147 two-hop paths. The new and prior
+supplements averaged 1,218 and 1,208 added tokens, respectively.
+The following counts cover cases with a matchable corpus phrase
+that was absent from the ordinary evidence.
+
+| Cases | Eligible | MiniLM supplement shows phrase | Path supplement shows phrase |
+| --- | ---: | ---: | ---: |
+| All | 132 | 13 | 7 |
+| Earlier wrong answers | 73 | 5 | 0 |
+| Multi-hop and knowledge-update cases | 63 | 6 | 3 |
+| Earlier wrong multi-hop and knowledge-update answers | 47 | 2 | 0 |
+
+The path supplement added no new phrase matches and lost six
+previous matches across the 132 cases. Paths added a mean of
+2.86 different source IDs per case and displaced 2.90 existing
+supplement IDs. Following verifiable source links found many new
+records, but the chosen paths rarely carried the missing clue.
+These counts measure literal evidence coverage only. No new model
+answers were generated. The trial cost zero and the highest
+verified full answer score remains 475/715. The sealed packets and
+audit live under `bench-results/groupmem-phrase-paths-20261210/`.
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
