@@ -5168,6 +5168,108 @@ CNY 799.238330, leaving CNY 50.761670 under the CNY 850 cap.
 The protocol, requests, and clustered results are under
 `bench-results/groupmem-context-repeat-20261210/`.
 
+### Expand preview candidates using vocabulary from separate discussions
+
+The control interleaves query-only lexical, full-coverage BGE, and
+contextual event retrieval outside the original preview IDs.
+Feedback estimates term weights from the first 36 original previews.
+A term needs support from at least two authors. One policy uses one
+feedback model. Another estimates up to three models, each using
+previews from one discussion topic and discounting words present in
+the other early previews. Both feedback runs retain the query-only
+hybrid lane. All policies preserve the first 64 original previews
+and share each question's original preview budget and 110-item cap.
+Reference matching happens after the 715 ranked decks are sealed.
+[Relevance feedback and term weighting](https://trec.nist.gov/pubs/trec18/papers/uiuc.MQ.pdf)
+
+| Policy | Bank at 240 on the 54 earlier misses | First 26 | Matching source in preview | Matching phrase shown |
+| --- | ---: | ---: | ---: | ---: |
+| Query-only hybrid | 22 | 7 | 6 | 2 |
+| Hybrid with shared feedback | 21 | 4 | 3 | 1 |
+| Hybrid with contrastive topic feedback | 20 | 4 | 2 | 0 |
+
+Across all 715 questions with 297 searchable references, the original
+preview lists had a matching original in 177 cases. The query-only
+hybrid moved this to 181 by gaining 11 and losing seven. Its
+preview text showed the phrase in 122 cases, compared with 123
+originally. Each of the three variants offered at least one source
+in three of the 11 previously verified rescue cases and the full
+witness set in two. The original previews offered one of those
+witnesses. The coverage and preview-text results favor improving
+selection and excerpt display in the existing deeper bank. The
+feedback policies remain experimental. This trial used no API calls.
+
+Full ranked decks and source audits are under
+`bench-results/groupmem-contrastive-previews-20261210/`.
+
+### Rerank one deeper bank and display the best-scoring original excerpt
+
+The follow-up uses the same 240-source hybrid bank and preview
+budget for four comparisons. The first keeps the hybrid order.
+The second scores original messages with the pinned MiniLM
+cross-encoder. The third also scores up to two contiguous snippets
+per message and takes the strongest score for ranking. The fourth
+keeps that ranking and displays the original snippet when it
+outscored the message view. The original message view is subject
+to the pinned encoder's 184-token input limit. Every shown snippet
+retains its original message ID and offsets. In all arms the leading
+64 previews remain fixed.
+[Passage score aggregation for document reranking](https://arxiv.org/abs/2105.09816)
+
+The 54 diagnostic questions are the prior misses whose original
+preview bank lacked a phrase-matching message. The separately
+sampled cohort has 48 questions, eight from each question type,
+drawn without prior verdicts from outside the diagnostic and the
+reserved roster. Neither group supplies reference phrases or
+verdicts to MiniLM. The inspection metrics measure candidate and
+snippet coverage at the preview stage.
+
+| Policy | Matching originals in the first 26 on 54 misses | Matching originals in previews | Matching phrases shown |
+| --- | ---: | ---: | ---: |
+| Query-only hybrid | 7 | 6 | 2 |
+| MiniLM original-message view | 11 | 9 | 6 |
+| MiniLM with original and window views | 11 | 9 | 6 |
+| Same rank, show the best original window | 11 | 9 | 7 |
+
+All arms had 22 recoverable literal matches in the complete bank.
+On the 48 stratified questions, 18 had a searchable reference.
+The query-only hybrid showed eight matches and each MiniLM arm
+showed nine. Exact windows made six matching phrases newly visible
+across the two cohorts relative to hybrid. Examples of new
+phrases directly identify the emergency workflow scope, the retry
+assertion, the teams aligning on KPI definitions, and the required
+override sign-off. One example gives a partial normalization
+prerequisite. A date match describes a condition for locking a date,
+which still requires checking against the question's requested
+posting event.
+
+Reranking ran locally. The ranked previews and source audit are under
+`bench-results/groupmem-window-preview-20261210/`. A targeted
+reader trial used six questions with newly visible reference phrases and
+twelve comparison questions sampled by type. Both arms ran the same DeepSeek
+preview selector, original-message reader, MiniLM supplement, answer and
+judge with matched settings and differing previews. The answer model was
+`deepseek-v4-flash-0731`, with an 8,192-token budget and an empty-answer retry.
+
+| Cohort | Original previews | Reranked windows | Gained | Lost |
+| --- | ---: | ---: | ---: | ---: |
+| Six selected visibility cases | 1/6 | 1/6 | 1 | 1 |
+| Twelve stratified comparison cases | 9/12 | 9/12 | 0 | 0 |
+| Total | 10/18 | 10/18 | 1 | 1 |
+
+In five of the six visibility cases the selector opened a newly offered,
+phrase-matching original. The answer gained one retry-assertion question
+and lost one expected-posting-date question. Opening an original records a
+selector action. The literal match alone does not establish that the
+required evidence reached or supported the final answer. The pilot found
+no net accuracy gain. The policy remains experimental.
+
+The audit reconstructed all 110 successful model responses. This trial
+cost at most CNY 2.046624, bringing cumulative upper cost to CNY 801.284954
+and leaving CNY 48.715046 under the CNY 850 cap. The sealed protocol,
+paired answers, usage and propagation audit are under
+`bench-results/groupmem-window-preview-reader-20261210/`.
+
 ### Compare listwise reranking at a fixed candidate budget
 
 The local experiment uses the publisher's Jina reranker v3 MLX port.
