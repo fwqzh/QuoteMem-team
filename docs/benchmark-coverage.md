@@ -107,6 +107,69 @@ answer directories from the same model, prompt set and dataset revision.
 The runner reads their answer text and seals their fingerprints in its run
 protocol.
 
+### Native QuoteMem and Team on identical group chats
+
+On a 24-question paired pilot, the Team room hybrid reader scored **12/24**
+and native QuoteMem 0.3.3 scored **11/24**. Eleven answers were correct in
+both systems, twelve were incorrect in both, and one favored Team. The
+two-sided exact paired test gives p = 1.0. This pilot compares two memory
+systems. Isolating the effect of an individual component requires holding
+the remaining components fixed.
+
+| Four questions of each type | Native QuoteMem | Team room hybrid |
+| --- | ---: | ---: |
+| Abstention | 4 | 4 |
+| Knowledge update | 2 | 2 |
+| Multi-hop | 1 | 1 |
+| Temporal | 2 | 2 |
+| Term ambiguity | 0 | 1 |
+| User implicit | 2 | 2 |
+
+The single difference was Finance `term_ambiguity_44`. The reference deadline
+was 2025-07-18. Both responses mentioned July 18. The native-arm response
+withheld a deadline for the precise rollback requirement. The Team-arm
+response gave July 18 and qualified the missing detail. Only the latter
+received credit from the common judge.
+
+**Inputs.** The [sample manifest](benchmarks/groupmem-native-paired-sample-2026-12-11.json)
+identifies every question and source message at the dataset revision given
+above. Before any grading, the minimum SHA-256 of
+`quotemem-paired-20261210|Domain|id` selected one question from each
+domain and type. Each domain's shared message pool contained the five highest
+lexical matches per question from Team's existing `TranscriptIndex.scores`,
+their available parents, and six deterministic distractors. Ties used message
+ID. Both systems received the same 202 messages, with identical channel,
+speaker, role and timestamp headers. Each domain occupied its own scope.
+The reduced histories can omit information assumed by the full-corpus
+reference answers.
+
+**Systems.** The native arm used the published 0.3.3 wheel, the benchmark
+HTTP service and its lean-local Add pipeline. The measured run used the
+supported `QUOTEMEM_EXTRACT_REQUEST_EFFORT=none` setting with
+`deepseek-v4.1-flash-1017` for native memory processing. A first attempt
+encountered truncated writes at the test gateway's 8,192-token cap. It was
+stopped and its workspace excluded. The measured run used a clean workspace,
+preserved explicit native token limits and acknowledged all 31 batches.
+Team ran the room API at `02159fd`, one quoted memory per input message,
+then queried its hybrid room index. Both systems used
+`qwen3.7-text-embedding` at 1,024 dimensions. The Team arm used the
+compatible embedding endpoint for both documents and queries. The four-reader
+calendar safeguard and full-corpus MiniLM route were outside this experiment.
+
+**Reader and judge.** Both HTTP services returned ten results for each
+question. Both arms used the same upstream reader and judge prompts, upstream
+parser, and a 24,000-byte passage budget. DeepSeek `deepseek-v4-flash-0731`
+answered with an 8,192-token cap and graded both sets of answers. No arm
+name went to the judge. All 48 answer and verdict request digests were
+reconstructed from the question, source passages, model options and official
+reference. The [paired verdicts](benchmarks/groupmem-native-paired-2026-12-11.csv)
+include hit counts and actual passage bytes. Team averaged 4,994 bytes per
+question, native 6,925 bytes.
+
+The local conservative cost bound was CNY 7.344225, including the stopped
+attempt and four unsettled requests charged at their reserved maximum.
+The cumulative upper bound became CNY 839.045981 of 850.
+
 ## How to read the other benchmarks
 
 - **Team Memory Score** is the permission/correctness half. It is a project
