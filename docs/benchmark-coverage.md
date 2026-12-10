@@ -6,7 +6,7 @@ and scales differ.
 
 | Benchmark | Scope | Current result | Status |
 |---|---|---|---|
-| [GroupMemBench](#groupmembench) | 4 domains, 715 questions, multi-party | **66.43%** (475/715) best full run, **64.90%** (464/715) fresh repeat. DeepSeek-V4-Flash answers and judges both. | Full replays and paired retrieval probes |
+| [GroupMemBench](#groupmembench) | 4 domains, 715 questions, multi-party | **66.43%** (475/715) best full run, **64.90%** (464/715) fresh repeat. The optional disputed-answer check scored **67.13%** and **65.87%** on those fixed answer archives. DeepSeek-V4-Flash answers and judges. | Fresh runs and paired archive replays |
 | Team Memory Score | 10 permission/correctness scenarios | **59.0**, 10/10 scenarios | run |
 | [LongMemEval-S](https://arxiv.org/abs/2410.10813) | 500 questions, single-user, long sessions | 92.77% all-session@10; 436/470; token F1 0.2607 | run (retrieval + reader) |
 | [LoCoMo](https://arxiv.org/abs/2402.17753) conv-26 | 138 questions, single-user | 0.3100 token F1; 4 exact | run |
@@ -64,6 +64,48 @@ In a separate refusal study on 27 disjoint cases with disagreement among
 readers, an evidence recheck improved abstention from 3/14 to 8/14.
 The answerable score stayed at 4/13. No fresh full run was made with
 this policy. [Paired study and audit](https://github.com/fwqzh/QuoteMem-team/blob/1e67fa86a1eccc6e0c03de0604d3623e18212717/docs/acceptance.md#recheck-source-disagreements-before-abstaining).
+
+### Source checks for disputed answers
+
+The optional reader checks a concrete answer when at least one of three other
+DeepSeek-V4-Flash answers explicitly says the conversation lacks evidence.
+It reopens the primary reader's original message bodies. To withdraw the answer,
+the reviewer must identify a source and quote a matching passage. The final
+version leaves explicit calendar and duration questions with the primary
+reader. The check receives the question, asker, candidate answers and scoped
+messages. Only the grader uses the reference answer.
+
+| Same 715 questions | Primary | First source check | Source check with calendar safeguard | Abstention, before → after | Other five types, before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Best-run archive | 475 | 480 | **480/715 (67.13%)** | 66 → **71** / 109 | 409 → **409** / 606 |
+| Repeat archive | 464 | 470 | **471/715 (65.87%)** | 60 → **67** / 109 | 404 → **404** / 606 |
+
+The first check converted one correct temporal answer in the repeat archive
+to a refusal. We added the calendar safeguard after seeing that regression.
+It reviewed 23 cases in the best archive and 31 in the repeat. Five and seven
+previously wrong answers became correct. Every previously correct answer kept
+its score in both archives. One already incorrect answerable response in the
+repeat changed to a refusal.
+
+Both observations use the same 715 public questions. Each primary uses the
+other primary and two earlier readers as its three alternative answers. The
+evaluation reused their authenticated requests, answers and verdicts. Only
+changed answers needed a new or previously recorded judgment of the exact
+response. All four domains used `deepseek-v4-flash-0731` for answering and
+judging. The first check used 44 new API requests at a conservatively accounted
+CNY 1.983. Evaluating the calendar safeguard used zero additional calls. A
+fresh deployment would also need to generate its alternatives. The combined
+reader has yet to be evaluated on fresh answers or unseen questions.
+
+The [per-question results](benchmarks/groupmembench-guarded-2026-12-10.csv)
+include both primary verdicts, both candidate versions, review flags and
+answer changes. The [archive replay](https://github.com/fwqzh/QuoteMem-team/blob/2cddfc54a786d9ed36051ecc4785bfcc4e845495/examples/groupmem_calendar_guard_replay.py)
+reconstructs the decisions from the authenticated receipts. To enable the
+same policy in the [MiniLM benchmark runner](../examples/groupmem_minilm_full.py),
+pass `--disagreement-archives RUN1 RUN2 RUN3` pointing to three distinct audited
+answer directories from the same model, prompt set and dataset revision.
+The runner reads their answer text and seals their fingerprints in its run
+protocol.
 
 ## How to read the other benchmarks
 

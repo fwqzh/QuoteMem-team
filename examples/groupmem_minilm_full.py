@@ -12,8 +12,11 @@ import sys
 
 import numpy as np
 
+from examples.groupmem_alternative_answers import load_alternatives
 from examples.groupmem_best_full import linked_input
+from examples.groupmem_calendar_safe_guard import calendar_request, review_disputed_fact
 from examples.groupmem_claim_review import ReviewSources
+from examples.groupmem_guarded_reader import needs_review
 from examples.groupmem_local_evidence_answer_trial import EXTRA_TOKENS, extend
 from examples.groupmem_topic_time import TopicTime
 from examples.groupmem_topic_time_trial import best_sources, unique
@@ -62,7 +65,7 @@ class OriginalSupplement:
         return extend(prefix, ranked, self.archive, measure)
 
 
-def build(assets, output, ledger):
+def build(assets, output, ledger, *, disagreement_archives=(), budget=BUDGET, project_cap=PROJECT_CAP):
     frozen = assets / "groupmem-main-52e2c3d-full-20261208"
     with import_from(frozen):
         from prepare import load
@@ -79,6 +82,9 @@ def build(assets, output, ledger):
     grader = load("minilm_full_hashes", engine.COMPARISON / "run.py")
     hash_file = grader.sha
     protocol = json.loads((frozen / "protocol.json").read_text())
+    alternative_answers, alternative_manifests = {}, {}
+    if disagreement_archives:
+        alternative_answers, alternative_manifests = load_alternatives(disagreement_archives, protocol)
     for name in ("prepare.py", "previews.jsonl"):
         source = frozen / name
         if hash_file(source) != protocol["file_hashes"][str(source)]:
@@ -109,11 +115,17 @@ def build(assets, output, ledger):
     dense = adapter.Embedder(span / "model", threads=6)
 
     engine.RUN, engine.PRIOR_COST = output, ledger
-    engine.CAP, engine.TOTAL = BUDGET, PROJECT_CAP
+    if not (budget.is_finite() and project_cap.is_finite() and 0 < budget <= project_cap):
+        raise ValueError("Expected positive finite run and project budget caps")
+    engine.CAP, engine.TOTAL = budget, project_cap
     write = engine.write
     paths = [Path(__file__), local_protocol, dense_protocol, *expected]
     paths.extend(Path("examples") / f"groupmem_{name}.py" for name in
                  ("topic_time", "topic_time_trial", "local_evidence_answer_trial", "claim_review"))
+
+    if disagreement_archives:
+        paths.extend(Path("examples") / f"groupmem_{name}.py" for name in
+                     ("guarded_reader", "calendar_safe_guard", "alternative_answers", "archive_answerability", "archive_agent", "bridges"))
 
     with import_from(assets / "groupmem-contextual-index-20261207"):
         from compare_dense import raw_vectors
@@ -194,6 +206,20 @@ def build(assets, output, ledger):
                     break
             else:
                 raise ValueError("incomplete answer")
+            review_record = {}
+            if disagreement_archives:
+                draft = answer
+                alternatives = alternative_answers[case]
+                visible = self.supplements[domain].visible
+                disputed = not calendar_request(ask) and needs_review(draft, alternatives)
+                originals = visible.packets(evidence) if disputed else []
+                decision = review_disputed_fact(ask, author, draft, alternatives, originals,
+                                                lambda *request: call(case, *request))
+                answer = decision.answer
+                review_record["disagreement_review"] = {
+                    "draft": draft, "reviewed": decision.reviewed, "source": decision.source,
+                    "quote": decision.quote, "kept_date": decision.kept_date,
+                }
             rubric = f"Question:\n{ask}\n\nGold Answer:\n{item['answer']}\n\nAgent Answer:\n{answer}\n"
             for stage in ("judge", "judge_retry"):
                 response, end = call(case, stage, self.prompts["judge"], rubric, False, 2048)
@@ -204,7 +230,7 @@ def build(assets, output, ledger):
                 raise ValueError("incomplete verdict")
             return {
                 "case": case, "category": item["id"].rsplit("_", 1)[0], "answer": answer, "correct": verdict,
-                "opened": ids, "preview_count": len(previews), "preview_tokens": deck["tokens"],
+                **review_record, "opened": ids, "preview_count": len(previews), "preview_tokens": deck["tokens"],
                 "reader_tokens": self.measure(evidence), "evidence": evidence,
                 "evidence_sha256": grader.digest(evidence), "selection": selection,
                 "selection_valid": engine.decode(selection) is not None, "answer_retry": not thinking,
@@ -220,6 +246,9 @@ def build(assets, output, ledger):
                                      "candidates": PACKING_CANDIDATES},
                 cost_basis="peak rates without cache discounts",
             )
+            if disagreement_archives:
+                value["alternative_answer_archives"] = alternative_manifests
+                value["review_policy"] = "Review disputed facts against original messages and preserve explicit time answers"
             value["file_hashes"].update({str(file.resolve()): hash_file(file) for file in paths})
             for name in ("finance", "healthcare", "manufacturing", "technology"):
                 manifest = assets / "groupmem-contextual-index-20261207" / f"bge-{name}/complete.json"
@@ -234,7 +263,11 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--assets", type=Path, required=True)
     cli.add_argument("--output", type=Path, required=True)
+    cli.add_argument("--disagreement-archives", type=Path, nargs=3, metavar=("RUN1", "RUN2", "RUN3"),
+                     help="Enable the guarded reader using three completed, scope-matched answer archives.")
     cli.add_argument("--budget-ledger", type=Path, required=True)
+    cli.add_argument("--run-cap", type=Decimal, default=BUDGET, help="Maximum additional spend in CNY")
+    cli.add_argument("--project-cap", type=Decimal, default=PROJECT_CAP, help="Cumulative budget in CNY")
     cli.add_argument("--key-file", type=Path)
     cli.add_argument("--workers", type=int, default=20, choices=range(1, 33))
     mode = cli.add_mutually_exclusive_group()
@@ -247,7 +280,9 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     with (output / ".lock").open("a") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        replay = build(args.assets.resolve(), output, args.budget_ledger.resolve())
+        replay = build(args.assets.resolve(), output, args.budget_ledger.resolve(),
+                       disagreement_archives=args.disagreement_archives or (),
+                       budget=args.run_cap, project_cap=args.project_cap)
         if args.audit:
             replay.audit()
         elif args.preflight:
