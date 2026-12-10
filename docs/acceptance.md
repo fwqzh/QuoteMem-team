@@ -4662,6 +4662,86 @@ python -m examples.groupmem_answer_entailment_trial audit \
   --output bench-results/groupmem-answer-entailment-20261210
 ```
 
+### Verify the relationship in an archived DeepSeek answer locally
+
+The local verifier compares original evidence against the audited
+DeepSeek answer pool. It groups surface-identical answers and gives
+each candidate the same packet of exact conversation excerpts. The
+packet reconstructs passages from the historical reader, earlier
+complete contexts, and the event supplement. Each excerpt retains
+its original message ID, speaker, recorded role, discussion, and
+timestamp. The verifier receives the original question. It produces
+only a candidate choice and source pointers. The historical answer
+stays the default when the verifier abstains or two presentations of
+the options disagree. The audit can also require both presentations
+to cite the same original message.
+
+The 4-bit Qwen3 checkpoint runs on device as a verifier. Every
+candidate answer and formal stored judgment comes from the
+archived DeepSeek runs. The packet builder and selector have no
+reference-answer input. The scored comparison samples sixteen
+eligible cases from each of the six question types before examining
+their saved verdicts.
+[Pinned MLX checkpoint](https://huggingface.co/mlx-community/Qwen3-4B-Instruct-2507-4bit/tree/50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b)
+
+The local verifier selected the supported claim in both choice
+orders on 22 of the 24 existing nearby-task counterexamples.
+Dates, owners, and approvals each scored 6/6. Distinct workstream
+status scored 4/6. In those two errors the first order succeeded
+and the reversed order selected the wrong state. The earlier
+DeBERTa classifier preferred the supported claim on 19 of the 24
+source/claim pairs, using independent support probabilities. The
+pair tests use synthetic text and different inference methods.
+
+| 96 archived cases, with at least two distinct answers each | Correct | Changed answers | Rescued | Regressed |
+| --- | ---: | ---: | ---: | ---: |
+| Historical answer | 59/96 | 0 | 0 | 0 |
+| First option order | 63/96 | 22 | 5 | 1 |
+| Agreement across both orders | 62/96 | 10 | 3 | 0 |
+| Agreement and shared original source | 62/96 | 10 | 3 | 0 |
+
+The two-order rule rescued one multi-hop, one temporal, and one
+term-ambiguity case. The exact paired difference is inconclusive
+(two-sided p = 0.25). At least one archived candidate had a consistent
+correct verdict in 84 of these 96 cases. The local verification ran in
+12.8 minutes. This comparison measures selection among saved answers on
+a stratified sample. The best fresh full score remains 475/715.
+
+A separate audit checked how much evidence survives packet
+construction on all 715 questions. The original full reader inputs
+showed a searchable reference phrase on 178 questions. The
+compact shared packet showed a phrase on 162, gaining six and
+losing 22 relative to those inputs. Choosing the shortest
+contiguous excerpt with the same matching vocabulary did not
+change the counts. Reserving three original-reader excerpts
+selected by the question added distinct sources within the same
+character limit and left those counts unchanged. The phrase
+comparison reuses the archived `groupmem-selection-fusion-20261208/measure.py`
+diagnostic. Among the 133 prior misses with a consistent correct
+archived candidate, the
+full historical inputs showed a literal phrase on 33 and the
+shared packet on 30. A matching phrase measures availability
+rather than the correctness of the surrounding relationship.
+
+Offline artifacts are under
+`bench-results/groupmem-local-verifier-20261210/`,
+`bench-results/groupmem-local-verifier-witnesses-20261210/`, and
+the three `groupmem-local-verifier-bank-*-20261210` directories.
+No API calls are made by these experiments. For local inference,
+use an isolated environment with MLX-LM and its compatible
+dependencies. Place the pinned model in the replay's `model/`
+directory.
+
+```sh
+run=bench-results/groupmem-local-verifier-witnesses-20261210
+python -m examples.groupmem_local_verifier prepare \
+  --dataset-dir groupmem-source --assets bench-results --output "$run"
+HF_HUB_OFFLINE=1 python -m examples.groupmem_local_verifier score \
+  --dataset-dir groupmem-source --assets bench-results --output "$run"
+python -m examples.groupmem_local_verifier audit \
+  --dataset-dir groupmem-source --assets bench-results --output "$run"
+```
+
 ### Learn relation-sensitive evidence ranking without benchmark answers
 
 This experiment learns lightweight ranking weights for overlaps between

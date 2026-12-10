@@ -193,22 +193,21 @@ def diagnose(args):
           "flagged by the local equivalence heuristic;", available["any_correct"], "oracle answers.", flush=True)
 
 
-def coverage(args):
-    """Bound the answer pool under optimistic and consistent historical verdicts."""
-    current, recent, december, pins = archives(args.assets)
-    consensus = args.assets / "groupmem-consensus-20261210"
+def historical_answers(assets, current, december):
+    """Load and verify additional audited DeepSeek outputs."""
+    consensus = assets / "groupmem-consensus-20261210"
     protocol = read(consensus / "protocol.json")
-    archived = args.assets / "groupmem-independent-candidate-evidence-20261209/run.py"
+    archived = assets / "groupmem-independent-candidate-evidence-20261209/run.py"
     assert sha(archived) == protocol["archived_reader"]
     for name, fingerprint in protocol["input_archives"].items():
         path = Path(name)
-        local = args.assets / path.relative_to("bench-results") if not path.is_absolute() else path
+        local = assets / path.relative_to("bench-results") if not path.is_absolute() else path
         assert sha(local) == fingerprint
-    rewritten = args.assets / "groupmem-best-full-20261210/pairs.jsonl"
+    rewritten = assets / "groupmem-best-full-20261210/pairs.jsonl"
     assert sha(rewritten) == protocol["extra_reader"]
     other = {row["case"]: row for row in map(json.loads, rewritten.read_text().splitlines())}
     def prior_rows(name):
-        return list(map(json.loads, (args.assets / name).read_text().splitlines()))
+        return list(map(json.loads, (assets / name).read_text().splitlines()))
 
     records = {
         "selective": {row["case"]: row for row in prior_rows("groupmem-preview-full-812b83c-20261205/pairs.jsonl")},
@@ -224,6 +223,13 @@ def coverage(args):
     historical = {case: [december[case], other[case], *(history[case] for history in records.values()),
                          joined[case]["enhanced"], joined[case]["original"]] for case in current}
     assert sum(any(item["correct"] for item in values) for values in historical.values()) == 592
+    return historical, sha(consensus / "protocol.json")
+
+
+def coverage(args):
+    """Bound the answer pool under optimistic and consistent historical verdicts."""
+    current, recent, december, pins = archives(args.assets)
+    historical, protocol = historical_answers(args.assets, current, december)
     counts, cases = {}, {}
     for key in sorted(current):
         baseline = current[key]
@@ -247,7 +253,7 @@ def coverage(args):
             )
     write(args.output / "archived-coverage.json", {"groups": counts, "cases": cases, "api_calls": 0,
                                                    "current_inputs": pins,
-                                                   "historical_protocol": sha(consensus / "protocol.json")})
+                                                   "historical_protocol": protocol})
     print(dict(counts["all"]), flush=True)
 
 
