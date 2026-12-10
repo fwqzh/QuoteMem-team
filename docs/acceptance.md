@@ -5423,6 +5423,94 @@ CNY 40.026257. The verified full result remains 475/715. The evidence
 availability check, sealed trial and exact paired comparison are under
 `bench-results/groupmem-missing-relation-20261210/`.
 
+
+### Bind a calendar expression to its original event and actor
+
+The event calendar stores the original message, clause and expression
+character offsets alongside the resolved day, any explicit adjacent
+clock, and the relation to the day. A “before” deadline keeps its
+operator. Relative days are resolved from the original message's clock.
+An event hour requires an explicit clock in the source text. The reader
+can inspect the exact event clause to distinguish different tasks in a
+single message.
+
+The matched comparison ranks the same dated clauses already displayed
+in the historical MiniLM packet. It compares lexical ranking, MiniLM
+on the original clause, MiniLM with the date masked, and scoring that
+also considers the event type. A fifth arm uses the shortest dependency
+path from the calendar phrase to a verb. It scores that verb and its
+local arguments with the same MiniLM model, retaining the predicate's
+original offsets. If a parse cannot find a governing verb, the reader
+uses the clause scores. On a local check it correctly linked “Monday”
+to filing and “Friday” to launching. In a nearby wording, it tagged
+“closes” as a noun and left the corresponding date at the fallback.
+[Syntactic dependency paths in temporal question answering](https://arxiv.org/abs/1703.05851)
+
+| Same displayed clauses | Top value on all 260 | Historical misses, out of 74 | Reserved cohort, out of 18 |
+| --- | ---: | ---: | ---: |
+| Lexical | 154 | 27 | 11 |
+| MiniLM with the original date | 149 | 29 | 11 |
+| MiniLM with the date masked | 143 | 25 | 10 |
+| Masked score with calendar relation | 150 | 27 | 10 |
+| Governing predicate and its arguments | 152 | 34 | 14 |
+
+The values were scored after ranking. The dependency arm gained four
+and lost one on the 18 reserved cases. Manual inspection found several
+correct bindings, including the precise calibration start time and the
+platform's boundary-confirmation deadline. It also found one mix-up
+between requests to confirm autoclave cycles made by different people.
+Among the eleven calendar-bearing multi-hop questions without a
+consistently correct archived answer, only three had a matching top
+value in the dependency arm, compared with two in the lexical arm.
+These counts measure value retrieval and support separate reader testing.
+
+An independent search over 82,192 original date bindings compared
+lexical retrieval and a route that also used the requested scope and
+calendar relation. It excluded calendar expressions already displayed
+to the historical answerer. At eight results, the two routes returned a
+matching calendar day on 94 and 110 of 260 questions. However, 251
+questions already had that day somewhere in their displayed clauses.
+The stronger search found two of the remaining nine days. Manual review
+verified that both new snippets mentioned the requested action.
+
+The offline comparisons used zero API calls. `groupmem_event_time_trial`
+runs with the pinned local MiniLM and optional spaCy 3.8.11 plus the
+English small pipeline 3.8.0 for dependency extraction. The local parser
+artifact is fingerprinted. `groupmem_calendar_retrieval_trial` ranks the
+scoped archive. The sealed local results are under
+`bench-results/groupmem-event-time-syntax-20261210/` and
+`bench-results/groupmem-calendar-retrieval-sealed-20261210/`.
+
+The reader follow-up uses 36 separately sampled cases with disagreement
+between the top lexical and dependency date values. It includes 18
+multi-hop and 18 temporal questions and excludes the reserved cases,
+the recent witnessed-follow-up sample, and the known multi-hop failures.
+Each DeepSeek arm sees the complete original packet. The two annotated
+arms receive the same format of up to two scoped date values and their
+verbatim clauses from the original packet. References enter only the
+judge. The matched trial caps are CNY 5.00 for the run and CNY 850
+for the project.
+
+| Cohort | Fresh original packet | Lexical date notes | Dependency date notes |
+| --- | ---: | ---: | ---: |
+| Multi-hop | 12/18 | 14/18 | 12/18 |
+| Temporal | 12/18 | 13/18 | 14/18 |
+| All | 24/36 | 27/36 | 26/36 |
+
+Against a fresh read of the original packet, lexical notes gained five
+and lost two (paired two-sided p = 0.453). Dependency notes gained six
+and lost four (p = 0.754). Dependency versus lexical gained four and
+lost five (p = 1.000). The archived original answers to this sample
+scored 27/36. These scores apply to questions on which the two rankings
+disagreed. The notes added 174.9 lexical and 170.8 dependency tokens per
+question, with every original passage retained. Both date-note readers
+remain experiments.
+
+`groupmem_calendar_reader_trial` replayed all 186 verifiable response
+records. The run cost at most CNY 4.772769, bringing cumulative upper
+spend to CNY 814.746512 with CNY 35.253488 remaining. The sealed
+reader comparison is under `bench-results/groupmem-calendar-reader-20261210/`.
+
 ### Verify delivery and isolate question-specific supporting passages
 
 The delivery audit replays every saved selector, answer, and judge response
