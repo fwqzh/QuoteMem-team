@@ -5270,6 +5270,76 @@ and leaving CNY 48.715046 under the CNY 850 cap. The sealed protocol,
 paired answers, usage and propagation audit are under
 `bench-results/groupmem-window-preview-reader-20261210/`.
 
+
+### Verify delivery and isolate question-specific supporting passages
+
+The delivery audit replays every saved selector, answer, and judge response
+from the 18-question window pilot. It reconstructs each exact answer request,
+checks the saved context hash, and resolves displayed source bodies against
+the scoped canonical archive. References are used after the context hashes
+are sealed. All 181 originals opened by the earlier reader and all 191
+opened by the window reader reached their corresponding answer requests.
+All five matching originals selected from the new previews arrived with the
+literal clue intact. Four of those five originals were absent from the
+original arm's final context. Six window-arm packets displayed a rare
+reference phrase across all 18 cases, compared with two in the earlier arm.
+Both arms still answered ten questions correctly.
+
+Among the inspected cases, the model omitted the named Ops and Reliability
+sign-off despite receiving the message that states it. Another answer
+combined the directly stated Ops, IT, and Planning list with additional
+teams mentioned in adjacent discussions. An unrelated discussion reused
+the reference date in a conditional statement about locking a date.
+The exact-match audit locates candidate clues. The source, requested
+relationship, and answer need separate checks.
+
+The same check covered both archived 715-question runs. Every selected
+original was present in both answer streams. Both runs missed 194 questions.
+Of the 87 shared errors with a searchable reference phrase, neither answer
+packet contained a match on 57, exactly one did on three, and both did on
+27. Of 34 shared knowledge-update errors with searchable references, 13
+had a visible match in both packets. Of 25 such multi-hop errors, six had
+matches in both. These counts help separate missing evidence from cases
+where the reader also needs to resolve scope, revision, or a missing hop.
+The matching metric does not assign the cause of any individual error.
+
+The replay uses `examples.groupmem_reader_delivery_audit`, with `--full`
+for the 715-question streams, and writes to
+`bench-results/groupmem-reader-delivery-20261210/`. It made zero API calls.
+
+The follow-up compares two fresh answers from the same available evidence.
+Both use the same DeepSeek answer and judge settings. The supported-packet
+arm asks for up to six original message IDs, with verbatim witnesses for
+what the messages contribute. It can keep a direct source, a connecting
+fact, an explicit open issue, or a competing decision. Only exact body
+quotes from the supplied originals are accepted. The answerer reads the
+selected message bodies, with the full packet as fallback if the selection
+is invalid or empty. The baseline answerer reads the unmodified packet.
+The sealed cohort has six visibility diagnostics and 30 separately sampled
+comparison questions, five of each type. Reports treat the 30 comparison
+cases as the primary cohort. Reference answers enter only the judge.
+The matched trial caps are CNY 9.50 for the run and CNY 850 for the project.
+
+| Cohort | Full packet | Supported packet | Gained | Lost |
+| --- | ---: | ---: | ---: | ---: |
+| 30 stratified comparison cases | 24/30 | 18/30 | 0 | 6 |
+| Six visibility diagnostics | 1/6 | 0/6 | 0 | 1 |
+| All cases | 25/36 | 18/36 | 0 | 7 |
+
+The paired exact two-sided p-value is 0.03125 on the stratified cohort.
+The smaller packets saved 5,845.1 source tokens per question on average.
+Three cases fell back to the full packet. The seven regressions span four
+question types, including two updates and two term ambiguities. Each
+regression had at least one verified verbatim witness, so quote validity
+alone was an insufficient gate for removing the surrounding evidence.
+This variant stays on the experiment branch. The verified full benchmark
+score remains 475/715.
+
+The audit verified all 175 model response records. The trial cost at most
+CNY 2.419131, bringing the cumulative upper cost to CNY 803.704085 and
+leaving CNY 46.295915. The prompts, cost records and separate cohort results
+are in `bench-results/groupmem-supported-packet-20261210/`.
+
 ### Compare listwise reranking at a fixed candidate budget
 
 The local experiment uses the publisher's Jina reranker v3 MLX port.
