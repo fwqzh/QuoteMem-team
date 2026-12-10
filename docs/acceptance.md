@@ -3238,6 +3238,68 @@ audit are under
 inference and added zero API cost. The reconciled remaining project
 budget is CNY 28.329397.
 
+### Rank original messages by locally highlighted evidence
+
+The replay gives both local ModernBERT checkpoints the same 100
+topic-dense originals on each of the 68 evidence-gap questions. GTE
+scores relevance across the complete question and message pair.
+VerbatimRAG scores original tokens and maps them to exact source
+offsets. It ranks a message by its highest surviving span score.
+The local inference loads pinned checkpoints and uses their native
+model classes. Question tokens and rendered message headings are
+excluded from the returned body excerpts.
+[GTE reranker](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base)
+[VerbatimRAG extractor](https://huggingface.co/KRLabsOrg/verbatim-rag-modern-bert-v2)
+
+| Ranking at 36 originals | Questions with a matching original out of 68 |
+| --- | ---: |
+| Original topic-dense order | 10 |
+| Topic dense interleaved with MiniLM | 13 |
+| GTE | 14 |
+| Topic dense interleaved with GTE | 13 |
+| VerbatimRAG | 19 |
+| Topic dense interleaved with VerbatimRAG | 18 |
+
+The VerbatimRAG interleave gained six and lost one versus the MiniLM
+interleave (exact paired p = 0.125). Thirteen of the 18 cases displayed
+the searchable phrase in an extracted span itself. The ranker passed
+the five-net-gain threshold for an independent answering trial.
+The retrieval audit is retrospective and made zero hosted calls.
+
+The live replay sampled 48 separate questions before reading verdicts.
+It excluded the retrospective 68, the reserved cohort, and the named
+candidate-verification and source-claim cohorts. The two rerank arms
+shared each question's 100-candidate bank and retained every ordinary
+reader passage in its original order. They could append up to ten
+complete originals and 1,600 source tokens. The answerer and judge
+both used `deepseek-v4-flash-0731`.
+
+| Reader | Correct | Knowledge update | Multi-hop | Abstention |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh ordinary reader | 27/48 | 8/12 | 5/12 | 6/8 |
+| Add originals ranked with MiniLM | 30/48 | 8/12 | 6/12 | 7/8 |
+| Add originals ranked with VerbatimRAG | 26/48 | 8/12 | 5/12 | 5/8 |
+
+The added contexts differed across both rerank arms on all 48 cases.
+VerbatimRAG corrected one and regressed five relative to MiniLM
+(exact paired p = 0.219). Eighteen of the 48 cases had a searchable
+reference phrase in the corpus, and the ordinary reader context
+already provided one for 16 of them. Neither supplement added a
+new matching phrase on those 48 cases. This cohort therefore gives
+limited information about the effect of adding new answer-bearing
+originals. Applying the same final packing rule to the retrospective
+68 exposed a new phrase on five cases with MiniLM and ten with
+VerbatimRAG. Packing the VerbatimRAG excerpts alone covered eight.
+
+The full-context arm used a mean of zero added tokens. The MiniLM
+and VerbatimRAG arms added 1,166 and 1,177 tokens, respectively.
+The audit reconstructed all 272 responses. The answering trial cost
+at most CNY 4.834557, bringing the project upper cost to CNY 591.370853
+and leaving CNY 8.629147. The result keeps the new ranker in the
+experiment branch. The highest verified full run remains 470/715.
+The local model files, ranked source receipts, and reader replay are
+under `bench-results/groupmem-local-evidence-20261210/`.
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
