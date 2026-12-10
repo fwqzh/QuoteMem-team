@@ -10,8 +10,10 @@ Start with the [two-person DSH trial](docs/dsh-room-intake.md#two-person-trial)
 for the full publish, recall, and withdrawal flow.
 For the combined accuracy and permission score, see the
 [Team Memory Score](docs/team-memory-score.md).
-Benchmark coverage and the protocol caveats are summarized in
-[benchmark-coverage.md](docs/benchmark-coverage.md).
+On GroupMemBench, the local MiniLM policy scored **475/715 (66.43%)** in
+its best full run and **464/715 (64.90%)** on a fresh replay, with
+DeepSeek-V4-Flash answering and judging both runs.
+[Protocol and per-question scores](docs/benchmark-coverage.md#groupmembench).
 
 ## Run the demo
 

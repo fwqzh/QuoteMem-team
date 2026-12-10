@@ -6,7 +6,7 @@ and scales differ.
 
 | Benchmark | Scope | Current result | Status |
 |---|---|---|---|
-| [GroupMemBench](https://arxiv.org/abs/2605.14498) | 4 domains, 715 questions, multi-party | **65.73%** (470/715) with selective original reads, up from **55.94%** (400/715) with channel-day retrieval. Both arms use DeepSeek-V4-Flash for answering and judging. A separate Qwen4-Max run scored 422/715 (59.0%). | Full replays and paired retrieval probes |
+| [GroupMemBench](#groupmembench) | 4 domains, 715 questions, multi-party | **66.43%** (475/715) best full run, **64.90%** (464/715) fresh repeat. DeepSeek-V4-Flash answers and judges both. | Full replays and paired retrieval probes |
 | Team Memory Score | 10 permission/correctness scenarios | **59.0**, 10/10 scenarios | run |
 | [LongMemEval-S](https://arxiv.org/abs/2410.10813) | 500 questions, single-user, long sessions | 92.77% all-session@10; 436/470; token F1 0.2607 | run (retrieval + reader) |
 | [LoCoMo](https://arxiv.org/abs/2402.17753) conv-26 | 138 questions, single-user | 0.3100 token F1; 4 exact | run |
@@ -14,14 +14,54 @@ and scales differ.
 | [CoMemBench](https://arxiv.org/abs/2609.32192) | 800 workflows, typed handoffs and isolation | — | aligns with TMS, but execution-heavy (Toolathlon/SWE-bench/Lean) |
 | [GroupAssistBench](https://arxiv.org/abs/2611.04867) | 50 anonymized real group chats, 1,374 L1 recall questions | 43.63% mean turn evidence recall with BM25 and neighbors vs 38.35% with BM25, 1,353 questions with available anchors | local retrieval diagnostic |
 
-## How to read this
+## GroupMemBench
 
-- **GroupMemBench** is the accuracy benchmark. EvoGroup Table 4 reports
-  **76.51%** for its Codex harness baseline with DeepSeek-V4-Flash as the
-  reader. That is an external reference on a different protocol. The local
-  results use the pinned 715 public questions and the same model for each
-  run's reader and judge. See the [EvoGroup paper](https://arxiv.org/html/2611.03868#A1.T4)
-  and [local protocols](acceptance.md#full-selective-original-read-replay).
+The best retained policy opens selected original messages, finds additional
+sources with local dense search and MiniLM reranking, and adds up to ten
+previously unseen originals under a 1,600-token supplement budget.
+Both runs use the 715 public questions at
+[GroupMemBench `461f00c`](https://github.com/UCSB-NLP-Chang/GroupMemBench/tree/461f00c3e8a1a4a3a2ed5814b729014502c4702f).
+Source selection, answering and judging ran afresh with
+`deepseek-v4-flash-0731`. The answer cap was 8,192 tokens with one retry
+for incomplete replies. Reference answers were available to the judge and
+the after-run analysis.
+
+| Question type | Best full run | Fresh repeat |
+| --- | ---: | ---: |
+| Temporal | 129/162 | 133/162 |
+| Multi-hop | 128/182 | 122/182 |
+| User implicit | 35/49 | 36/49 |
+| Term ambiguity | 62/106 | 59/106 |
+| Knowledge update | 55/107 | 54/107 |
+| Abstention | 66/109 | 60/109 |
+| **All** | **475/715 (66.43%)** | **464/715 (64.90%)** |
+
+The fresh repeat gained 46 answers and lost 57 relative to the best run.
+These are two observations of the same policy. The 80% target requires
+572 correct, 97 more than the best run. EvoGroup Table 4 reports **76.51%**
+for Codex with a DeepSeek-V4-Flash reader under its own evaluation protocol.
+The local results establish accuracy under the protocol above. See the
+[EvoGroup comparison](https://arxiv.org/html/2611.03868v1#A1.T4).
+
+The [per-question CSV](benchmarks/groupmembench-2026-12-10.csv) contains
+the public case IDs, question types and both binary verdicts.
+The [best run and offline audit](acceptance.md#full-replay-with-local-minilm-supplementation)
+use project commit `8f4c831`. The [repeat and paired comparison](https://github.com/fwqzh/QuoteMem-team/blob/6d98bd694d940e749aa240df628aa8808283ba7b/docs/acceptance.md#select-a-reader-for-a-fresh-715-question-replay)
+use `5b53ea4`. The full local logs include the model requests, evidence
+and answers. Their audit summary SHA-256 values are
+`01c32a29893b9ec0fbd486854a7b15547d4f5daa2b9507094dcea7f78b316e4e`
+for the best run and
+`e0363a0e0e845f76896b108fa4ab3bb927a31f0ebf520f4563a5f2c7a38de113`
+for the repeat.
+
+The final 48-question paired pilot retained the full original context in
+each arm. The ordinary reader scored 26/48. Adding linked quotes scored
+25/48. Adding the same quotes with actor, action, object and status fields
+scored 24/48. On the 16 knowledge-update cases the three arms scored
+7, 7 and 4 respectively. The experiment did not improve the chosen policy.
+
+## How to read the other benchmarks
+
 - **Team Memory Score** is the permission/correctness half. It is a project
   metric, not an external leaderboard.
 - **LongMemEval and LoCoMo** are single-user recall benchmarks. They are
