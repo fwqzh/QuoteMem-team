@@ -3407,6 +3407,59 @@ answers were generated. The trial cost zero and the highest
 verified full answer score remains 475/715. The sealed packets and
 audit live under `bench-results/groupmem-phrase-paths-20261210/`.
 
+### Retrieve clauses by the requested relationship
+
+The local index gives original clauses searchable labels such as
+deadline, approval, owner, location, reason, rule and revision.
+It searches the requested relationship together with topic terms
+and any discussion named in the question. A response to an open
+request may be added with its earlier same-discussion parent when
+both original clauses fit. The labels are retrieval cues. The
+returned evidence consists of exact original character ranges.
+
+The replay froze all 715 reader contexts from the audited MiniLM
+run. It compared a clause-level BM25 control and an otherwise
+matched relation filter. Each arm could spend only the unused part
+of the original 1,600-token supplement allowance. It could add
+up to four clauses while preserving the entire previous context.
+The audit verified the offsets, scope, parent pointers and token
+counts. Reference text and previous verdicts entered only after
+all retrieval packets were sealed.
+
+| Measurement | Clause BM25 | Relation index |
+| --- | ---: | ---: |
+| Cases with added clauses | 433/715 | 430/715 |
+| Mean added tokens across all cases | 122 | 127 |
+| New literal matches among 119 eligible cases | 2 | 1 |
+| New literal matches among 68 eligible previous misses | 2 | 1 |
+| New literal matches among 45 previous multi-hop and update misses | 2 | 0 |
+
+The eligible cases had a searchable archive phrase missing from
+the frozen full context. The two arms recovered different cases.
+The relation index assembled five original request-reply pairs.
+Literal coverage is a retrieval diagnostic. No additional model
+answers were generated and the experiment made zero API calls.
+The sealed inputs and audit are under
+`bench-results/groupmem-relation-index-20261210/`.
+
+An independent replay of source IDs and offsets located the 68
+missing phrases in the original selection pipeline. Five were
+visible in candidate excerpts and four occurred only in the full
+messages behind those candidates. The other 59 were outside the
+preview list. This ordering attributes a case to the earliest
+available evidence after checking the full reader and selected
+originals.
+
+On the 55 cases common to the archived contextual and late-interaction
+lists, a contextual hybrid bank contained a witness for six cases
+at 100 candidate originals and 17 at 240. The corresponding BGE
+dense counts were eight and 15. Round-robin interleaving three saved
+lists achieved five and 13 at those cutoffs. The top-240 checks
+measure availability of a source whose body contains the phrase.
+They supply no evidence about selection, final context, or answer
+quality at that depth. The reports are `stage-diagnostic.json`
+and `breadth-diagnostic.json` in the same output directory.
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
