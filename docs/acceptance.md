@@ -3460,6 +3460,65 @@ They supply no evidence about selection, final context, or answer
 quality at that depth. The reports are `stage-diagnostic.json`
 and `breadth-diagnostic.json` in the same output directory.
 
+### Select originals from 100 or 240 contextual-hybrid candidates
+
+This trial kept the full context from the 475/715 MiniLM replay and
+let DeepSeek select additional original messages from the contextual
+hybrid ranking. The first-240 deck included the same first-100
+excerpts and a deeper suffix. Both decks excluded sources already
+visible or opened. A source card showed an original excerpt of up to
+192 characters. Selected numbers resolve only against their own
+displayed deck. Each reader could append up to eight originals
+within 1,300 extra tokens and kept all previous evidence.
+[Contextual retrieval](https://www.anthropic.com/research/contextual-retrieval)
+
+The offline diagnostic fixed 55 previously missed questions for
+which the original preview list lacked any matching source. The
+first-100 and first-240 decks contained matching originals on six
+and 17 cases, respectively. The rendered excerpts exposed the
+phrase on two and eight cases, respectively. That retrospective
+cohort was used for coverage diagnostics.
+
+Seed 12101948 selected 64 questions by category from the available
+ranking roster, excluding the reserved cohort and the prior 48-case
+local reranker experiment. All three arms used fresh
+`deepseek-v4-flash-0731` answers and verdicts with the frozen
+reader and judge prompts. An identical answer could reuse its
+verdict within the same question.
+
+| Question type | Fresh baseline | First 100 | First 240 |
+| --- | ---: | ---: | ---: |
+| Multi-hop | 12/16 | 11/16 | 12/16 |
+| Knowledge update | 7/16 | 9/16 | 9/16 |
+| Temporal | 7/8 | 8/8 | 7/8 |
+| Term ambiguity | 4/8 | 5/8 | 5/8 |
+| User implicit | 7/8 | 7/8 | 7/8 |
+| Abstention | 5/8 | 6/8 | 6/8 |
+| All | 42/64 | 46/64 | 46/64 |
+
+Each expansion rescued five questions and regressed one versus
+the fresh baseline (two-sided paired p = 0.219). Comparing 240
+directly with 100, two improved and two regressed. The archived
+full-run answers had scored 47/64 on these same questions. This
+pilot gives no reliable evidence of a higher answer score for 240.
+
+Among 13 paid cases with a searchable phrase missing from the
+baseline, the 240 deck contained matching originals for three and
+displayed the phrase on two. It selected none of those originals.
+The 100 deck contained one matching original, which the selector
+opened and passed to the reader. The 100 and 240 selectors averaged
+approximately 11,065 and 17,769 input tokens, respectively including
+the common baseline evidence. Mean reader additions were 645.6
+and 763.5 tokens.
+
+All 64 cases completed and the audit reproduced all 485 successful
+model responses. The run's upper cost was CNY 12.684204 at peak
+rates before discounts, for a cumulative upper cost of
+CNY 644.845118 and CNY 5.154882 remaining under the CNY 650 cap.
+The protocol, verdicts, paired comparisons, evidence funnel and
+usage ledger are under `bench-results/groupmem-depth-selection-20261210/`.
+The highest verified full-benchmark answer score remains 475/715.
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
