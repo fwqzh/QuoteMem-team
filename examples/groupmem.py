@@ -282,6 +282,8 @@ def main():
                         help="Also test shorter reply windows in the message and thread mixture")
     parser.add_argument("--annotate-dates", action="store_true",
                         help="Export an arm with weekdays and resolved relative dates")
+    parser.add_argument("--decision-reports", action="store_true",
+                        help="Export a separate arm with source-backed before/after reports from an isolated Room")
     parser.add_argument("--chunk-size", type=int, default=8, help="Messages per chunk, 2-16 (default 8)")
     parser.add_argument("--plan-model", help="Test query decomposition with this answer-endpoint model")
     parser.add_argument("--plan-file", type=Path, help="Save or reuse exact query plans")
@@ -305,6 +307,8 @@ def main():
         parser.error("--plan-model requires --rerank")
     if args.plan_file and not args.plan_model:
         parser.error("--plan-file requires --plan-model")
+    if args.decision_reports and not args.export_contexts:
+        parser.error("--decision-reports requires --export-contexts")
     source = args.dataset_dir / "data" / "final" / args.domain / f"synthetic_domain_channels_rolevariants_{args.domain}.json"
     transcripts = json.loads(verified(source, CORPORA[args.domain][0]))
     cases = list(questions(args.dataset_dir, args.domain, args.per_type))
@@ -323,9 +327,28 @@ def main():
             result[arm] = score_contexts(args, cases, contexts)
             print(f"{arm}: {result[arm]['answers']}/{len(cases)}, F1 {result[arm]['mean_f1']:.3f}", flush=True)
 
+    def record_reports(contexts):
+        if not args.decision_reports:
+            return
+        from examples.groupmem_lineage import project
+
+        histories, reports = project(transcripts, cases)
+        result["reported_transitions"] = len(reports)
+        result["proposed_transitions"] = sum(row["report"].proposed for row in reports.values())
+        result["decision_report_matches"] = {
+            case: [{key: row[key] for key in ("key", "source_id", "matched_version", "proposed")} for row in values]
+            for case, values in histories.items()
+        }
+        record("decision_reports", {
+            case: [*passages, *(row["passage"] for row in histories[case])]
+            for case, passages in contexts.items()
+        })
+
     if args.bm25_only:
         arm = "upstream_bm25" if args.bm25_unit == "message" else "chunk_bm25"
-        record(arm, bm25_contexts(args, cases, transcripts))
+        contexts = bm25_contexts(args, cases, transcripts)
+        record(arm, contexts)
+        record_reports(contexts)
         write_json(args.output, result)
         return int(not args.export_contexts and result[arm]["answers"] != len(cases))
     with ExitStack() as stack:
@@ -359,6 +382,7 @@ def main():
         result.update(threaded=args.threaded, chunk_size=args.chunk_size, chunks=records)
         keyword_contexts = retrieve_contexts(store, cases, tokens, None, limit=10)
         record("keywords", keyword_contexts)
+        record_reports(keyword_contexts)
         if args.semantic:
             embed = stack.enter_context(semantic.open_embedder())
             if embed is None:

@@ -159,9 +159,32 @@ names one. The service checks access in either case.
 | "Why did we decide this?" | evidence on the current revision and its dependencies |
 | Multi-hop across topics | current state per key plus evidence chunks |
 
-The GroupMemBench adapter currently publishes one unique key per chunk, so the
-view exposes no supersession there. To exercise the state layer, the adapter
-must publish by topic or speaker key; that is the next integration step.
+The default GroupMemBench adapter publishes one key per chunk. The
+context-only option `--decision-reports` also imports explicit before-and-after
+reports into a separate temporary Room. Both versions link to exact ranges in
+the same original message. The view preserves the source author and labels
+tentative language as a proposal. The head represents the latest wording in
+that report. Confirming a team decision still requires the Room's normal
+decision workflow.
+
+The export appends up to two matching reports to the ordinary keyword or
+BM25 passages. It uses only the question, speaker, and transcript. On the
+pinned 715-question archive the importer found 18 reports, 15 of them
+tentative. The offline audit checked the exact offsets, original authors,
+and earlier logical snapshot for all 18 pairs. The query route activated
+on 13 questions, including 11 knowledge updates. Four were errors in the
+frozen 475/715 MiniLM run. One acquired a searchable reference phrase that
+the MiniLM context lacked. Code paths that activate on only those questions
+can recover at most four of the observed errors. This audit evaluated
+exposure to source evidence and made zero hosted model calls.
+
+For a local six-question export using the pinned benchmark checkout:
+
+~~~sh
+python -m examples.groupmem \
+  --dataset-dir groupmem-source --domain Healthcare --per-type 1 \
+  --export-contexts --decision-reports --output /tmp/groupmem-reports.json
+~~~
 
 The local lineage fixture covers decision discovery through old wording.
 It wrote two confirmed revisions for each decision through the real Room
