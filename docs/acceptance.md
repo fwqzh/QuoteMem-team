@@ -3238,6 +3238,52 @@ audit are under
 inference and added zero API cost. The reconciled remaining project
 budget is CNY 28.329397.
 
+### Index original messages by questions they can answer
+
+The new search route gives each original message a question-shaped
+search key and an exact contiguous source excerpt. The key is used
+for retrieval. The reader would receive the original archive text.
+The validator checks source identity, offsets, and a shared term.
+The model determines which fact the question describes.
+[Document expansion by query prediction](https://arxiv.org/abs/1904.08375)
+
+The candidate banks were frozen before generation. They comprised the
+first 100 topic-dense candidates on the 68 retrospective evidence-gap
+cases and the first 36 on a separately sampled 36-question cohort.
+The union contained 7,478 unique originals across the four domains.
+DeepSeek generated the keys from their bodies, channels, and authors.
+The generation requests contained neither benchmark questions nor
+references. Since the source banks were selected with those questions
+before generation, the experiment evaluates reranking within those
+banks rather than ingestion coverage across the entire archive.
+
+| Ranking of the same bank | Evidence-gap cases with a matching original in the first 36 |
+| --- | ---: |
+| Original topic-dense order | 10/68 |
+| Similarity to generated questions | 9/68 |
+| Original and generated-question rankings interleaved | 7/68 |
+| Filtered generated questions | 10/68 |
+| Original and filtered rankings interleaved | 7/68 |
+
+The first interleave found a new match on two questions and lost five.
+The filter kept a key only when a search with that key returned its
+own original in the first 20 messages of the source topic. It kept
+4,193 of 6,720 validated keys. The filtered interleave gained three
+and lost six. Twenty-one questions had a matching source somewhere
+in the first 100 originals, and 18 of those had a generated key on a
+matching source. This identifies a ranking shortfall even when a key
+exists. In the second cohort, 12 questions had searchable reference
+phrases and the frozen banks contained none of their matching originals.
+These are evidence-coverage results. Answering remained outside the
+trial after the interleave fell short of the five-net-gain threshold.
+
+The audit reconstructed all 313 generation responses and 6,720 exact
+source ranges. The peak-price cost upper bound was CNY 6.058791.
+The cumulative upper bound was CNY 577.729394, leaving CNY 22.270606
+under the project cap. The reader holds its verified full score of
+470/715. The protocols, response receipts, and comparisons are under
+`bench-results/groupmem-source-keys-20261210/`.
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
