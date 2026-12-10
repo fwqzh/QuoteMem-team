@@ -3300,6 +3300,72 @@ experiment branch. The highest verified full run remains 470/715.
 The local model files, ranked source receipts, and reader replay are
 under `bench-results/groupmem-local-evidence-20261210/`.
 
+### Full replay with local MiniLM supplementation
+
+The candidate at `8f4c831` retains the selective original reader. It
+uses fresh opened source IDs and question matches to locate dense
+discussion windows, ranks the corresponding original sources with BGE,
+then interleaves those results with a local MiniLM rerank. It preserves
+the complete ordinary reader evidence and can add up to ten previously
+unseen originals within 1,600 additional tokens. The earlier 48-case
+paired trial selected this candidate after a 30/48 versus 27/48 result.
+
+The replay used all 715 public questions at GroupMemBench `461f00c`.
+The question-only preview files matched the highest prior replay.
+Source selection, answering and grading ran anew with
+`deepseek-v4-flash-0731`. The answer cap was 8,192 tokens, with one
+retry for incomplete answers. Reference answers entered only the grader
+and the post-run diagnostics.
+
+| Question type | Best prior replay | Fresh December 8 replay | Local MiniLM supplement |
+| --- | ---: | ---: | ---: |
+| Temporal | 131/162 | 124/162 | 129/162 |
+| Multi-hop | 125/182 | 131/182 | 128/182 |
+| User implicit | 37/49 | 35/49 | 35/49 |
+| Term ambiguity | 57/106 | 55/106 | 62/106 |
+| Knowledge update | 57/107 | 55/107 | 55/107 |
+| Abstention | 63/109 | 69/109 | 66/109 |
+| All | 470/715 (65.73%) | 469/715 (65.59%) | 475/715 (66.43%) |
+
+Against the best prior replay, 55 errors became correct and 50
+correct answers became errors (two-sided exact paired p = 0.696).
+Against the fresh December 8 replay, 55 improved and 49 regressed
+(p = 0.624). Excluding the 48 cases used to choose the policy, the
+new run scored 450/667 against 443/667 and 440/667, respectively.
+The new run sets the highest observed full score among these replays.
+The paired differences leave the underlying improvement uncertain.
+The candidate remains experimental and is 97 correct answers short
+of 80%.
+
+The supplement added a mean of 9.86 originals and 1,208.1 evidence
+tokens per question. Among 297 questions with a searchable reference
+phrase, the supplement introduced a previously unseen phrase on 13.
+Seven of those were wrong in the fresh December 8 replay, and the
+candidate answered two of the seven correctly. Literal phrase coverage
+measures exposure and allows other kinds of source support.
+
+The offline audit reconstructed 2,168 successful model responses,
+including 23 answer retries, and checked 71,574 preview offsets, 7,038
+opened originals and all 715 verdicts. Counting all
+provider usage at peak rates before discounts puts the run at
+CNY 40.790061 and the project at a cumulative upper bound of
+CNY 632.160914, leaving CNY 17.839086 under the CNY 650 cap.
+[Model Studio pricing](https://help.aliyun.com/zh/model-studio/model-pricing#deepseek)
+
+The sealed protocol, per-case source receipts, answers, exact paired
+comparison, literal evidence analysis and usage ledger
+are under `bench-results/groupmem-minilm-full-20261210/`. With the
+local benchmark assets available, an offline audit at the experiment
+commit reconstructs the run without a credential.
+
+```sh
+python -m examples.groupmem_minilm_full \
+  --assets bench-results \
+  --output bench-results/groupmem-minilm-full-20261210/full \
+  --budget-ledger bench-results/groupmem-local-evidence-20261210/answer/paired/audit.json \
+  --audit
+```
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
