@@ -4042,6 +4042,81 @@ remains under the CNY 500 cap. The live writer receipts and audits are
 under `bench-results/groupmem-state-writer-20261209/` and
 `bench-results/groupmem-state-writer-numbered-20261209/`.
 
+### Compare original decision pairs with and without version labels
+
+The trial used 48 questions across the four domains and kept the
+complete saved evidence from the 475/715 reader. The selector saw
+only excerpts already displayed to the reader. It proposed an
+earlier and later excerpt from the same decision. The validator
+checked source offsets, chronology, discussion scope, a change
+cue, and either shared wording or a verified reply path. The
+verbatim-pair and labeled-pair arms appended the same original
+excerpts. Labels distinguished revision wording from tentative
+wording without changing any stored Room decision.
+[SpeakerMem-R1 query-conditioned evidence](https://arxiv.org/html/2609.26780v1#S3.SS3)
+[T-Mem temporal memory structuring](https://arxiv.org/html/2610.12874v1#S4.SS3)
+
+| Evidence under the same DeepSeek V4 Flash reader and judge | Correct |
+| --- | ---: |
+| Frozen context, reanswered | 26/48 |
+| Frozen context with a verified verbatim pair | 26/48 |
+| Same pair with earlier and later labels | 26/48 |
+
+The selector ran on 42 cases and proposed 72 links. Two passed.
+Sixty links lacked a recognized change cue in the proposed later
+excerpt and 48 lacked the same literal subject in both excerpts.
+A link can fail both checks. The two active cases received negative
+verdicts in all three arms. The other 46 reused the fresh ordinary
+answer. This comparison establishes the selector's low activation
+rate and leaves the effect of labels on a broader cohort unresolved.
+
+The audit replayed 147 model responses. The cost upper bound was
+CNY 2.324466. The cumulative upper cost is CNY 669.788435, leaving
+CNY 80.211565 under the CNY 750 cap. The replay entry point is
+`examples.groupmem_decision_contrast_trial`; packets and receipts
+are under `bench-results/groupmem-decision-contrast-20261210/`.
+
+The follow-up creates numbered pairs before selection to remove
+the need for the model to copy a shared subject or invent a link.
+The four-domain offline replay offered 3,949 pairs across 474/715
+questions, including 76/107 knowledge updates. On the original
+48 cases, 31 had an offer. Among 59 update questions with a
+searchable reference phrase already in the frozen evidence, the
+first pair retained a matching phrase in nine cases and all
+eighteen possible offers retained one in 15. This measures literal
+coverage in the candidate inventory. It leaves selection quality
+and fresh answer accuracy untested. This replay made zero model
+calls. See `bench-results/groupmem-decision-inventory-20261210/`.
+
+### Probe Room revisions with ValidMem records
+
+ValidMem v1.1 separates replacement of a fact from expiry and
+queries both current and historical states. The probe pins dataset
+revision `786d5cd` and uses all 466 stores, covering all 1,381
+referenced source records. It imports the publisher's explicit
+supersession links as declared, quote-backed Room decisions through
+the existing HeavenBase service dispatcher. It exercises logical
+reads immediately before and after each accepted replacement.
+The probe does not infer links from the benchmark questions.
+[ValidMem v1.1 dataset](https://huggingface.co/datasets/Zhou11Alex/ValidMem/tree/786d5cd9f18e65bff6172d81fcb7c9009350a400)
+[Validity Is Not Visibility](https://aclanthology.org/2026.emnlp-main.260/)
+
+The Room verified 367 of 372 supplied replacement links at both
+sequence boundaries. Three predecessors were unavailable at the time
+of ingestion, and two links branched from a predecessor that was
+already replaced. In 260 of the 283 cases with expiry distractors,
+the native current-state read still returned at least one such
+record. An offline current-day filter using the dataset's supplied
+expiry dates reduced that to 41 cases. The same filter removed at
+least one reference source in 28 cases. A reader needs to determine
+whether the user is asking for the current or a historical state
+before applying a date filter.
+
+The entry point is `examples.validmem_state_probe`. Its output
+measures Room behavior given supplied annotations, with zero model
+calls or benchmark question answers. It leaves the native API and
+the GroupMemBench score unchanged.
+
 ### Read the reason for a changed plan
 
 A participant can explain why a plan needs to change before anyone
