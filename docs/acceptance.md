@@ -3453,6 +3453,53 @@ remains on the current experiment branch and the best verified
 full answer score remains 475/715. Records are under
 `bench-results/groupmem-window-reader-20261210/`.
 
+### Score linked original messages jointly
+
+The experiment builds one candidate bank from archived contextual
+hybrid retrieval, lexical retrieval and validated neighboring
+sources. It makes source pairs using replies, shared document links,
+or nearby turns in the same discussion that match different terms
+from the question. A shared reference can occur in at most 32
+original messages. In the unrestricted Finance trial, 2,515 of
+2,518 shared-reference pairs used links with more than 32 mentions.
+The bounded policy treats these common links as weak connections.
+[SHREK](https://arxiv.org/abs/2611.35414)
+
+Both pair rankers take the same bank and pairs. The control scores
+the two source excerpts independently with the pinned MiniLM.
+The joint ranker also scores both excerpts together in both orders.
+Both pack up to three complete pairs, backfill from the same
+individual ranking, and preserve the MiniLM reader's full evidence.
+The additions are limited to ten originals and 1,600 tokens.
+The offline audit covered 269 available knowledge-update and
+multi-hop questions. The two rankers selected different original
+sets on 223. None of the 7,742 joint excerpt pairs exceeded the
+reranker token cap. Among 97 errors from the frozen run, the
+independent and joint rankers exposed a new literal clue on two
+and three questions, respectively. Flat packing exposed one on
+four. The candidate bank contained new clues on nine.
+
+Seed 12106339 selected 40 questions with different source sets
+by category, excluding recent pilot and reserved cases. The three
+contexts used fresh answers and judgments from
+`deepseek-v4-flash-0731`.
+
+| Question type | Fresh ordinary | Independent scoring | Joint scoring |
+| --- | ---: | ---: | ---: |
+| Multi-hop | 21/28 | 21/28 | 22/28 |
+| Knowledge update | 7/12 | 5/12 | 7/12 |
+| All | 28/40 | 26/40 | 29/40 |
+
+The joint ranker rescued four and regressed one against independent
+scoring (two-sided exact paired p = 0.375). It rescued two and
+regressed one against a fresh ordinary read. Joint and independent
+scoring added 1,014.5 and 1,036.9 evidence tokens on average.
+The audit replayed 215 model responses. Cost reached at most
+CNY 4.028514 at peak rates without discounts. Cumulative upper cost
+was CNY 660.828602, with CNY 89.171398 remaining under CNY 750.
+The results are under `bench-results/groupmem-joint-pairs-20261210-filtered/`.
+The route remains experimental. The verified full score is 475/715.
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
