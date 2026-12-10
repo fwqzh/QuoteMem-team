@@ -4117,6 +4117,60 @@ measures Room behavior given supplied annotations, with zero model
 calls or benchmark question answers. It leaves the native API and
 the GroupMemBench score unchanged.
 
+### Separate missing decision evidence from reading errors
+
+This ablation covers all 107 knowledge-update questions. Both
+selectors received only the originals already displayed in the
+475/715 reader. One selected evidence from the question alone.
+The other also saw the reference answer to test whether a sufficient
+set of supporting originals was already visible. A complete selection
+supplied up to four numbered originals to a fresh answer call.
+The answerer received the cited text and question. The reference
+was available only to the assisted selector and the final grader.
+Incomplete selections reused the fresh ordinary read. The same
+`deepseek-v4-flash-0731` model and judge prompts scored all readers.
+[EvalMem operation-level diagnosis](https://arxiv.org/html/2609.22231v1#S2.SS2)
+
+| Reader input | Correct out of 107 |
+| --- | ---: |
+| Fresh read with the full saved evidence | 58 |
+| Short selection from the question alone | 47 |
+| Short selection with reference-assisted diagnosis | 62 |
+
+Question-only compression rescued four and regressed 15 (two-sided
+exact paired p = 0.019). Among the regressions, seven of eleven with
+a complete reference-assisted evidence set omitted at least one
+source in that set. On four, the blind selection retained all of
+those source IDs and still regressed. The reference-assisted route
+rescued 13 and regressed nine (p = 0.523). Those outcomes quantify a
+diagnostic and do not estimate what a reference-blind selector can do.
+
+Of the 52 previously missed questions, the semantic audit reported
+complete support on 22, partial support on 12, absent support on 17,
+and unresolved competing evidence on one. Reading only the
+reference-assisted originals gave a correct answer on 14 of the 22
+complete cases. In 11 of those 14, the fresh full-context read
+still missed. Seven complete cases lacked a literal reference
+match in the original context. Among the 30 without complete support,
+ten had a literal clue elsewhere in the complete 240-candidate BGE
+bank. A phrase match in that bank does not establish the full answer.
+These counts combine model judgments and source checks on the
+observed inputs. They do not assign a definitive cause to every miss.
+
+The existing question-only update trigger matches 103 of the
+107 knowledge-update questions and 59 of the 608 other questions.
+A runtime rollout would therefore also need controls on those
+other question types. This study keeps the ordinary context as
+the default.
+
+The audit replayed 680 successful model responses. The cost upper
+bound was CNY 9.402396. Cumulative upper cost reached CNY 679.190831,
+leaving CNY 70.809169 under the CNY 750 cap. The full recorded
+GroupMemBench score remains 475/715. Use
+`examples.groupmem_witness_ablation` with `preflight`, `live`, or
+`audit`. Protocols, original selections, grades, and attribution
+checks are under `bench-results/groupmem-witness-ablation-20261210/`.
+
 ### Read the reason for a changed plan
 
 A participant can explain why a plan needs to change before anyone
