@@ -4613,6 +4613,95 @@ python -m examples.groupmem_answer_entailment_trial audit \
   --output bench-results/groupmem-answer-entailment-20261210
 ```
 
+### Learn relation-sensitive evidence ranking without benchmark answers
+
+This experiment learns lightweight ranking weights for overlaps between
+the question and source clause, same-clause value types, explicit
+actors, and publication scope. It mixes the ranking with the same
+candidate prior in both the learned and fixed-weight comparisons.
+The candidate bank combines the sealed dense rankings, contextual
+event keys, and global lexical hits. Each reader packet starts from
+the 475/715 run's evidence and can append up to ten original sources
+within 1,600 additional tokens.
+
+The initial archive proxy counted more correct first-place replies
+after training, from 6,785 to 7,557 out of 10,400. Review found that the
+positive replies already excluded messages ending as questions, while
+the hard negatives did not. The strongest learned coefficient picked
+up that distinction. The corrected test removes that formatting
+feature and restricts both sides to non-question replies. Negative
+sources are replies to a distinct earlier question in the same phase.
+Selection prefers negatives of the same question type and role.
+Each fold fits on three domains and evaluates held-out replies and
+GroupMemBench questions in the fourth. On the corrected proxy, fixed
+and learned scoring retrieved the first-place reply on 7,531 and
+7,551 of 10,400 cases, respectively.
+
+A separate calibration uses the annotated original turn IDs from
+854 eligible text-only LoCoMo-Refined questions and 4,912 evidence-turn
+comparisons. It omits reference answer text and uses exact evidence
+message identifiers as source labels. Leave-one-conversation-out
+tests put a labeled evidence turn first for 336/854 questions with
+the fixed weights and 360/854 with learned weights. The transfer run
+then fits on these external labels and applies the model unchanged
+to GroupMemBench. It receives only the GroupMemBench question, asker,
+and authorized source archive at ranking time.
+[LoCoMo-Refined public dataset](https://github.com/mem-eval-suite/LoCoMo_refined/tree/887091190789e8d6760e70b9edd696539923dc4f/data/public)
+
+Both versions replay all 715 GroupMemBench cases. Among the 68
+historical errors with a missing searchable phrase in the original
+reader, 28 have a matching source somewhere in the combined bank.
+Reference phrases and earlier verdicts enter the analysis after the
+candidate lists and reader packets are sealed.
+
+| Source ranking | Source in top 100 | Source in top 26 | Phrase visible after packing |
+| --- | ---: | ---: | ---: |
+| Dense continuations | 14 | 2 | 1 |
+| Contextual event keys | 18 | 14 | 9 |
+| Prior fusion | 17 | 12 | 5 |
+| Fixed relation weights | 21 | 12 | 5 |
+| Learned from strictly matched archive replies | 21 | 9 | 4 |
+| Learned from LoCoMo evidence turns | 20 | 10 | 5 |
+
+The archive-trained route exposed three phrases on prior misses that
+the event-key route missed. Two matched the requested maintenance
+timing and the author’s explicit suggestion. The third described the
+proposed normalization change, with adoption still unspecified in
+that message. Neither learned route improved total phrase exposure
+against event keys.
+
+Preserving the event packet and using unused capacity added a learned
+source on only one case for the archive-trained route and three for the
+LoCoMo route, with no new phrase hits. Reserving an early slot for a
+learned source changed every packet and moved the old-miss count from
+9/68 to 10/68 for either learned route. Total new phrase exposure stayed
+at 13 across 715 questions. These checks measure evidence coverage.
+This experiment made zero model API calls. The verified best answer
+score remains **475/715** and the budget balance remains CNY 7.244083.
+
+The corrected archive-reply validation, rank lists, and packing audit
+are under `bench-results/groupmem-relation-ranker-matched-20261210/`.
+The external calibration and transfer artifacts are under
+`bench-results/groupmem-locomo-transfer-20261210/`. Run the following
+commands with the pinned local assets. The transfer directory must
+contain the three published LoCoMo-Refined files in `dataset/`.
+
+```sh
+python -m examples.groupmem_labeled_evidence_ranker \
+  --dataset bench-results/groupmem-locomo-transfer-20261210/dataset \
+  --output bench-results/groupmem-locomo-transfer-20261210
+python -m examples.groupmem_relation_ranker_trial prepare \
+  --dataset-dir groupmem-source --assets bench-results \
+  --output bench-results/groupmem-locomo-transfer-20261210
+python -m examples.groupmem_relation_ranker_trial audit \
+  --dataset-dir groupmem-source --assets bench-results \
+  --output bench-results/groupmem-locomo-transfer-20261210
+```
+
+Use the corrected archive-reply output directory for the same prepare
+and audit commands to fit from archive replies. The `complement` mode
+uses either sealed ranking to reproduce its packing audit.
+
 ### Read the reason for a changed plan
 
 A participant can explain why a plan needs to change before anyone
