@@ -4209,6 +4209,52 @@ model responses. Modeled cost was at most CNY 15.681546, bringing the
 cumulative upper cost to CNY 519.017990 with CNY 30.982010 remaining out
 of CNY 550. See `bench-results/groupmem-independent-candidate-evidence-20261209/paired/`.
 
+### Vote only across independent sources
+
+The offline replay used seven saved DeepSeek-V4-Flash readers on the
+same 715 public questions. It kept the best selective read as the
+default. It compared exact answer plurality, agreement across retrieval
+families, and agreement across families with distinct original message
+sets. The latter two preserve numeric and qualifying words when
+comparing longer answers. The source-backed variant requires original
+messages unique to each context and at most 60% shared source IDs.
+The earliest run has no reconstructed source context and contributes
+only where source provenance is not required. The selection code sees
+answers and source IDs. It freezes choices before evaluating them
+against the archived verdicts.
+
+| Archived answer policy | Correct out of 715 | Rescued | Regressed |
+| --- | ---: | ---: | ---: |
+| Best selective original reader | 470 | 0 | 0 |
+| Exact-text plurality | 457 | 3 | 16 |
+| Retrieval-family agreement | 446 | 9 | 33 |
+| Retrieval-family agreement with distinct originals | 468 | 1 | 3 |
+
+The most conservative rule selected another route for 51 cases.
+Only four of those selections changed a correctness verdict. Archived
+answers give a correct candidate on 592 questions if chosen using
+their reference judgments. The three recent selective readers
+alone cover 545. The older retrieval routes supply the only correct
+archived answers for 47 additional cases. Among the 122 mistakes for
+which any alternative was correct, 39 had just one correct route.
+Reaching 80% using only the archived alternatives would require
+selecting at least 102 of those 122 cases correctly with zero
+regressions. This is a retrospective capacity calculation.
+
+The evidence attribution audit recovered contexts for 117 of the 122
+cases with a correct alternative. Of the 54 with a searchable reference
+phrase, 33 already contained a phrase in the best reader's context.
+Only five showed a new matching phrase in a context that generated a
+correct alternative. Phrase matching cannot verify that the displayed
+text establishes the full answer. The results separate rare evidence
+visibility from the ability to use or select the correct answer.
+[Sufficient Context and retrieval evaluation](https://arxiv.org/abs/2411.06037)
+
+The prototype remains on the experiment branch. These local replays
+made zero API calls. The project retains CNY 22.270606 under its
+CNY 600 cap. The protocol, decisions, and attribution are in
+`bench-results/groupmem-consensus-20261210/`.
+
 ### Use corpus scope statistics to plan follow-up searches
 
 The scope survey groups lexical matches by their recorded phase and
