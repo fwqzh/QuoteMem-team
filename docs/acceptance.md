@@ -4255,6 +4255,54 @@ made zero API calls. The project retains CNY 22.270606 under its
 CNY 600 cap. The protocol, decisions, and attribution are in
 `bench-results/groupmem-consensus-20261210/`.
 
+### Verify proposed answers one at a time
+
+Seed 12120639 selected 62 questions with distinct archived answers,
+excluding the earlier independent reading cohort, the reserved cohort,
+and the two named comparison cohorts. Both arms saw the same original
+message packet and the same two or three existing answers. The direct
+arm compared them at once. The independent arm supplied one candidate
+per request and checked whether the original messages verified it,
+refuted it, explicitly left the requested fact open, or provided
+insufficient evidence. A switch required one uniquely accepted
+alternative and a failed review of the default. The stricter rule
+required explicit refutation of the default. Source IDs and exact
+body quotes were validated mechanically. The model supplied the
+verification verdict.
+[Independent verification questions](https://aclanthology.org/2024.findings-acl.212/)
+
+All candidate answers were judged afresh with the same fixed prompt
+and `deepseek-v4-flash-0731`. At least one available candidate was
+correct on 46/62 questions. The selected default scored 33/62.
+The independent reviews initially produced 116 valid packets for
+180 candidate answers. Several invalid replies paraphrased the
+candidate's statement when the parser required an exact fragment.
+
+The recovery run retried only the 64 invalid packets. It presented
+the unchanged candidate as numbered statements. The runtime matched
+those numbers to the original answer text and still validated each
+source quote exactly. The recovery produced 42 further valid packets.
+It reused all candidate answers, direct choices, and judge verdicts
+from the original experiment.
+
+| Policy | Correct out of 62 | Knowledge update | Abstention |
+| --- | ---: | ---: | ---: |
+| Frozen default, judged afresh | 33 | 10/16 | 7/16 |
+| Direct comparison | 35 | 10/16 | 8/16 |
+| Independent verification | 33 | 10/16 | 7/16 |
+| Independent verification with numbered recovery | 33 | 10/16 | 7/16 |
+| Require explicit refutation, with numbered recovery | 33 | 10/16 | 7/16 |
+
+The recovered policy corrected four and regressed six compared with
+direct comparison (exact paired p = 0.754). Recovery improved packet
+coverage from 116/180 to 158/180 and changed no final correctness
+verdict. The experiment remains opt-in. The audit reproduced 501
+original responses and 64 numbered retries. Modeled upper costs
+were CNY 7.345038 and CNY 1.461864 respectively, bringing the
+cumulative upper cost to CNY 586.536296. CNY 13.463704 remains
+under the project cap. The full result remains 470/715. See
+`bench-results/groupmem-verify-candidates-20261210/`.
+
 ### Use corpus scope statistics to plan follow-up searches
 
 The scope survey groups lexical matches by their recorded phase and
