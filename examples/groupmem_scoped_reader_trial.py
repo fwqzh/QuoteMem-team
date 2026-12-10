@@ -149,13 +149,16 @@ def live(assets, output, baseline, evidence, keyfile, workers):
     tasks = {case: item for domain in CORPORA for case, (_, item) in tasks_for(domain).items() if case in roster}
     assert set(roster) == tasks.keys()
     packets = {}
+    count = counter(assets)
     for case in roster:
         ordinary = evidence[case]
         focus = ["Discussion excerpts relevant to the question. Each quote comes from the full evidence below.",
                  *cards[case]["cards"]]
+        frontloaded = [*focus, *ordinary]
         packets[case] = {
             "ordinary": {"context": ordinary, "new_nodes": [], "extra_tokens": 0},
-            "frontloaded_cards": {"context": [*focus, *ordinary], "new_nodes": [], "extra_tokens": 0},
+            "frontloaded_cards": {"context": frontloaded, "new_nodes": [],
+                                  "extra_tokens": count(frontloaded) - count(ordinary)},
         }
     ledger = assets / "groupmem-evidence-budget-20261210/semantic-paid/audit.json"
     prior = Decimal(read(ledger)["cumulative_upper_cny"])
