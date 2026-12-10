@@ -5648,6 +5648,25 @@ not improve abstention over the same reviewer on the original packet.
 The audit verified all 108 model calls at CNY 4.982721 before discounts.
 See `bench-results/groupmem-contrast-abstention-20261210/`.
 
+The follow-up preserves a deadline when the reviewer's own witness repeats
+its date or weekday. Replaying that guard over the development responses
+retained the five abstention gains (4/18 to 9/18) and restored the
+answerable score to 16/30. The guard blocked two proposed replacements.
+
+An independent comparison used the fresh 464/715 archive as its
+baseline. It excluded every original disagreement case, the earlier
+pilot and the cases read during diagnosis. Of the 27 new activated
+cases, abstention improved from **3/14 to 8/14**. The 13 answerable cases
+stayed at **4/13**. Five answers improved and zero regressed (two-sided
+exact paired p = 0.0625). No cited date triggered the guard in this
+independent cohort. The result supports the recheck on these selected
+cases. A fresh end-to-end replay would be needed to estimate a full score.
+
+The audit reconciled all 40 responses. The run cost at most
+CNY 1.472778, bringing the project to CNY 829.718780 against the
+CNY 850 cap. The sealed results are in
+`bench-results/groupmem-contrast-abstention-repeat-20261210/`.
+
 ### Verify delivery and isolate question-specific supporting passages
 
 The delivery audit replays every saved selector, answer, and judge response
