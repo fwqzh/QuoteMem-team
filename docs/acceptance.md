@@ -3184,6 +3184,60 @@ python -m examples.groupmem_source_claims_trial \
   --audit
 ```
 
+### Keep full topics available for decision evidence
+
+The topic-time experiment uses 36 query anchors, clusters their
+timestamps within the same channel and topic, and reopens original
+messages around dense anchor groups. The radius is 12 hours, the
+minimum anchor density is greater than 0.25 per hour, and the time
+span has a two-hour floor. The experiment adapts the evidence discovery
+part of T-Mem. It uses local BGE message vectors in both arms and
+holds the number of returned originals constant.
+[T-Mem evidence discovery and fixed-budget comparison](https://arxiv.org/html/2610.12874v1#S4.SS2)
+
+The replay covered 655 public GroupMemBench questions outside the reserved
+60. It excludes every message already shown in the ordinary evidence.
+With previously opened originals among the anchors, the mean full-topic
+candidate count was 1,758.7. The time filter reduced it to 360.7.
+Reference phrases were consulted after the candidate rankings were
+saved. Of 68 prior misses with a rare searchable phrase outside the
+original evidence, 51 had a matching source somewhere in the full
+topics and 21 had one within the selected windows.
+
+| Source search over these 68 cases | A match in the first 26 | A match in the first 36 |
+| --- | ---: | ---: |
+| Global BGE search | 2 | 3 |
+| Same full topics and BGE ranking | 5 | 10 |
+| Same topics restricted to the time windows | 4 | 4 |
+| Global BGE interleaved with the time windows | 1 | 5 |
+
+For knowledge updates alone, the full topics contained a matching original
+on 19 of 22 cases, and the time windows contained one on seven. Additional
+ranking work is needed within the broader pool. A follow-up scored
+original clauses by query overlap and term rarity within their topic.
+At depth 36, it covered four of the 68 cases on its own. Interleaving it
+with topic-dense ranking also covered four, gaining one and losing seven
+against topic-dense ranking. The comparison measures availability of
+literal reference phrases. It leaves question answering untested.
+
+The depth diagnostic recovered matching originals on 21 of the 68
+cases in the first 100 and 27 in the first 240. The first depth
+reconstruction changed the query batches, which changed the rankings of
+the quantized encoder. The reported rerun reproduces the original
+first-36 order for all 68 cases using the complete query batches.
+A local MiniLM cross-encoder reranked the same first 100 originals.
+Both its first 36 and the interleave with dense covered 13 cases.
+The interleave gained five cases and lost two. This fell short of the
+predeclared five-net-gain threshold for a reader trial. All three
+rerank conditions used the same full-topic candidate bank.
+
+The protocols, candidate IDs, original clause offsets, and reranking
+audit are under
+`bench-results/groupmem-topic-time-20261210/` and
+`bench-results/groupmem-topic-clauses-20261210/`. These checks used local
+inference and added zero API cost. The reconciled remaining project
+budget is CNY 28.329397.
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
