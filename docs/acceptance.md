@@ -5590,6 +5590,30 @@ cost at most CNY 5.743932, leaving CNY 29.509556 under the CNY 850 project
 cap. The sealed protocol, witnesses, paired answers, audit, and usage
 are in `bench-results/groupmem-action-reader-qualified-20261210/`.
 
+### Check unsupported answers with independent original-source review
+
+The retained MiniLM full run answered 66 of the 109 abstention cases
+correctly. Of the 43 misses, 42 gave a concrete reply under the existing
+insufficiency detector. The intervention preserves the ordinary answer
+unless the reviewer identifies a missing relationship using a verbatim
+quote. A second reviewer searches the same messages for a valid defense
+of the original answer. Each reviewer receives the question, asker,
+and displayed original message bodies. The gold answer goes only to
+the unchanged judge after an answer is replaced.
+
+A pilot sampled 18 abstention questions and 72 answerable questions
+whose original reader gave a concrete answer. It excluded the reserved
+cases and 18 abstention cases reviewed during diagnosis. The ordinary
+reader and the two-review policy scored 2/18 on the abstention sample,
+and the first review alone scored 3/18. All three arms scored 57/72
+on the answerable sample. The first reviewer flagged 16 cases, but
+only one had both a verifiable quote and its professed exact shared
+phrase. The second reviewer retained that answer.
+
+The pilot failed the preregistered advancement threshold. The
+check audited all 92 responses. Its upper cost was CNY 2.088057.
+The sealed results are in `bench-results/groupmem-answerability-gate-20261210/`.
+
 ### Verify delivery and isolate question-specific supporting passages
 
 The delivery audit replays every saved selector, answer, and judge response
