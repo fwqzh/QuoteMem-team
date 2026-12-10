@@ -4516,9 +4516,11 @@ effect of the qualified supplement on a fixed retrieval stage.
 The full difference is three cases (exact paired p = 0.728). The
 event route added 84.0 tokens per question on average. The full
 candidate scored 11 fewer correct answers than the archived 475/715
-reference, and the fresh ordinary reader scored 14 fewer. The paired
-comparison measures the effect of the added source route amid this
-variation. The results leave the qualified event reader experimental.
+reference, and the fresh ordinary reader scored 14 fewer. The archive
+comparison preserved the same evidence but used a different newline
+after the asker field. The two fresh arms shared the same formatting,
+so their paired comparison isolates the added source route within
+this replay. The results leave the route experimental.
 
 Of the archived reference's 240 misses, 44 had a matching literal
 phrase in the existing reader input, 68 had one elsewhere in the
@@ -4541,6 +4543,53 @@ command replays the results from their saved responses.
 python -m examples.groupmem_event_qualification_full audit \
   --dataset-dir groupmem-source --assets bench-results \
   --output bench-results/groupmem-event-linked-full-20261210
+```
+
+### Verify full reader requests against archived receipts
+
+This audit verifies 3,575 scored outcomes against answer and judge
+requests across five scored policies: the historical MiniLM full
+reader, December 8, the question-interpretation replay, and the two
+full event-qualification arms. It checks the published question files
+and prompts, the common provider adapter, and the hash of each
+selected response receipt. Reused responses are resolved to their
+original request. The audit does not regenerate answers or grades.
+
+The historical 475/715 reader and the fresh 461/715 ordinary arm had
+identical evidence on all 715 questions. The historical reader inserts
+a blank line after the asking user. The ordinary paired runner uses a
+single newline at that point. Their exact answer-request fingerprints
+matched on zero questions. The comparisons record 43 improvements and
+57 regressions. They produced the identical answer and judge request
+on 193 questions, with one differing verdict among those 193.
+The 14-case difference does not measure model variability under
+byte-identical inputs and cannot be attributed to the newline alone.
+
+Across the five policies, 285 questions had an identical successful
+judge request sent in more than one policy, excluding reuse within
+the paired run. Two questions had conflicting verdicts for such a
+request. This measures repeated grading of the same answer string
+under the same saved request parameters. It does not estimate how
+the judge evaluates different answers for a question.
+
+The audit also traced six prior errors for which the revisions or
+scoped retrieval experiments surfaced a new matching source beyond
+the global event-key packet. None of the five archived readers showed
+the relevant phrase from that exact original. Three questions did
+have a correct answer in an archived run without that source. One
+of the six matches is a nearby delivery date rather than the date
+of the event requested. The other sources require fresh reading to
+measure their contribution.
+
+The full receipts audit is in
+`bench-results/groupmem-answer-provenance-20261210/`. It made zero
+API calls. Match the complete answer request as well as the passage
+hash when comparing future historical and fresh controls.
+
+```sh
+python -m examples.groupmem_answer_provenance \
+  --dataset-dir groupmem-source --assets bench-results \
+  --output bench-results/groupmem-answer-provenance-20261210
 ```
 
 ### Compare archived answers against common original evidence
@@ -4806,6 +4855,28 @@ with it. The topic lane comparison used source references only after
 the pools were constructed. A matching reference phrase measures
 evidence coverage.
 
+The local scoring run completed all 116 cases. The 48-source pool
+contained a matching original on 18 of the 68 evidence-gap cases.
+All comparisons below kept the same 1,600-token supplement limit.
+
+| Evidence ranking | Matching originals at rank 26 | New phrases packed for the reader |
+| --- | ---: | ---: |
+| Global event control | 14 | 9 |
+| Same 48-source pool, initial order | 16 | 12 |
+| Jina, initial order | 18 | 15 |
+| Jina, reversed order | 18 | 16 |
+| Fuse the two Jina orders | 18 | 16 |
+| Fuse both Jina orders with the initial rank | 17 | 14 |
+
+The two-order fusion added four cases and lost none against the
+matched initial pool. The top-ranked source depended on presentation
+order for 61 of 116 questions and the top-ten membership changed in
+all 116. Three of the 48 stratified cases had an unseen searchable
+reference phrase. The candidate pool contained none of the three.
+This limits what the stratified sample can establish about better
+evidence coverage. The local ranking result does not supply new
+answer scores.
+
 The sealed plan, candidate-pool audit, and local rank records are
 under `bench-results/groupmem-listwise-20261210/`. No hosted model
 calls are made by this runner. Set up an isolated environment with
@@ -4823,6 +4894,54 @@ HF_HUB_OFFLINE=1 python -m examples.groupmem_listwise_trial rank \
   --dataset-dir groupmem-source --assets bench-results --output "$run"
 python -m examples.groupmem_listwise_trial audit \
   --dataset-dir groupmem-source --assets bench-results --output "$run"
+```
+
+### Check listwise evidence with a fresh DeepSeek reader
+
+The paid replay used 18 archived misses where the 48-source pool
+contained an unseen searchable phrase, plus 12 questions sampled
+by type from the stratified cohort without using their earlier
+verdicts. Both arms used the pinned DeepSeek V4 Flash reader and
+judge, the historical full reader's exact asker formatting, and
+the same preserved original evidence. One arm supplemented it
+with global events and revision documents. The other used the
+two-order Jina ranking. Each arm could add up to ten original
+messages and 1,600 tokens. Mean additions were 1,282.1 and
+1,275.1 tokens, respectively.
+
+| Cohort | Historical result | Revision and event supplement | Listwise supplement |
+| --- | ---: | ---: | ---: |
+| Evidence-gap diagnostic | 0/18 | 4/18 | 5/18 |
+| Stratified cases | 9/12 | 9/12 | 11/12 |
+| Combined sample | 9/30 | 13/30 | 16/30 |
+
+The fresh paired comparison gained four and lost one according to
+the pinned judge (exact two-sided p = 0.375). The 18 diagnostic
+cases were selected using prior errors and evidence availability.
+The historical result is included for context. Its answers were
+not generated in this pairing.
+
+Manual inspection confirmed a correction from “Completed” to
+“Detected” and a second correction that named source-to-tag logic
+and exceptions. It also confirmed a regression that dropped the
+condition requiring verified shopfloor logs before freezing timing.
+One other answer received a positive verdict after omitting the
+requested fallback-eligibility flag. In the other disputed
+comparison, both responses mentioned data gaps and timestamp
+consistency, and the rejected response contained extra details.
+The official verdicts remain in the saved results. These examples
+limit the interpretation of the three-case net change.
+
+The audit independently replayed all 118 saved responses. Upper
+cost was CNY 2.413971, bringing cumulative upper cost to CNY
+745.169888 and leaving CNY 4.830112 of the CNY 750 cap. The full
+benchmark reference remains 475/715. The matched replay and cost
+ledger are under `bench-results/groupmem-listwise-answer-20261210/`.
+
+```sh
+python -m examples.groupmem_listwise_answer_trial audit \
+  --dataset-dir groupmem-source --assets bench-results \
+  --output bench-results/groupmem-listwise-answer-20261210
 ```
 
 ### Separate the discussion title from the requested detail
