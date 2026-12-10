@@ -4543,6 +4543,76 @@ python -m examples.groupmem_event_qualification_full audit \
   --output bench-results/groupmem-event-linked-full-20261210
 ```
 
+### Compare archived answers against common original evidence
+
+The local verifier replayed all 715 questions using four sealed
+DeepSeek answer streams: the 475/715 historical best, the two recent
+full paired arms, and the December 8 replay. It deduplicates exact
+answer strings, extracts up to three claims, and scores each claim
+against up to four distinct source messages. The evidence pool is the
+same for every candidate for a given question. It uses the complete
+historical reader inputs, earlier reader inputs, and the qualified
+event supplement. The verifier kept the historical answer on low
+support, close scores, or insufficient evidence.
+
+The selector uses the pinned quantized DeBERTa NLI model solely to
+score source support. The answer text and saved judgments stay tied
+to their original DeepSeek runs. Candidate grades are consulted only
+after choices are sealed. The experiment uses archived answer text
+and grades throughout.
+[Retrieving Support to Rank Answers](https://aclanthology.org/2025.emnlp-main.1778/) ·
+[DeBERTa NLI checkpoint](https://huggingface.co/Xenova/nli-deberta-v3-small/tree/6bc2a55c7c0f7e2bc68de60bb248e523e2612abb)
+
+| Comparison | Cases | Correct | Improved | Regressed |
+| --- | ---: | ---: | ---: | ---: |
+| Historical default | 715 | 475 | 0 | 0 |
+| Local source verifier | 715 | 471 | 4 | 8 |
+| Local verifier with value checks | 715 | 470 | 2 | 7 |
+| Retrospective four-stream union | 715 | 545 | 70 | 0 |
+
+The verifier made 63 switches, with an exact paired p of 0.388 for
+the score difference. Case review found a deadline copied from a
+different task and a reviewer role substituted for a named backup.
+On 24 synthetic pairs with a nearby distractor, the model preferred
+the supported assertion on 19. In 10 cases it nevertheless assigned
+strong support to a false assertion, concentrated in approval and
+scope changes. On the 33 earlier full-run verdict flips, the same
+model called five answer pairs mutually entailing, including a
+concrete assertion versus an explicit statement of missing evidence.
+The latter example rules out using that confidence as a measure of
+judge disagreement. A follow-up required date and URL values in a
+selected answer to match a supporting witness. It allowed calendar
+values resolved from relative wording in that witness and preserved
+date precision. This rejected 11 of the 63 switches, including one
+regression and two rescues. Verifying the value alone leaves the
+task, authority, and decision status unresolved.
+
+A separate coverage audit added the older archived full answer
+streams. At least one saved answer was judged correct for 608 of
+715 questions. The count remained 608 when candidate answers with
+conflicting saved verdicts on identical normalized text were
+excluded. Relative to the 475/715 best run, 133 misses had a
+correct archived alternative. Reaching 80% with these alternatives
+alone would require recovering at least 97 of those opportunities
+without regressing an existing correct case. This is a retrospective
+coverage bound using reference verdicts to identify available answers,
+while the runnable selector scored 471/715.
+
+The model files, sealed per-domain choices, flips, synthetic stress
+cases, and coverage audit are under
+`bench-results/groupmem-answer-entailment-20261210/`. The model weight
+hash matches the pinned publisher artifact. This round spent CNY 0.
+The project upper cost remains CNY 742.755917.
+
+```sh
+python -m examples.groupmem_answer_entailment_trial rank \
+  --dataset-dir groupmem-source --assets bench-results \
+  --output bench-results/groupmem-answer-entailment-20261210
+python -m examples.groupmem_answer_entailment_trial audit \
+  --dataset-dir groupmem-source --assets bench-results \
+  --output bench-results/groupmem-answer-entailment-20261210
+```
+
 ### Read the reason for a changed plan
 
 A participant can explain why a plan needs to change before anyone
