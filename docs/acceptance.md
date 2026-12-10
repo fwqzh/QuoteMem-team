@@ -3409,6 +3409,50 @@ and `bench-results/groupmem-source-feedback-20261210/`. Use
 or `feedback`, then `prepare` or `audit`, and pass `--assets`,
 `--dataset-dir`, and `--output`.
 
+### Read the same original-source bank directly or through separate windows
+
+This pilot kept the frozen MiniLM context and opened complete
+original messages from the archived contextual-hybrid ranking.
+It excluded source IDs already visible to the baseline reader.
+The direct arm added the entire bank. The windowed arm scanned
+the same bank in source windows of up to 5,600 tokens. Each
+scan could nominate four messages with exact body quotes.
+Only in-window IDs and verbatim body quotes qualified. The final
+reader reopened those originals with the original author, time,
+and scope, under a 2,800-token addition cap. The ordinary reader,
+direct reader, window selector, and grader used `deepseek-v4-flash-0731`.
+[Recursive Language Models](https://arxiv.org/abs/2512.24601)
+
+Seed 12103133 selected four questions per category, excluding
+the reserved set and the three preceding study cohorts. Eight
+separate diagnostic cases had a literal clue in the wide bank
+and absent from the ordinary reader. Reference phrases selected
+these diagnostic cases after the source rankings were frozen.
+The experiment kept the diagnostic results apart from the
+stratified sample.
+
+| Cohort | Ordinary | Direct wide | Windowed selection |
+| --- | ---: | ---: | ---: |
+| Stratified sample | 16/24 | 17/24 | 15/24 |
+| Evidence-present diagnostic | 0/8 | 2/8 | 1/8 |
+
+On the stratified sample the direct reader rescued two cases and
+regressed one relative to ordinary reads (two-sided exact paired
+p = 1.000). The windowed reader rescued one and regressed three
+relative to direct reading (p = 0.625). It kept a source with
+the literal clue on three of the eight diagnostic cases. The
+direct and windowed answerers received 19,794.8 and 1,218.6
+additional tokens on average, respectively. The window scans
+also consumed the full additional source bank.
+
+The audit reconstructed all 296 successful responses and 32
+paired verdicts. Peak-price usage without discounts was
+CNY 7.103220, bringing cumulative upper cost to CNY 656.800088
+and leaving CNY 43.199912 under the CNY 700 goal cap. The run
+remains on the current experiment branch and the best verified
+full answer score remains 475/715. Records are under
+`bench-results/groupmem-window-reader-20261210/`.
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
