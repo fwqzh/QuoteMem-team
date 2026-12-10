@@ -3519,6 +3519,59 @@ The protocol, verdicts, paired comparisons, evidence funnel and
 usage ledger are under `bench-results/groupmem-depth-selection-20261210/`.
 The highest verified full-benchmark answer score remains 475/715.
 
+### Separate excerpt relevance from budgeted facet coverage
+
+This trial started with the complete contexts from the audited
+475/715 run. Both arms searched the same top-240 contextual-hybrid
+originals and could add up to 14 verbatim clauses within 1,300 extra
+tokens. The ranking-only arm used question terms and the retrieval
+order. The coverage arm added marginal question-facet coverage and
+reduced the bonus for repeatedly using the same discussion. Every
+original reader passage stayed in place.
+[Budget-constrained evidence packing](https://arxiv.org/abs/2607.00725)
+
+Across the 655 available questions, 113 had a searchable archive
+phrase missing from the previous reader context. Of those, 64 had
+been answered incorrectly. Neither arm added a matching phrase
+for any of the 113. The candidate bank contained a matching
+original for 21 of the 64 prior misses. Thirteen had a matching
+clause with question-term overlap and ten retained one in the
+option pool. The packers selected none of those ten clauses.
+
+A local MiniLM cross-encoder rescored the same excerpt options
+with their channel, phase, speaker and role. On all 24 cases with
+a matching original in the candidate bank, the semantic variants
+exposed six new reference phrases. All six cases were earlier
+misses. Manual review found substantive supporting language in
+those six excerpts. Five were outside the original preview pool.
+The separately seeded 28-case sample had seven eligible reference
+phrases and no new literal matches under the semantic variants.
+The 24-case result measures packing after retrieval has succeeded
+at the source level. The 28-case result measures the broader sample.
+
+Fresh `deepseek-v4-flash-0731` answers and verdicts compared the
+original context with the semantic excerpts added. The 24-case
+diagnostic deliberately included only cases with an archive phrase
+in the retrieved candidate bank. It scored 2/24 for the original
+context and 4/24 with the semantic excerpts, with three gains and
+one regression. The fixed question sample scored 17/28 in both arms,
+with three gains and three regressions. The samples shared one case,
+for 51 unique questions.
+
+Of the six manually checked cases where a new excerpt contained
+direct support, only one changed from an incorrect to a correct
+answer. In the other five, the answer continued to favor or mix in
+other facts from the same project. This identifies a use-of-evidence
+failure after the excerpt has reached the reader. The trial gives
+insufficient evidence to adopt the new packer as the default.
+
+All 200 paid calls succeeded and were reconstructed in the audit.
+The upper cost was CNY 3.630066, taking the project to CNY
+648.475184 with CNY 1.524816 left under the CNY 650 cap.
+The sealed contexts, per-case answers, evidence-funnel report and
+usage ledger live under `bench-results/groupmem-evidence-budget-20261210/`.
+The verified full result remains 475/715.
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
