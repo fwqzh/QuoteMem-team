@@ -3608,7 +3608,7 @@ reliable supersession inference. It supports keeping the card
 reader experimental. The 54 requests succeeded and replayed from
 their receipts. The peak-price upper cost was CNY 1.221684, taking
 the project to CNY 649.696868 and leaving CNY 0.303132 under the
-CNY 650 cap. The papers, cards, per-question answers, and audit
+CNY 650 cap. The protocols, cards, per-question answers, and audit
 are recorded locally in
 `bench-results/groupmem-scoped-reader-frontloaded-20261210/`.
 The verified full benchmark score remains 475/715.
