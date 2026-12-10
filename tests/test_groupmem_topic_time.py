@@ -1,6 +1,7 @@
 import unittest
 
 from examples.groupmem_episode_index import EpisodeIndex
+from examples.groupmem_topic_clauses import TopicClauses
 from examples.groupmem_topic_time import TopicTime
 
 
@@ -41,3 +42,13 @@ class TestTopicTime(unittest.TestCase):
         windows, _, local = index.pools(("Msg_1", "Msg_2", "Msg_4", "Msg_5"))
         self.assertEqual(len(windows), 2)
         self.assertEqual(local, {f"Msg_{n}" for n in range(1, 6)})
+
+    def test_clause_search_preserves_the_exact_relevant_sentence(self):
+        left = source(1, 1, "03")
+        left["content"] = "The reporting format stays fixed. We changed the canary rollback deadline to Friday."
+        right = source(2, 1, "04")
+        right["content"] = "The canary looks good. The rollback remains open. The deadline needs discussion."
+        index = TopicClauses(TopicTime(EpisodeIndex({"Build": [left, right]}, declared=True)))
+        selected, = index.rank("What is the current canary rollback deadline?", {"Msg_1", "Msg_2"}, limit=1)
+        self.assertEqual(selected.message.node, "Msg_1")
+        self.assertEqual(selected.quote, "We changed the canary rollback deadline to Friday.")
