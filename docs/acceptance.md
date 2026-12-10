@@ -4825,6 +4825,64 @@ python -m examples.groupmem_listwise_trial audit \
   --dataset-dir groupmem-source --assets bench-results --output "$run"
 ```
 
+### Separate the discussion title from the requested detail
+
+This full offline replay chooses up to three project topics using
+explicit phase or topic names and votes from already opened sources
+and the stored event ranking. Each selected topic admits its complete
+source history, excluding originals already opened or displayed. One
+query retains the exact question. Another removes only contiguous
+titles of the topic being searched and keeps the question intact when
+too little content would remain. The matched variants use the same
+BGE model, source vectors, topic pools and packing budget. A second
+comparison scores previously indexed event excerpts in those same
+topic pools and still delivers complete originals.
+
+The rankings for all 715 questions were sealed before examining
+reference phrases. Of 68 earlier misses with a searchable phrase
+absent from the frozen evidence, 50 had at least one matching
+unseen original in the selected full topics. Removing a title
+changed at least one topic query on 336 questions, including 33 of
+those 68. The table measures the availability of reference phrases
+in the source ranks and in the context prepared for the reader.
+
+| Retrieval policy | In first 100 on 68 prior misses | In first 26 | Packed |
+| --- | ---: | ---: | ---: |
+| Global contextual event keys | 18 | 14 | 9 |
+| Full question in the selected topics | 13 | 2 | 0 |
+| Title removed in the selected topics | 13 | 2 | 1 |
+| Global events interleaved with full-question topic results | 19 | 11 | 8 |
+| Global events interleaved with title-stripped topic results | 19 | 12 | 9 |
+| Full question against topic event keys | 18 | 12 | 9 |
+| Title removed against topic event keys | 16 | 10 | 6 |
+| Global events interleaved with title-stripped topic event results | 18 | 14 | 8 |
+
+The first mixture using title removal surfaced a proposal to
+normalize legacy sensor data before revalidating failure signals.
+It displaced the earlier event-key result for a scheduling change.
+The full-question topic event search surfaced a July 24 reference
+for delivering a cycle-time validation update. The question asked
+when the variance was originally flagged. This match therefore
+does not establish the requested date. Across all 715 cases, the
+best of the topic mixtures surfaced twelve new phrases, compared
+with thirteen for global contextual events alone. The ranking
+comparisons give no basis for adopting a new default.
+
+No answer generation or model API calls were made during this
+replay. The full answer reference remains 475/715 and the recorded
+remaining budget is CNY 7.244083. The scope inventory and replay
+are under `bench-results/groupmem-scope-event-residual-20261210/`.
+Omit `--event-spans` and use a separate output directory to run only
+the original-message comparison.
+
+```sh
+run=bench-results/groupmem-scope-event-residual-20261210
+python -m examples.groupmem_scope_residual_trial rank --event-spans \
+  --dataset-dir groupmem-source --assets bench-results --output "$run"
+python -m examples.groupmem_scope_residual_trial audit \
+  --dataset-dir groupmem-source --assets bench-results --output "$run"
+```
+
 ### Read the reason for a changed plan
 
 A participant can explain why a plan needs to change before anyone
