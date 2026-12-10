@@ -5002,6 +5002,86 @@ python -m examples.groupmem_scope_residual_trial audit \
   --dataset-dir groupmem-source --assets bench-results --output "$run"
 ```
 
+### Generate search queries from the original archive
+
+This offline comparison adds a source-key view to the existing
+Technology archive. The local Apache-2.0 doc2query T5 checkpoint
+generates one bounded greedy query per original message from its body
+alone. The generation stage sees all 30,000 originals before the
+GroupMemBench questions are loaded. The local Apple Silicon run
+produced 23,007 distinct keys in 443.6 seconds. The generated keys
+are used only for retrieval. The reader packet carries original
+messages and their source IDs. The model and tokenizer files are verified
+against the published revision.
+[Document expansion by query prediction](https://github.com/castorini/docTTTTTquery) ·
+[Pinned doc2query checkpoint](https://huggingface.co/doc2query/msmarco-t5-small-v1/tree/eb04306040c87ff35caa4c87078dfd94a6b7b64e)
+
+All first-stage comparisons search the same authorized corpus.
+The lexical control indexes original body and discussion metadata.
+Other views add the full generated query, only its repeated terms,
+or only its new terms. The dense comparison embeds distinct
+generated keys once and preserves the original ID for every
+matching source. A context-augmented view adds recorded channel,
+phase, topic, and role to distinguish similar generic questions.
+Alternating an additional lane with the event-key order tests whether
+it contributes evidence at the same 26-candidate packing cutoff.
+Reference answers and earlier verdicts are consulted only in the
+audit after the ranking artifacts are sealed. The candidate filter
+excludes originals already shown to the reader. A separate source
+resolution check on the frozen 715-question input found every opened
+source fully represented in its corresponding reader context.
+
+The audit replayed all 213 Technology questions. Among the 18
+historical errors with a searchable reference phrase missing from
+the reader context, the table counts original messages that contain
+a matching phrase.
+
+| Source search | In first 240 | In first 26 | Packed |
+| --- | ---: | ---: | ---: |
+| Original lexical index | 6 | 1 | 0 |
+| Add full generated query | 6 | 1 | 0 |
+| Add only repeated terms | 6 | 1 | 0 |
+| Add only new terms | 6 | 1 | 0 |
+| Original dense bank | 7 | 0 | 0 |
+| Generated keys, dense | 0 | 0 | 0 |
+| Generated keys with discussion metadata, dense | 4 | 1 | 1 |
+| Global event keys | 7 | 7 | 5 |
+| Event keys plus original lexical search | 10 | 6 | 4 |
+| Event keys plus expanded lexical search | 10 | 6 | 4 |
+| Event keys plus contextual generated keys | 8 | 6 | 4 |
+
+The full generated field changed the original lexical order on all
+213 questions. It gave the same evidence coverage at each reported
+cutoff. The one Technology miss covered by contextual generated
+keys was already covered by event keys. In a separate source-only
+probe of 384 conversational questions linked to direct replies, the
+matched lexical baseline recovered 233 replies at rank 26. The full
+generated query moved that count to 237, repeated terms to 236,
+and new terms to 232. This measures reply retrieval. Those changes
+did not transfer to new phrase exposure in the benchmark.
+
+The experiment uses one predicted query per source. The checkpoint
+card describes a larger multi-query recipe. These results leave the
+one-query configuration outside the default and establish no new
+answer score. The project made zero API calls during this replay.
+The verified full benchmark reference remains 475/715. The recorded
+budget balance remains CNY 4.830112.
+
+The local index and rank replays are in
+`bench-results/groupmem-doc2query-20261210/`. Use the pinned model
+files under `model/` and an isolated environment with the benchmark
+dependencies and compatible PyTorch and Transformers versions.
+
+```sh
+run=bench-results/groupmem-doc2query-20261210
+HF_HUB_OFFLINE=1 python -m examples.groupmem_doc2query \
+  --dataset-dir groupmem-source --output "$run" --domains Technology
+python -m examples.groupmem_doc2query_trial rank \
+  --dataset-dir groupmem-source --assets bench-results --output "$run" --domains Technology
+python -m examples.groupmem_doc2query_trial audit \
+  --dataset-dir groupmem-source --assets bench-results --output "$run"
+```
+
 ### Read the reason for a changed plan
 
 A participant can explain why a plan needs to change before anyone
