@@ -3500,6 +3500,50 @@ was CNY 660.828602, with CNY 89.171398 remaining under CNY 750.
 The results are under `bench-results/groupmem-joint-pairs-20261210-filtered/`.
 The route remains experimental. The verified full score is 475/715.
 
+### Compare a stronger local encoder over the complete Technology archive
+
+This offline comparison searches all 30,000 Technology messages
+for all 213 questions from the pinned release. The experimental
+encoder uses the MLX Community 4-bit Qwen3-Embedding-0.6B
+conversion at `6c3ae70`. It uses a retrieval instruction on queries
+and normalized last-token vectors. Original BGE and Qwen receive
+the same channel, role, and source text, clipped to the original
+112-token BGE input span. The additional contextual BGE control
+uses its existing reply-augmented vectors. The mixed arm alternates
+original BGE and Qwen ranks. All rankers exclude originals already
+visible to the frozen MiniLM reader. Answer references enter
+only the post-ranking checks.
+[Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)
+[Pinned local conversion](https://huggingface.co/mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ/tree/6c3ae70858513f1a78e9cdca3cae330d9075cd2a)
+
+Among 75 prior errors, 18 had a searchable archive phrase absent
+from the frozen reader. Fifteen of those also lacked a matching
+original in the old preview list.
+
+| Candidate policy | First 26 | First 100 | First 240 | Added reader evidence |
+| --- | ---: | ---: | ---: | ---: |
+| Original BGE | 1/18 | 5/18 | 6/18 | 0/18 |
+| Reply-context BGE | 1/18 | 5/18 | 5/18 | 0/18 |
+| Qwen3 | 0/18 | 3/18 | 6/18 | 0/18 |
+| Original BGE and Qwen3 interleaved | 0/18 | 4/18 | 6/18 | 0/18 |
+
+At depth 240, original BGE and Qwen3 hit the same six questions.
+Among the 15 misses outside the original preview, both hit the
+same four. The reader check preserved all frozen evidence and
+allowed up to ten complete messages within 1,600 additional
+tokens. Twelve of the 18 questions had a reference phrase inside
+at least one clipped input. The remaining six had the phrase
+only in original text beyond that input span.
+
+Local source embedding took 1,797 seconds for 2.64 million
+tokens. The audit verified source and query checksums, original
+row order, per-shard vector hashes, and final source packet
+hashes. The experiment made zero hosted model calls.
+The reproducible stages are `groupmem_qwen_dense_trial prepare`,
+`groupmem_qwen_embeddings encode`, and
+`groupmem_qwen_dense_trial ranks` and `audit` under
+`bench-results/groupmem-qwen-dense-20261210/technology/`.
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
