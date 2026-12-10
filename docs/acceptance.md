@@ -4265,6 +4265,62 @@ The runners, receipts, and retrospective phase analysis are under
 Use `examples.groupmem_independent_bank_trial` with `preflight`,
 `live`, or `audit` for the independent trial.
 
+### Follow a concrete subject through the conversation archive
+
+TransMem retrieves evolving personal preferences from factual anchors and
+then follows stored transitions. This offline team-memory test evaluates
+a narrower mechanism that connects original messages by shared wording.
+[TransMem paper](https://arxiv.org/abs/2611.10683)
+
+All 715 cases kept the complete context from the 475/715 replay. The
+archive router used up to 12 question-matching excerpts already visible
+in that context. It searched for later messages within their discussion
+phases and declared successor phases. Two variants ranked sources by
+rare shared words or by ordered pairs of adjacent content words. The
+scope control used question terms within the same phase and time limits.
+The dense control used independently sealed BGE rankings with
+continuation segments. The combined arm alternated dense and phrase
+results. Each arm considered its first 26 results for a supplement of
+up to 10 complete original messages and 1,600 additional tokens.
+
+The table counts cases among the 68 prior errors with a searchable
+reference phrase missing from the original reader context. The audit
+used reference answers and prior verdicts after retrieval and packing
+were sealed.
+
+| Ranker | Source in top 100 | Source in top 26 | Phrase visible after packing |
+| --- | ---: | ---: | ---: |
+| Scope and question terms | 12 | 2 | 0 |
+| Shared rare words | 12 | 4 | 1 |
+| Shared rare phrases | 9 | 2 | 1 |
+| Dense continuations | 14 | 2 | 1 |
+| Dense and shared phrases | 12 | 2 | 2 |
+
+Among the 68 cases, 41 had a matching original in an anchored phase
+family and 31 had one after a matching anchor. Of the 11 earlier
+reference-assisted rescues, eight had at least one appended diagnostic
+source within the forward scope. Phrase ranking found such a source
+in the first 100 for five, and none of those diagnostic sources were
+packed. The combination with dense retrieval exposed one extra phrase
+compared with dense retrieval alone. That question was already part of
+the earlier reference-assisted diagnosis.
+
+The small coverage gain supports archiving this candidate. No answer
+model or judge was called, so the full answer score remains 475/715 and
+the remaining budget stays CNY 47.372206. The archived rankings,
+checksums, and per-case audit are in
+`bench-results/groupmem-subject-links-20261210/`. With the same local
+assets and dependencies, reproduce the two stages with:
+
+```sh
+python -m examples.groupmem_subject_links_trial prepare \
+  --dataset-dir groupmem-source --assets bench-results \
+  --output bench-results/groupmem-subject-links-20261210
+python -m examples.groupmem_subject_links_trial audit \
+  --dataset-dir groupmem-source --assets bench-results \
+  --output bench-results/groupmem-subject-links-20261210
+```
+
 ### Read the reason for a changed plan
 
 A participant can explain why a plan needs to change before anyone
