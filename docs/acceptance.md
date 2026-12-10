@@ -5078,6 +5078,96 @@ including 24 answer retries. The older 470/715 reader is the baseline
 embedded in `audit.json`. The table above compares the two MiniLM
 runs using `comparison-archive.json` in the same result directory.
 
+### Learn a deterministic original-source selector from two archived reads
+
+The two MiniLM runs independently opened originals from the same
+pinned previews. A lightweight pairwise ranker learns from preview
+IDs requested by both readers. Originals requested by just one reader
+are left unlabeled. The model compares these preferences against
+unrequested previews in the same query. Each fold trains on three
+domains and selects sources in the fourth. The reserved cases and
+the previous 48-case selection pilot are excluded from training.
+The ranker uses only archived requests and question-to-source
+features. It does not use reference answers or judge grades.
+[RankGPT ranking distillation](https://aclanthology.org/2023.emnlp-main.923/)
+
+The recorded selectors and the local policies start from the same
+prefix and use the original first-stage reader budget. The later
+MiniLM evidence supplement is excluded from all arms in this audit.
+
+| Preview-to-original policy | Shared requests recovered out of 5,436 | Final context has a rare phrase out of 297 |
+| --- | ---: | ---: |
+| Preview order | 1,247 | 147 |
+| Fixed semantic and relation weights | 1,503 | 153 |
+| Learn from high-ranked unrequested previews | 541 | 129 |
+| Mix high-ranked and representative unrequested previews | 1,336 | 136 |
+| Balanced learner as a correction to the fixed weights | 1,687 | 154 |
+| Archived earlier model selection | 5,436 | 165 |
+| Archived later model selection | 5,436 | 169 |
+
+The high-ranked-only comparisons produced negative coefficients for
+dense and lexical relevance in all four folds. Adding representative
+unrequested previews and preserving the fixed score corrected much
+of the ranking failure. The guided policy's shared-request gain over
+the fixed control amounts to one additional question with a visible
+reference phrase. The observed selections remain stronger than the
+tested local ranker on this evidence measure. The two offline runs
+are under `bench-results/groupmem-preview-consensus-20261210/` and
+`bench-results/groupmem-preview-balanced-20261210/`.
+
+A separate audit looked at the 194 questions answered incorrectly
+by both whole-system replays. A reference phrase was discoverable
+somewhere in the archive for 87. Of those, 30 already showed it in a
+final reader context, 54 had no matching original in the shared
+preview deck, two had an unopened visible preview for a matching
+original, and one had a matching original with an excerpt omitting
+the phrase. Nineteen knowledge-update and 17 multi-hop misses were
+outside the common candidate deck. This diagnostic uses references
+only after the original retrieval outputs are frozen. Phrase
+visibility is a discovery check. It leaves semantic grounding and
+the other 107 misses open.
+
+### Repeat answers on two versions of the same retrieved evidence
+
+The trial sampled eight questions per type from cases with different
+passage sets across the two MiniLM full runs. It excluded the reserved
+roster and the 48 full-policy selection questions. For each question,
+the stored earlier and later contexts each received two fresh answers
+and verdicts with unchanged prompts. The order was rotated by the
+case digest. Each repetition generated its own answer and verdict,
+including when the answer texts matched. All four arms use
+`deepseek-v4-flash-0731` with the original 8,192-token answer limit.
+
+The unit of analysis is the question. A case-level sign-flip test
+compares each question's mean score across the two contexts. The
+two comparisons within a question retain identical evidence.
+The four cross-context comparisons use different evidence and share
+some of the same draws. These are descriptive disagreement rates.
+The sample represents changed-evidence questions, balanced across
+types. It does not estimate benchmark-wide accuracy.
+
+| Evidence | First read | Second read | Pooled |
+| --- | ---: | ---: | ---: |
+| Earlier MiniLM contexts | 26/48 | 28/48 | 54/96 |
+| Later MiniLM contexts | 28/48 | 26/48 | 54/96 |
+
+The fresh paired mean difference is zero (p = 1.0; case-bootstrap
+95% interval −5.2 to +6.3 percentage points for later minus earlier).
+On this sample the archived verdicts were 25/48 and 29/48.
+With identical evidence, 12 of 96 repeat pairs disagreed in
+correctness. With different evidence, 20 of 192 cross-context pairs
+disagreed. The 21 within-context pairs with the same normalized
+answer retained their verdict. These observations leave the
+relative accuracy of the two evidence versions uncertain and
+show that fixing the passages still leaves substantial run-to-run
+variation. They do not attribute the earlier full-score gap.
+
+The audit reconstructed all 387 successful model responses.
+The trial cost at most CNY 7.485687. The project upper cost is
+CNY 799.238330, leaving CNY 50.761670 under the CNY 850 cap.
+The protocol, requests, and clustered results are under
+`bench-results/groupmem-context-repeat-20261210/`.
+
 ### Compare listwise reranking at a fixed candidate budget
 
 The local experiment uses the publisher's Jina reranker v3 MLX port.
