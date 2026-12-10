@@ -4702,6 +4702,84 @@ Use the corrected archive-reply output directory for the same prepare
 and audit commands to fit from archive replies. The `complement` mode
 uses either sealed ranking to reproduce its packing audit.
 
+### Retrieve the previous plan and its proposed replacement together
+
+The index keeps the background and proposed replacement from the same
+original message. The background can explain why a plan no longer
+works. The replacement can include several actions and conditions in
+one paragraph or list. The index embeds each part and their combined
+text in separate BGE keys. Results retain the original message and
+scope. The reader sees the complete source. A proposal stays a proposal
+outside the Room's authoritative decision state.
+
+One index requires a replacement heading and a reference to a prior
+plan. A second also accepts an inline transition with contextual
+evidence of a problem. Across the four archives, the two indices
+selected 70 and 176 messages, respectively. Of the 352 messages with a
+published generation-time change annotation, the strict index detected
+69 and the broader index detected 101. This overlap is a diagnostic.
+The generation annotations were read only after ranking and packing
+were sealed. Retrieval used the original bodies, channel, phase, and
+topic. It used question text without reference answers or verdicts.
+
+The 715-case replay preserved the complete frozen reader context.
+Each arm could add up to ten originals and 1,600 tokens. The combined
+route reserves one early search slot for the best revision document
+when the question wording requests current or updated information.
+The table reports new literal phrase visibility among the 68 prior
+misses with a searchable reference phrase missing from their original
+context. Twenty-three of these cases concern knowledge updates.
+
+| Source policy | All 68 | Knowledge updates 23 |
+| --- | ---: | ---: |
+| BGE continuation messages | 1 | 0 |
+| Contextual event keys | 9 | 5 |
+| Revision headings and combined keys | 9 | 7 |
+| Broader revision documents, same-source lexical control | 6 | 5 |
+| Broader revision documents, background only | 12 | 9 |
+| Broader revision documents, replacement only | 13 | 10 |
+| Broader revision documents, combined keys | 13 | 10 |
+| Event keys plus one strict revision document | 11 | 7 |
+| Event keys plus one broader revision document | 13 | 9 |
+
+The broader combined route retained all nine event-key hits and exposed
+four additional phrases. Manual inspection found passages relevant to
+each requested procedure: end-to-end instrumentation for a verification
+drop-off, freezing report layout separately from source mapping, matching
+a dashboard mapping to the registry before a soak, and isolating the
+false-positive rule path before tightening thresholds. The registry
+source appears in a risk discussion with a different phase label from
+the question. The source language also includes proposals without an
+explicit adoption message. Separately, a standalone revision ranking
+surfaced the phrase “next maintenance window” in a load-check discussion
+for a question about scheduling safety drills. Phrase visibility alone
+does not establish the requested relationship.
+
+The combined route changed the packed context on 159 questions. The
+historical reader was incorrect on 67 and correct on 92 of those.
+Holding the other answers fixed, even perfect outcomes on the changed
+cases could yield at most 542/715. A fresh reader comparison is needed
+to measure gains and regressions. This replay made zero API calls.
+The verified full answer result remains 475/715. The current project
+upper cost remains CNY 742.755917.
+
+Sealed results are under
+`bench-results/groupmem-revision-documents-joint-20261210/` and
+`bench-results/groupmem-revision-discourse-joint-20261210/`.
+Run the broader replay with the pinned local assets:
+
+```sh
+python -m examples.groupmem_revision_documents_trial prepare --discourse \
+  --dataset-dir groupmem-source --assets bench-results \
+  --output bench-results/groupmem-revision-discourse-joint-20261210
+python -m examples.groupmem_revision_documents_trial audit \
+  --dataset-dir groupmem-source --assets bench-results \
+  --output bench-results/groupmem-revision-discourse-joint-20261210
+```
+
+Omit `--discourse` and use the strict output directory to reproduce
+the heading-only comparison.
+
 ### Read the reason for a changed plan
 
 A participant can explain why a plan needs to change before anyone
