@@ -3121,6 +3121,69 @@ python -m examples.groupmem_best_full \
   --audit
 ```
 
+### Separate changes in reading from changes in evidence
+
+The two full replays used the same preview inputs and independently
+selected their source messages. On all 107 knowledge-update questions,
+55 were correct in the December 8 run and 44 in the question-interpretation
+run. Fifteen changed from correct to incorrect and four changed in the
+other direction.
+
+The evidence audit used rare answer phrases after both runs were frozen.
+Among the 15 regressions, eight reader contexts contained a matching
+phrase in both runs. One contained a match only in the original run.
+The median overlap was ten opened original messages. One new answer
+explicitly said that the evidence was insufficient. These counts measure
+literal clues and explicit answer phrasing. A clue can establish only
+part of an answer. The fixed-evidence replay below holds the original
+messages constant when it compares the readers.
+
+Seed 12102026 drew 72 questions from the four domains before consulting
+earlier verdicts. It excluded both question-interpretation development
+cohorts and the reserved 60 questions. All arms used
+`deepseek-v4-flash-0731` for new answers and judging. The note arm reused
+the candidate's question-only interpretation with the December 8 reader
+context. The source-claim arm resolved the same displayed text to original
+message bodies and elicited a claim with quotes for its current support,
+working plan, earlier state, or open issue. It reused the plain answer
+when the packet could not be validated. These checks verified source
+identity and exact wording. The model supplied the semantic roles.
+[Evidence chains and source grounding](https://arxiv.org/html/2609.23465v2#S3)
+
+| Reader | All | Knowledge update | Abstention | Multi-hop |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh ordinary reader | 41/72 | 22/42 | 13/20 | 6/10 |
+| With question interpretation | 40/72 | 20/42 | 13/20 | 7/10 |
+| Answer with source-backed claim and state | 44/72 | 21/42 | 16/20 | 7/10 |
+
+Question interpretation corrected one and regressed three updates
+against the plain arm. This fixed-evidence comparison supports a small
+reading effect on this subset and leaves the larger full-run drop
+unexplained. The source-claim reader corrected six and regressed three
+overall (exact paired p = 0.508). All three regressions were update
+questions. In one case, the reader accurately quoted a binary QA gate
+and a separate earlier evidence-pack template, then described the gate
+as a replacement for the pack. Exact citations alone did not establish
+that the two records tracked the same decision.
+
+The source-claim arm returned 63 valid packets and reused the plain
+answer on nine cases. The experiment required five or more net gains
+and no net abstention loss to advance to a new cohort. It gained three
+and remains experimental. The audit reconstructed all 421 calls, at an
+upper cost of CNY 10.014603. Cumulative upper cost is CNY 571.670603,
+leaving CNY 28.329397 of the CNY 600 cap. The full score stays at
+470/715 for the strongest archived run.
+
+From the isolated checkout at `bb2402f`, audit the local artifacts
+without making model requests:
+
+```sh
+python -m examples.groupmem_source_claims_trial \
+  --assets bench-results \
+  --output bench-results/groupmem-source-claims-20261210 \
+  --audit
+```
+
 ### Compare an actual reply parent with an equally sized search result
 
 The pilot selected 36 cases from 240 that met a question-and-source
