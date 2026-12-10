@@ -4321,6 +4321,106 @@ python -m examples.groupmem_subject_links_trial audit \
   --output bench-results/groupmem-subject-links-20261210
 ```
 
+### Index original events across discussion phases
+
+Dense X Retrieval compares smaller retrieval units, and LongMemEval
+evaluates search keys expanded with facts. This experiment indexes
+137,601 original excerpts with decision, change, schedule, or ownership
+cues. The index is built from the complete four-domain archive before
+search queries are used. Each excerpt keeps its source ID and character
+offsets. The contextual key adds its phase, topic, and the original
+parent excerpt for a referential reply with a verified older parent in
+the same channel. Search keys and cue labels guide retrieval. The reader
+receives original text with its source identity.
+[Dense X Retrieval](https://arxiv.org/abs/2312.06648) ·
+[LongMemEval](https://arxiv.org/abs/2410.10813)
+
+The offline test replays all 715 cases with the frozen 475/715 reader
+context. It compares the existing BGE continuation ranking with
+whole-message ranking within the event sources, direct BGE ranking of
+the event excerpts, and ranking with the enriched event keys. A fused
+arm uses reciprocal rank fusion of the global continuation and event
+key results. The span arm returns the exact excerpt that ranked highest
+for each source. Each arm considers the same depth of 26 and appends no
+more than 10 excerpts or complete originals and 1,600 tokens.
+
+Among 68 prior errors missing a searchable reference phrase, 56 have
+a matching original in the event index and 40 have a match in an
+indexed excerpt. The reference phrases and previous verdicts enter
+only the audit after the rankings and packets are sealed.
+
+| Ranker | Source in top 100 | Source in top 26 | Phrase visible after packing |
+| --- | ---: | ---: | ---: |
+| Global dense continuations | 14 | 2 | 1 |
+| Dense complete messages in the event index | 12 | 3 | 1 |
+| Dense event excerpts | 10 | 7 | 5 |
+| Dense contextual event keys, full originals | 18 | 14 | 9 |
+| Fused dense continuations and event keys | 20 | 12 | 5 |
+| Dense contextual event keys, winning excerpts | 18 | 14 | 5 |
+
+The best packed event arm gives nine new hits relative to global dense
+continuations and misses the continuation arm's one hit. The new hits
+cover all four domains. Manual inspection of three hits in the first two
+domains found relevant originals about two policy changes and a
+document URL. These evidence counts are separate from answer accuracy.
+The offline replay made zero model API calls.
+
+The sealed event offsets, vector hashes, rankings, and audit are in
+`bench-results/groupmem-event-index-20261210/`. Run the following commands with the local assets.
+
+```sh
+python -m examples.groupmem_event_index_trial ranks \
+  --dataset-dir groupmem-source --assets bench-results \
+  --output bench-results/groupmem-event-index-20261210
+python -m examples.groupmem_event_index_trial audit \
+  --dataset-dir groupmem-source --assets bench-results \
+  --output bench-results/groupmem-event-index-20261210
+```
+
+The independent answer test uses 32 cases sampled by domain and
+category before the remaining domain rankings were known. It excludes
+the reserved cohort, the 30 reference-assisted development cases,
+and the earlier 48-case supplemental-source comparison. None of the
+32 cases had a new literal reference phrase in either supplement arm.
+The answer trial measures whether adding the event-ranked sources
+helps or harms these fresh readers. Answer conversion on the newly
+found reference-phrase hits requires a separate targeted comparison.
+
+All three arms used the same starting context, pinned
+`deepseek-v4-flash-0731` answerer and judge, and the same answer token
+limit and empty-answer retry. Both supplement arms used the same
+packing budget.
+
+| Category | Fresh ordinary | Dense continuation supplement | Event-key supplement |
+| --- | ---: | ---: | ---: |
+| Knowledge update | 13/14 | 12/14 | 12/14 |
+| Multi-hop | 6/8 | 8/8 | 6/8 |
+| Temporal | 9/10 | 9/10 | 8/10 |
+| All | 28/32 | 29/32 | 26/32 |
+
+Event-key supplementation rescued no answers and regressed two against
+the ordinary reader and three against the dense control. One answer
+replaced the schema policy for approved unknown fields with a
+hard-rejection rule from a discussion about late vendor schema drift.
+Mean added length was 1,130.2 tokens for event keys and 1,124.5 for
+dense continuations. The extra source channel is useful for discovery,
+with insufficient evidence to append its results by default.
+
+The audit replayed all 169 saved responses. The cost upper bound was
+CNY 3.735627 at Model Studio's peak rates before discounts. Cumulative
+upper cost is CNY 706.363421 and the remaining budget is CNY 43.636579.
+The best verified full answer result remains 475/715.
+[Model Studio pricing](https://help.aliyun.com/zh/model-studio/model-pricing#deepseek)
+
+Replay the paid comparison from the sealed roster and responses in
+`bench-results/groupmem-event-index-20261210/` without a credential.
+
+```sh
+python -m examples.groupmem_event_index_answer_trial audit \
+  --dataset-dir groupmem-source --assets bench-results \
+  --output bench-results/groupmem-event-index-20261210
+```
+
 ### Read the reason for a changed plan
 
 A participant can explain why a plan needs to change before anyone
