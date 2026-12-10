@@ -14,7 +14,9 @@ import numpy as np
 
 from examples.groupmem_best_full import linked_input
 from examples.groupmem_claim_review import ReviewSources
+from examples.groupmem_evidence_routes_trial import read, sha
 from examples.groupmem_local_evidence_answer_trial import EXTRA_TOKENS, extend
+from examples.groupmem_revision_followup import RevisionFollowup
 from examples.groupmem_topic_time import TopicTime
 from examples.groupmem_topic_time_trial import best_sources, unique
 
@@ -62,7 +64,7 @@ class OriginalSupplement:
         return extend(prefix, ranked, self.archive, measure)
 
 
-def build(assets, output, ledger):
+def build(assets, output, ledger, *, budget=BUDGET, project_cap=PROJECT_CAP, selection=None):
     frozen = assets / "groupmem-main-52e2c3d-full-20261208"
     with import_from(frozen):
         from prepare import load
@@ -109,11 +111,23 @@ def build(assets, output, ledger):
     dense = adapter.Embedder(span / "model", threads=6)
 
     engine.RUN, engine.PRIOR_COST = output, ledger
-    engine.CAP, engine.TOTAL = BUDGET, PROJECT_CAP
+    engine.CAP, engine.TOTAL = budget, project_cap
     write = engine.write
     paths = [Path(__file__), local_protocol, dense_protocol, *expected]
     paths.extend(Path("examples") / f"groupmem_{name}.py" for name in
                  ("topic_time", "topic_time_trial", "local_evidence_answer_trial", "claim_review"))
+    route = None
+    if selection is not None:
+        choice = read(selection)
+        if choice["pilot_audit"] != sha(ledger):
+            raise ValueError("The selected full policy does not match the budget ledger")
+        route = choice["policy"]
+        if route not in {"ordinary", "event", "revision"}:
+            raise ValueError("Unsupported full replay policy")
+        paths.append(selection)
+        if route != "ordinary":
+            paths.extend(Path("examples") / f"groupmem_{name}.py" for name in
+                         ("revision_followup", "revision_documents", "revision_documents_trial"))
 
     with import_from(assets / "groupmem-contextual-index-20261207"):
         from compare_dense import raw_vectors
@@ -127,6 +141,8 @@ def build(assets, output, ledger):
             self.provider.peak = lambda now: True
             self.query_scores = {}
             self.supplements = {}
+            self.followups = {}
+            self.followup_offsets = {}
             for domain, index in self.indices.items():
                 archive = index.episodes
                 nodes = sorted(archive.transcript.by_node)
@@ -145,8 +161,11 @@ def build(assets, output, ledger):
                 self.supplements[domain] = OriginalSupplement(archive, reranker.score)
                 cases = [case for case, (name, _) in self.tasks.items() if name == domain]
                 questions = [adapter.QUERY_PREFIX + self.tasks[case][1]["question"] for case in cases]
-                rows = dense.encode(questions) @ documents.T
-                self.query_scores.update(zip(cases, rows, strict=True))
+                vectors = dense.encode(questions)
+                self.query_scores.update(zip(cases, vectors @ documents.T, strict=True))
+                if route in {"event", "revision"}:
+                    self.followups[domain] = RevisionFollowup(assets, archive, domain, dense, vectors, bge)
+                    self.followup_offsets.update((case, i) for i, case in enumerate(cases))
                 print(f"Prepared {domain}: {len(cases)} queries for {len(nodes)} original messages.", flush=True)
 
         def evaluate(self, case, call, *, audit=False):
@@ -183,6 +202,11 @@ def build(assets, output, ledger):
             assert prefix[:3] == baseline[:3] and self.measure(prefix) <= entry["tokens"]
             supplement = self.supplements[domain].packet(ask, prefix, ids, self.query_scores[case], self.measure)
             evidence = supplement["context"]
+            added, added_tokens = [], 0
+            if domain in self.followups:
+                evidence, added, added_tokens = self.followups[domain].select(
+                    self.followup_offsets[case], ask, evidence, ids, self.measure, route,
+                )
             numbered = "\n\n".join(f"[{i}] {passage}" for i, passage in enumerate(evidence, 1))
             asker = f"Asking user: {author}\n\n" if author else ""
             prompt = (f"{asker}Question:\n{ask}\n\nRetrieved passages:\n{numbered}\n\n"
@@ -202,7 +226,7 @@ def build(assets, output, ledger):
                     break
             else:
                 raise ValueError("incomplete verdict")
-            return {
+            result = {
                 "case": case, "category": item["id"].rsplit("_", 1)[0], "answer": answer, "correct": verdict,
                 "opened": ids, "preview_count": len(previews), "preview_tokens": deck["tokens"],
                 "reader_tokens": self.measure(evidence), "evidence": evidence,
@@ -210,6 +234,9 @@ def build(assets, output, ledger):
                 "selection_valid": engine.decode(selection) is not None, "answer_retry": not thinking,
                 "supplement": supplement["new_nodes"], "supplement_tokens": supplement["extra_tokens"],
             }
+            if selection is not None:
+                result.update(followup=added, followup_tokens=added_tokens)
+            return result
 
     def write_protocol(path, value, *, fixed=False):
         if path.name == "protocol.json":
@@ -221,9 +248,17 @@ def build(assets, output, ledger):
                 cost_basis="peak rates without cache discounts",
             )
             value["file_hashes"].update({str(file.resolve()): hash_file(file) for file in paths})
+            if selection is not None:
+                value["full_replay_policy"] = route
+                value["selection_sha256"] = sha(selection)
             for name in ("finance", "healthcare", "manufacturing", "technology"):
                 manifest = assets / "groupmem-contextual-index-20261207" / f"bge-{name}/complete.json"
                 value["file_hashes"][str(manifest)] = hash_file(manifest)
+                if route in {"event", "revision"}:
+                    root = assets / "groupmem-event-index-20261210" / name
+                    for item in ("index.json", "vectors.json", "event_keys.npy"):
+                        source = root / item
+                        value["file_hashes"][str(source)] = hash_file(source)
         return write(path, value, fixed=fixed)
 
     engine.write = write_protocol
@@ -235,6 +270,9 @@ def main():
     cli.add_argument("--assets", type=Path, required=True)
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--budget-ledger", type=Path, required=True)
+    cli.add_argument("--selection", type=Path)
+    cli.add_argument("--run-cap", type=Decimal, default=BUDGET)
+    cli.add_argument("--project-cap", type=Decimal, default=PROJECT_CAP)
     cli.add_argument("--key-file", type=Path)
     cli.add_argument("--workers", type=int, default=20, choices=range(1, 33))
     mode = cli.add_mutually_exclusive_group()
@@ -247,7 +285,8 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     with (output / ".lock").open("a") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        replay = build(args.assets.resolve(), output, args.budget_ledger.resolve())
+        replay = build(args.assets.resolve(), output, args.budget_ledger.resolve(), budget=args.run_cap,
+                       project_cap=args.project_cap, selection=args.selection.resolve() if args.selection else None)
         if args.audit:
             replay.audit()
         elif args.preflight:
@@ -259,6 +298,12 @@ def main():
                     record["question"], prefix, [], replay.query_scores[case], replay.measure
                 )
                 assert packet["context"][:len(prefix)] == prefix and 0 < packet["extra_tokens"] <= EXTRA_TOKENS
+                if domain in replay.followups:
+                    texts, nodes, tokens = replay.followups[domain].select(
+                        replay.followup_offsets[case], record["question"], packet["context"], [], replay.measure,
+                        read(args.selection)["policy"],
+                    )
+                    assert texts[:len(packet["context"])] == packet["context"] and (bool(nodes) == bool(tokens))
                 print(f"Verified {len(packet['new_nodes'])} new original messages for {domain}.", flush=True)
         else:
             return replay.live(args.key_file, args.workers, len(replay.roster))

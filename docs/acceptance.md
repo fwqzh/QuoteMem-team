@@ -4975,6 +4975,65 @@ python -m examples.groupmem_revision_documents_trial audit \
 Omit `--discourse` and use the strict output directory to reproduce
 the heading-only comparison.
 
+### Learn a decision-change ranking signal across domains
+
+Each training pair contains an original message with explicit
+replacement wording and a control from the same discussion, matched
+by role, length, and time. The 176 pairs are selected without
+evaluation questions or verdicts. A normalized mean of the paired
+BGE embedding differences gives one change direction per fold. Each
+fold trains on three domains and ranks the fourth. The query score
+and change score must both apply to the same source segment before
+the highest segment score is assigned to a message. The reader
+receives only original messages.
+
+| Retrieval policy | All 68 eligible misses with a new phrase | Knowledge-update 23 | At least one source from 11 prior diagnostic rescues |
+| --- | ---: | ---: | ---: |
+| BGE continuation messages | 1 | 0 | 0 |
+| Similarity plus the learned change direction | 4 | 3 | 3 |
+| Contextual event keys | 9 | 5 | 2 |
+| Event keys plus one source from the learned direction | 9 | 5 | 2 |
+| Event keys plus one broader revision document | 13 | 9 | 4 |
+
+The top 1,500 messages per held-out domain contained 97 of the
+352 retrospectively annotated change messages. Sixty-four were
+outside the explicit training-pattern inventory. The stronger
+event-key lane did not gain phrase coverage from a slot filled
+by the learned direction. Generation annotations and
+reference-assisted witnesses were consulted only after both the
+rankings and sources were sealed. This experiment made zero hosted
+calls. Its rankings and audit are under
+`bench-results/groupmem-revision-probe-20261210/`.
+
+### Select a reader for a fresh 715-question replay
+
+The reader pilot uses 48 active cases across four domains, with eight
+knowledge updates and four other questions per domain. It excludes the
+reserved roster and four separately recorded pilots. All three
+arms start with the complete audited MiniLM context. The first arm
+keeps that context, the second adds original event sources, and the
+third reserves one of those candidate slots for an original revision
+document. The answer, judge, retry cap, and question formatting are
+identical across arms. The reader and judge both use
+`deepseek-v4-flash-0731`. The paired trial is capped at CNY 10.50.
+
+The selection rule was frozen before the pilot completed. A follow-up
+must gain at least three correct answers overall and at least one on
+knowledge updates. Select the highest-scoring eligible policy.
+Use the independently verified MiniLM reader if neither follow-up
+qualifies. The complete replay rebuilds source selection, original
+reads, local reranking, answers and verdicts. If a follow-up qualifies,
+it recomputes its evidence using only the newly visible source IDs,
+with the same 1,600-token addition limit. The 48 selection cases are
+separately accounted for when reporting the remaining 667 questions.
+
+The pilot and frozen decision are under
+`bench-results/groupmem-revision-reader-pilot-20261210/` and
+`bench-results/groupmem-best-current-full-20261210/`. The full replay
+uses `examples.groupmem_minilm_full` with the sealed
+`--selection` and the reconciled pilot `--budget-ledger`. Its upper
+cost is CNY 64 under the CNY 850 project cap.
+
 ### Compare listwise reranking at a fixed candidate budget
 
 The local experiment uses the publisher's Jina reranker v3 MLX port.
