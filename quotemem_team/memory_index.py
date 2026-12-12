@@ -2,7 +2,7 @@
 
 import json
 
-from .search import terms
+from .search import searchable, terms
 from .visibility import MAINTAINER_SUFFIX, role_scope
 
 MIGRATION = """
@@ -39,8 +39,10 @@ SELECT m.workspace, max(
 ) FROM (SELECT DISTINCT workspace FROM members) m
 """
 
-HEAD = """SELECT m.workspace,m.scope,m.owner,m.key,v.id AS revision_id,v.assertion,v.kind
-          FROM memories m JOIN versions v ON v.id=m.current"""
+HEAD = """SELECT m.workspace,m.scope,m.owner,m.key,v.id AS revision_id,v.assertion,v.kind,
+                 r.speaker,r.session_id
+          FROM memories m JOIN versions v ON v.id=m.current
+          LEFT JOIN room_messages r ON r.revision_id=v.id"""
 
 # Visibility is applied at the partition seek. The caller additionally checks
 # current heads, revision lineage and evidence on each candidate.
@@ -81,7 +83,8 @@ def coverage(db, workspace):
 
 
 def _post(db, row):
-    keys = {"text:" + value for value in terms(f"{row['key']} {row['assertion']}")}
+    body = searchable(row["assertion"], row["kind"], row["speaker"], row["session_id"])
+    keys = {"text:" + value for value in terms(f"{row['key']} {body}")}
     if row["scope"] == "team":
         keys.add("key:" + row["key"])
     if row["kind"] == "decision" and row["scope"] != "private":
@@ -90,6 +93,10 @@ def _post(db, row):
         "INSERT INTO memory_postings VALUES (?,?,?,?,?)",
         [(row["workspace"], row["scope"], row["owner"], key, row["revision_id"]) for key in sorted(keys)],
     )
+
+
+def post_head(db, revision):
+    _post(db, db.execute(HEAD + " WHERE v.id=?", (revision,)).fetchone())
 
 
 def replace_head(db, memory_id, revision, *, current_only=None):
@@ -103,7 +110,7 @@ def replace_head(db, memory_id, revision, *, current_only=None):
         db.execute("DELETE FROM memory_postings WHERE revision_id=?", (previous,))
         db.execute("DELETE FROM room_memory_vectors WHERE revision_id=?", (previous,))
     if revision is not None:
-        _post(db, db.execute(HEAD + " WHERE m.id=?", (memory_id,)).fetchone())
+        post_head(db, revision)
     if ready:
         db.execute("UPDATE memory_index_coverage SET indexed_through=authority_seq WHERE workspace=?", (workspace,))
 

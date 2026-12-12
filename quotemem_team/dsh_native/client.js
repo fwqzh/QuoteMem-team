@@ -5,6 +5,9 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const namespace = 'quotemem-team-native';
     const en = {
+      handoff: 'Team handoff', lookup: 'Look up', recent: 'Recent decisions', key: 'Decision key', unknown: 'Unassigned or unknown',
+      missing: 'No visible current decision.', reason: 'Reason', past: 'Earlier decisions', support: 'Source statements',
+      owner: 'Owner', reviewer: 'Reviewer', backup: 'Backup', announcer: 'Announcer', recorded: 'Recorded by',
       title: 'Shared memory', refresh: 'Refresh', readers: 'Context deliveries', confirm: 'Confirm',
       withdraw: 'Withdraw', empty: 'No shared versions.', nobody: 'No deliveries to other members.',
       proposed: 'Proposed', confirmed: 'Confirmed', withdrawn: 'Withdrawn', superseded: 'Superseded',
@@ -24,6 +27,9 @@ window.__ModuleLoader__.load({
       invalid_quotemem_url: 'The configured QuoteMem address is invalid.',
     };
     const zh = {
+      handoff: '团队交接', lookup: '查看交接', recent: '最近决策', key: '决策标识', unknown: '尚未明确',
+      missing: '没有可见的当前决策。', reason: '原因', past: '历史决策', support: '相关原话',
+      owner: '负责人', reviewer: '复核人', backup: '备份负责人', announcer: '公布人', recorded: '记录人',
       title: '共享记忆', refresh: '刷新', readers: '已提供给', confirm: '确认', withdraw: '撤回',
       empty: '暂无已提交的共享版本。', nobody: '暂未向其他成员提供。',
       proposed: '待确认', confirmed: '已确认', withdrawn: '已撤回', superseded: '已替换',
@@ -66,7 +72,12 @@ window.__ModuleLoader__.load({
           const [error, setError] = React.useState('');
           const [notice, setNotice] = React.useState('');
           const [busy, setBusy] = React.useState(false);
-          const refresh = async () => setItems((await operation(sessionId, '/team-shared')).items);
+          const [key, setKey] = React.useState('');
+          const [handoff, setHandoff] = React.useState(null);
+          const refresh = async () => {
+            setHandoff(null);
+            setItems((await operation(sessionId, '/team-shared')).items);
+          };
           async function request(callback) {
             setError('');
             setNotice('');
@@ -101,6 +112,34 @@ window.__ModuleLoader__.load({
             });
           }
           const button = (label, onClick) => h('button', { type: 'button', disabled: busy, onClick }, t(label));
+          function lookup(target) {
+            setKey(target);
+            setHandoff(null);
+            return request(async () => {
+              const data = await operation(sessionId, target ? `/team-handoff ${target}` : '/team-handoff');
+              setHandoff({ sessionId, data });
+            });
+          }
+          function handoffCard() {
+            if (!handoff || handoff.sessionId !== sessionId || (handoff.data.key ?? '') !== key.trim()) return null;
+            const { room_id, current, history, support, recent } = handoff.data;
+            if (recent?.length) return h('ol', { style: rowStyle }, recent.map(row =>
+              h('li', { key: row.key }, h('button', { type: 'button', disabled: busy, onClick: () => lookup(row.key),
+                style: { textAlign: 'left', overflowWrap: 'anywhere' } }, row.key, ' · ', row.decision))));
+            if (!current) return h('p', { role: 'status' }, t('missing'));
+            const roles = current.responsibility;
+            return h('article', { style: { ...rowStyle, overflowWrap: 'anywhere' } },
+              h('strong', null, room_id, ' · ', current.decision),
+              current.reason && h('p', null, t('reason'), ' · ', current.reason),
+              ['owner', 'reviewer', 'backup', 'announcer'].map(role =>
+                (role === 'owner' || roles[role]) && h('div', { key: role }, t(role), ' · ', roles[role] || t('unknown'))),
+              h('small', null, t('recorded'), ' · ', current.recorded_by, ' · ', current.evidence.source || current.evidence.id),
+              history.length > 0 && h('details', null, h('summary', null, t('past')),
+                history.map(row => h('p', { key: row.revision_id }, row.decision, ' · ', row.reason || row.recorded_by))),
+              support.length > 0 && h('details', null, h('summary', null, t('support')),
+                support.map(row => h('p', { key: row.revision_id }, row.session_id || row.key, ' · ',
+                  row.speaker || row.recorded_by, ' · ', row.statement))));
+          }
           function withdrawal(receipt) {
             const { receipt_id, stage, reason_code, retry_at_ms } = receipt;
             const reasonKey = Object.hasOwn(en, reason_code) && reason_code;
@@ -117,13 +156,24 @@ window.__ModuleLoader__.load({
             style: panelStyle, 'data-quotemem-team-panel': '',
             onToggle: event => { if (event.currentTarget.open) void request(refresh); },
           }, h('summary', null, t('title')),
+          h('div', { style: { display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' } },
+            h('strong', null, t('handoff')),
+            h('input', { value: key, placeholder: t('key'), 'aria-label': t('key'), maxLength: 120, disabled: busy,
+              onChange: event => { setKey(event.target.value); setHandoff(null); },
+              onKeyDown: event => {
+                event.stopPropagation();
+                if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); void lookup(key.trim()); }
+              } }),
+            button('recent', () => lookup('')),
+            key.trim() && button('lookup', () => lookup(key.trim()))),
+          handoffCard(),
           button('refresh', () => request(refresh)),
           error && h('div', { role: 'status' }, error),
           notice && h('div', { role: 'status' }, notice),
           items?.length === 0 && h('p', null, t('empty')),
           items?.map(item => h('article', { style: rowStyle, key: item.revision_id },
             h('strong', null, item.key), ' · ', item.scope, ' · ', t(item.state),
-            item.assertion && h('p', { style: { margin: '0.25rem 0' } }, item.assertion),
+            item.assertion && h('p', { style: { margin: '0.25rem 0', whiteSpace: 'pre-wrap' } }, item.assertion),
             h('div', { style: { display: 'flex', gap: '0.35rem', flexWrap: 'wrap' } },
               button('readers', () => request(async () => {
                 const data = await operation(sessionId, `/team-readers ${item.revision_id}`);

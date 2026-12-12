@@ -6,8 +6,9 @@ authorizes. It separates three things that flat retrieval conflates:
 1. **Evidence vs state.** A message is evidence. A decision or plan is state.
 2. **Current vs historical.** Every state has a logical validity interval,
    so "what is true now" and "what was true at event N" are different reads.
-3. **Team state vs speaker belief.** The Room head is the team position; each
-   author's latest visible revision is that speaker's belief.
+3. **Team state and attribution.** The Room head is the team position.
+   A member can import someone else's words. The recorded member and the
+   speaker label are separate fields, and neither establishes task ownership.
 
 The projection does not introduce a second authority. `memories.current`
 remains the only head pointer, and withdrawal, confirmation, visibility, and
@@ -23,28 +24,30 @@ evidence rules still come from the existing store.
 - **MemOps** treats memory as lifecycle operations. Revision intervals make
   supersession and withdrawal observable instead of implicit.
 - **GroupMemBench** asks speaker-grounded and audience-conditioned questions.
-  The `principal` read exposes per-speaker beliefs; the Room head stays the
-  team position.
+  Use `principal` for a member's own versions and `speaker` for imported chat.
 - **CoMemBench** evaluates task-conditioned boundaries. The view never crosses
   a Room boundary: membership is checked before any state is returned.
 
 ## Data model
 
-No new tables. The view derives intervals from existing rows:
+The view reads the following records.
 
 - `memories.current` - the current head per `(workspace, scope, key)`.
 - `versions` - assertion, kind (`observation`/`decision`), state
   (`proposed`/`confirmed`/`withdrawn`), author, evidence.
 - `memory_event_heads` - for each head change, the previous and next revision
   and its event `seq`.
+- `room_intervals` - one row per Room activation, kept across journal
+  compaction. Migration 20 reconstructs intervals from retained head events.
+- `room_messages` - the optional speaker and session labels of a compatible
+  import. `recorded_by` is the authenticated writer. Labels are unverified.
 - `evidence` - source, mode, quote, withdrawal flag.
 
 For a revision `R`:
 
-- `valid_from_seq(R)` is the first event whose `next_revision = R`.
-- `valid_to_seq(R)` is the first event whose `previous_revision = R` and whose
-  `next_revision` is not `R` (a supersession or a withdrawal). It is absent
-  while `R` is the current head.
+- `valid_from_seq(R)` starts the latest activation visible at the query sequence.
+- `valid_to_seq(R)` closes that activation. A later restoration starts a
+  separate interval. Future replacement events stay hidden from past reads.
 - `dependencies(R)` are the visible parent revisions in
   `version_dependencies`; they carry the evidence chain without crossing a
   Room boundary.
@@ -64,11 +67,11 @@ and without clock skew.
 3. **No state from invisible evidence.** Revisions follow the same
    `sharing.revision_acl` as history; withdrawn evidence never contributes a
    quote to the response.
-4. **Withdrawal closes the interval.** Withdrawing the current head clears
-   `memories.current` and closes the old interval; the key remains present with
-   `current: null` and its visible history.
-5. **Proposals are beliefs, not team state.** A proposed revision is visible
-   only to its author or an administrator, exactly as in history.
+4. **Withdrawal takes precedence.** A withdrawn record and decisions that
+   depend on it disappear even from past reads. Keys with no visible records
+   may be absent. An earlier plan never becomes current just because a
+   prerequisite was withdrawn.
+5. **Confirmation required.** Drafts are excluded from the state view.
 6. **No cross-Room fallback.** The view reads the exact `room:<id>` scope; it
    does not silently fall back to `team` or another Room.
 
@@ -82,7 +85,9 @@ and without clock skew.
 | `key` | Optional. Return one key with its history. |
 | `keys` | Optional. Return up to 20 named keys from the same Room. Use either `key` or `keys`. |
 | `at_seq` | Optional non-negative event sequence. Return the state valid at that point. |
-| `principal` | Optional. Return that principal's latest visible belief. |
+| `principal` | Latest confirmed version by a member per key, excluding chat imports. |
+| `speaker` | Exact label on imported chat. May be combined with `session_id`. |
+| `session_id` | Exact imported conversation ID. Neither import filter can be combined with `principal`. |
 | `limit` | Optional 1-500, default 100. Caps returned keys. |
 | `history` | Optional boolean, default true. Set false for a compact current-only response. |
 
@@ -123,6 +128,11 @@ current head is omitted from the default all-current view. Use `key` or
 
 ## Host injection
 
+With attribution filters, the outer `current` is the latest matching version
+per key at the requested sequence. Its own `current` boolean says whether it
+was also the active team version. Use [team handoff](team-handoff.md) to
+read the team decision, responsibility fields and cited conversations together.
+
 When the native DSH bundle has `TEAM_ROOM_ID` configured, it looks up state
 for the keys actually returned by shared recall. It adds author, kind, and
 logical start sequence to the model prompt when the state revision matches
@@ -138,7 +148,8 @@ names a Room, then checks the caller's access at the service.
 |---|---|
 | "What is the current plan/status?" | default view, `kind=decision`, current head |
 | "What changed / what was true on date X?" | `at_seq` plus `history` |
-| "What does Alice think?" | `principal=alice` |
+| "What did Alice record herself?" | `principal=alice` |
+| "What did the imported chat attribute to Alice?" | `speaker=Alice` and optional `session_id` |
 | "Why did we decide this?" | evidence on the current revision and its dependencies |
 | Multi-hop across topics | current state per key plus evidence chunks |
 
@@ -183,8 +194,9 @@ verification signal** over evidence, not as another passage.
 - **Logical time only.** The view does not yet store `observed_at` or a
   wall-clock `valid_from`. Adding `valid_from`/`valid_to` to `versions` is the
   natural migration once a caller needs date arithmetic.
-- **Legacy heads.** A head without a `memory_event_heads` row has
-  `valid_from_seq: null`; it is treated as valid from the beginning.
+- **Legacy heads.** A head whose start was compacted before migration can
+  still be read as current with `valid_from_seq: null`. It is excluded
+  from `at_seq` reads because its start is unknown.
 - **Withdrawn revisions** are hidden by the existing `revision_acl`; the view
   reports the interval close on the superseded revision but not the withdrawn
   revision itself.

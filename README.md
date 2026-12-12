@@ -7,6 +7,11 @@ quote. When a decision changes or its evidence is withdrawn, the next read
 reflects that change. QuoteMem supplies evidence binding and the bundled
 HeavenBase runtime stores Room state.
 
+**[团队交接 · Team handoff](docs/team-handoff.md)** lets a new teammate
+see what changed, why, who owns the work, and which conversations support
+the decision. Try `python -m quotemem_team.handoff_demo` after installation.
+The demo uses a temporary local Room and needs no model key.
+
 Try an [incident handoff](docs/incident-handoff.md) to see an on-call agent
 recover a rollout decision that changed mid-incident. The
 [DSH trial](docs/dsh-room-intake.md#two-person-trial) covers live plugin setup.
@@ -293,10 +298,10 @@ their own connection values for the explicit MCP bundle.
 
 | Host | Access |
 | --- | --- |
-| DeepSeek Harness with the native bundle | Room intake, draft preview, request-time shared recall and current Room state, plus an author panel |
+| DeepSeek Harness with the native bundle | Room intake, draft preview, request-time shared recall, Room state, decision handoffs and an author panel |
 | DeepSeek Harness with the MCP bundle | Explicit tools for listing your rooms, recall, proposing, confirmation and withdrawal |
 | Codex and other MCP clients | Explicit tools through the stdio bridge |
-| Pi extension | Room intake and request-time refresh for a configured selector |
+| Pi extension | Room intake, Room state, decision handoffs and request-time refresh for a configured selector |
 
 The MCP bridge leaves prompt assembly to the host. For a declared source,
 pass `allow_declared: true` only when the user explicitly accepts it.
@@ -313,6 +318,11 @@ see context deliveries, or withdraw it. The `memory_share` tool creates the
 proposal. `memory_confirm` guides the author to confirm that exact revision in
 the panel for legacy proposals. Rooms with a configured policy use
 `memory_room_intake`. `memory_context` runs an explicit lookup.
+
+In an ordinary Room, use `memory_handoff_propose` to submit a decision for
+confirmation. A teammate can enter its key in **Shared memory → Team handoff**,
+run `/team-handoff gateway-release`, or ask the agent to call `memory_handoff`.
+See the [worked example](docs/team-handoff.md) for updates and source withdrawal.
 
 The native integration selects shared memory from the latest user request,
 refreshes its own block before the provider call, and appends the Room's

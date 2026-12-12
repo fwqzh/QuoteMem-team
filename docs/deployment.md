@@ -76,6 +76,14 @@ after upgrading and as new versions are confirmed.
 quotemem-team --data-dir "$TEAM_DATA_DIR" semantic-index review team
 ```
 
+For continuous updates, append `--follow`. The foreground process checks the
+Room at startup and polls the journal every five seconds. It rechecks new
+heads against the current audience before embedding. A compacted journal or
+more than 500 changes in one poll triggers a full check. Existing vectors
+in the same embedding space are reused. Run one follower per indexed Room.
+Provider charges can accrue while this optional process runs. A restart
+after downtime or a provider error begins with another full check.
+
 The indexer sends confirmed assertions in that Room's member audience to the
 configured embedding endpoint. It excludes private and maintainer-only
 assertions. Shared-only queries that name the indexed Room also go to that

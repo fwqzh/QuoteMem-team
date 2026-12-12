@@ -167,7 +167,7 @@ def eligible(db, workspace, room, *, revisions=None):
     )
 
 
-def index_room(store, workspace, room, embed, *, workers=INDEX_WORKERS):
+def index_room(store, workspace, room, embed, *, workers=INDEX_WORKERS, revisions=None):
     from quotemem.providers.adapters import ProviderError
 
     from .store import Problem
@@ -177,10 +177,12 @@ def index_room(store, workspace, room, embed, *, workers=INDEX_WORKERS):
     with store.transaction() as db:
         if db.execute("SELECT 1 FROM rooms WHERE workspace=? AND id=?", (workspace, room)).fetchone() is None:
             raise Problem(404, "not_found")
+        where = "" if revisions is None else " AND revision_id IN (SELECT value FROM json_each(?))"
+        args = (workspace, room, space) + (() if revisions is None else (json.dumps(revisions),))
         saved = {row[0] for row in db.execute(
-            "SELECT revision_id FROM room_memory_vectors WHERE workspace=? AND room_id=? AND space=?",
-            (workspace, room, space))}
-        pending = [(ref, assertion) for ref, assertion in eligible(db, workspace, room) if ref not in saved]
+            "SELECT revision_id FROM room_memory_vectors WHERE workspace=? AND room_id=? AND space=?" + where, args)}
+        pending = [(ref, assertion) for ref, assertion in eligible(db, workspace, room, revisions=revisions)
+                   if ref not in saved]
 
     added = 0
     offset = 0
@@ -218,13 +220,34 @@ def index_room(store, workspace, room, embed, *, workers=INDEX_WORKERS):
                         ).rowcount
             offset += len(batch)
     with store.transaction(write=True) as db:
-        current = {row[0] for row in eligible(db, workspace, room)}
+        current = {row[0] for row in eligible(db, workspace, room, revisions=revisions)}
         obsolete = saved - current
         db.executemany("DELETE FROM room_memory_vectors WHERE revision_id=?", [(ref,) for ref in obsolete])
         indexed = sum(row[0] in current for row in db.execute(
-            "SELECT revision_id FROM room_memory_vectors WHERE workspace=? AND room_id=? AND space=?",
-            (workspace, room, space)))
+            "SELECT revision_id FROM room_memory_vectors WHERE workspace=? AND room_id=? AND space=?" + where, args))
     return {"eligible": len(current), "indexed": indexed, "added": added}
+
+
+def follow_room(store, workspace, room, embed, *, workers=INDEX_WORKERS, interval=5):
+    """Catch up from authoritative heads on startup, then follow committed Room events."""
+    from . import journal
+
+    room = rooms.room_id(room)
+    cursor = None
+    while True:
+        with store.transaction() as db:
+            through = journal.watermark(db, workspace)
+            full = cursor is None or cursor < journal.floor(db, workspace)
+            changes = [] if full else db.execute(
+                "SELECT h.next_revision FROM workspace_events e JOIN memory_event_heads h ON h.seq=e.seq "
+                "WHERE e.workspace=? AND e.scope=? AND e.seq>? AND e.seq<=? AND h.next_revision IS NOT NULL "
+                "ORDER BY e.seq LIMIT 501", (workspace, f"room:{room}", cursor, through)).fetchall()
+        if full or changes:
+            refs = None if full or len(changes) > 500 else [row[0] for row in changes]
+            result = index_room(store, workspace, room, embed, workers=workers, revisions=refs)
+            yield {**result, "through": through, "mode": "full" if refs is None else "incremental"}
+        cursor = through
+        sleep(interval)
 
 
 def _similarities(vectors, query):

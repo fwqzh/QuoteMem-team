@@ -6,7 +6,7 @@ from quotemem.adapters.http.models import AddResponseV1, SearchRequestV1, parse_
 from quotemem.core.add_outcome import AddOutcomeV1
 from quotemem.core.errors import QuoteMemError
 
-from . import rooms, semantic
+from . import room_history, rooms, semantic
 from .store import Problem, digest, encode, text
 
 
@@ -71,6 +71,7 @@ def add(store, db, actor, room, request):
             "key": "compat-" + digest([actor["principal"], *identity, ordinal]),
             "scope": scope, "assertion": content, "evidence_id": evidence["evidence_id"], "allow_declared": True,
         }, propose_shared=True)
+        room_history.register_message(db, version["revision_id"], message.speaker, session)
         store.manage_version(db, actor, version["revision_id"], confirm=True)
     response = AddResponseV1.from_request(request, AddOutcomeV1(added=len(request.messages))).model_dump(mode="json")
     db.execute("INSERT INTO operations VALUES (?,?,?,?,?,?)", (*operation, fingerprint, encode(response)))

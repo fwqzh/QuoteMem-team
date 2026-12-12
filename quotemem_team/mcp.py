@@ -32,9 +32,21 @@ TOOLS = {
                          {"context_id": STRING, "generation": INTEGER}, ["context_id", "generation"]),
     "context_refresh": ("Refresh an authorized context.", "contexts/{context_id}/refresh",
                         {"context_id": STRING, "generation": INTEGER}, ["context_id", "generation"]),
-    "memory_state": ("Read a Room's current state, logical validity intervals, history, or a principal's belief.",
+    "memory_state": ("Read Room history at a sequence. Use principal for a member's own records, speaker and "
+                     "session_id for attributed chat. An imported name is not an authenticated identity.",
                      "states", {"room_id": STRING, "key": STRING, "at_seq": INTEGER, "principal": STRING,
+                                "speaker": STRING, "session_id": STRING,
                                 "keys": ARRAY, "limit": INTEGER, "history": BOOLEAN}, ["room_id"]),
+    "memory_handoff": ("Omit key to list recent decisions. Supply key for history, reason, roles and linked sources. "
+                       "An unresolved owner must stay unknown.", "handoffs/read",
+                       {"room_id": STRING, "key": STRING, "at_seq": INTEGER, "history_limit": INTEGER},
+                       ["room_id"]),
+    "memory_handoff_propose": ("Propose an exact decision quote for human review. Pass evidence_id or record and "
+                               "source. Use one labeled line each for Decision and optional Reason, Owner, Backup, "
+                               "Reviewer, Announcer. Omit unknown roles. Only allow declared evidence with permission.",
+                               "handoffs/propose", {"room_id": STRING, "key": STRING, "record": STRING,
+                               "source": STRING, "evidence_id": STRING, "expected_revision_id": STRING,
+                               "allow_declared": BOOLEAN, "depends_on": ARRAY}, ["room_id", "key", "operation_id"]),
     "evidence_register": ("Register evidence. Scope defaults to private.", "evidence",
                           {"quote": STRING, "source": STRING, "scope": STRING, "evidence_mode": STRING},
                           ["quote", "source"]),
@@ -86,6 +98,7 @@ TOOLS = {
                         ["task_id", "expected_generation"]),
 }
 DEDUPLICATED_WRITES = {
+    "memory_handoff_propose",
     "evidence_register", "memory_publish", "proposal_create", "proposal_adopt", "lesson_feedback",
     "task_create", "task_claim", "task_contribute", "memory_room_intake",
 }

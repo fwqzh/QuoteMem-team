@@ -33,6 +33,16 @@ def score(query_terms, key, assertion):
     return len(query_terms & terms(f"{key} {assertion}"))
 
 
+def searchable(assertion, kind, speaker=None, session_id=None):
+    """A decision template's field names alone cannot connect two topics."""
+    if kind == "decision" and (":" in assertion or "：" in assertion):
+        from .handoff import fields
+        record = fields(assertion)
+        if record:
+            assertion = " ".join(record.values())
+    return " ".join(filter(None, (assertion, speaker, session_id)))
+
+
 def rank(query_terms, key, memory_id, assertion, *, decision_fallback=False):
     return rank_score(score(query_terms, key, assertion), key, memory_id, decision_fallback=decision_fallback)
 
@@ -46,5 +56,6 @@ def selected_cutoff(query, items, limit, shared_only=False):
     if limit is None or len(memories) != limit:
         return None
     last = memories[-1]
-    return rank(terms(query), last["key"], last["memory_id"], last["assertion"],
+    assertion = searchable(last["assertion"], last["memory_kind"], last.get("speaker"), last.get("session_id"))
+    return rank(terms(query), last["key"], last["memory_id"], assertion,
                 decision_fallback=shared_only and last["memory_kind"] == "decision")

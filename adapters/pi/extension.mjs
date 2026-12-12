@@ -69,6 +69,30 @@ export default function configure(pi) {
   }
 
   if (room) {
+    const string = {type: "string"};
+    const integer = {type: "integer"};
+    for (const [name, label, description, path, properties, required] of [
+      ["memory_handoff", "Read team handoff", "Omit key to list recent decisions. Supply key for history and sources. Leave unresolved owners unknown.",
+        "handoffs/read", {key: string, at_seq: integer, history_limit: integer}, []],
+      ["memory_state", "Read Room state", "Use principal for member records or speaker and session_id for imported chat.",
+        "states", {key: string, at_seq: integer, principal: string, speaker: string, session_id: string,
+          history: {type: "boolean"}, limit: integer}, []],
+      ["memory_handoff_propose", "Propose team handoff", "Propose an exact quote for human review. Supply evidence_id or record and source. Use labeled lines for Decision, Reason, Owner, Reviewer, Backup, Announcer. Omit unknown roles. Only allow declared sources with permission.",
+        "handoffs/propose", {operation_id: string, key: string, record: string, source: string, evidence_id: string,
+          expected_revision_id: string, allow_declared: {type: "boolean"}, depends_on: {type: "array", items: string}},
+        ["key", "operation_id"]],
+    ]) {
+      pi.registerTool({
+        name, label, description, parameters: {type: "object", properties, required, additionalProperties: false},
+        async execute(_call, {operation_id, ...body}, signal) {
+          if (path === "handoffs/propose" && (typeof operation_id !== "string" || !/^[!-~]{1,128}$/.test(operation_id)))
+            throw new Error("Invalid Room operation ID");
+          const payload = path === "states" ? {history: false, ...body} : body;
+          const result = await post(path, {...payload, room_id: room}, {operationId: operation_id, signal});
+          return {content: [{type: "text", text: JSON.stringify(result)}], details: result};
+        },
+      });
+    }
     pi.registerTool({
       name: "memory_room_intake",
       label: "Submit Room intake",

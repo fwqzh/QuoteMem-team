@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import delivery, intake, journal, lessons, memory_index, positioning, receipts, rooms, semantic, verification, workspace
+from . import delivery, handoff, intake, journal, lessons, memory_index, positioning, receipts, rooms, semantic, verification, workspace
 from .client import WorkspaceClient
 from .quotemem import enqueue_withdrawal, read_quote, reconcile, run_withdrawals
 from .store import Problem, Store, digest, encode, text
@@ -85,7 +85,7 @@ def handler(store, *, classifier=None, embed=None, compat_workspace=None):
                     actor = store.authenticate(db, parts[2], authorization)
                     if vector is not None:
                         result = store.build(db, actor, body, semantic_query=vector)
-                    elif route in (["evidence"], ["memories"], ["tasks"], ["proposals"]) or route[-1] in {"claim", "contribute", "adopt", "feedback"}:
+                    elif route in (["evidence"], ["memories"], ["tasks"], ["proposals"], ["handoffs", "propose"]) or route[-1] in {"claim", "contribute", "adopt", "feedback"}:
                         result = self.publish_once(db, actor, route, body)
                     else:
                         result = dispatch(store, db, actor, route, body, operation_id=self.headers.get("Idempotency-Key"))
@@ -126,7 +126,7 @@ def authorize_receipt(store, db, actor, route, result):
     match route:
         case ["evidence"]:
             store.read_evidence(db, actor, result["evidence_id"])
-        case ["memories"]:
+        case ["memories"] | ["handoffs", "propose"]:
             store.authorized_revision(db, actor, result["revision_id"])
         case ["proposals"]:
             workspace.visible_proposal(db, actor, result["proposal_id"])
@@ -229,6 +229,10 @@ def dispatch(store, db, actor, route, body, *, operation_id=None):
             return store.build(db, actor, body)
         case ["states"]:
             return store.state_view(db, actor, body)
+        case ["handoffs", "read"]:
+            return handoff.read(store, db, actor, body)
+        case ["handoffs", "propose"]:
+            return handoff.propose(store, db, actor, body)
         case ["contexts", ref, "validate" | "refresh" as action]:
             return store.check(db, actor, ref, body, refresh=action == "refresh")
         case _:
@@ -321,6 +325,8 @@ def main():
     semantic_index.add_argument("workspace")
     semantic_index.add_argument("room")
     semantic_index.add_argument("--workers", type=int, choices=range(1, 5), default=semantic.INDEX_WORKERS)
+    semantic_index.add_argument("--follow", action="store_true",
+                                help="Keep indexing newly confirmed revisions for this Room every five seconds")
     commands.add_parser("prune-contexts", help="Remove expired local context handles")
     migration = commands.add_parser("migrate-sqlite", help="Snapshot a legacy Team SQLite file into a new HeavenBase workspace")
     migration.add_argument("source", type=Path)
@@ -505,7 +511,13 @@ def main():
             with semantic.open_embedder() as embed:
                 if embed is None:
                     cli.exit(1, "Set TEAM_SEMANTIC_EMBED_KEY before indexing a Room.\n")
-                print(encode(semantic.index_room(store, args.workspace, args.room, embed, workers=args.workers)))
+                if args.follow:
+                    for result in semantic.follow_room(store, args.workspace, args.room, embed, workers=args.workers):
+                        print(encode(result), flush=True)
+                else:
+                    print(encode(semantic.index_room(store, args.workspace, args.room, embed, workers=args.workers)))
+        except KeyboardInterrupt:
+            return
         except (ProviderError, Problem, ValueError) as error:
             cli.exit(1, f"{error.code if isinstance(error, Problem) else 'semantic_index_unavailable'}\n")
     elif args.command == "reconcile-quotes":

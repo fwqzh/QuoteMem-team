@@ -76,6 +76,7 @@ test('open a fresh shared panel and download its persisted withdrawal receipt', 
   let clipboard;
   let states;
   let cursor;
+  let removed = false;
   const react = {
     createElement(tag, props, ...children) { return { tag, props, children }; },
     useState(initial) {
@@ -98,6 +99,18 @@ test('open a fresh shared panel and download its persisted withdrawal receipt', 
     slots: { inject: (_, register) => register(), register: (_, panel) => { component = panel; } },
     remote: { commands: { async execute(_, command) {
       callLog.push(command);
+      if (command === '/team-handoff') {
+        const recent = [{ key: 'release', decision: '周五发布' }];
+        return { ok: true, value: { result: { kind: 'success', text: JSON.stringify({ recent }) } } };
+      }
+      if (command === '/team-handoff release') {
+        const current = removed ? null : { decision: '周五发布', reason: '测试延期', recorded_by: 'alice',
+          evidence: { source: 'meeting' }, responsibility: { owner: null, announcer: '小赵' } };
+        return { ok: true, value: { result: { kind: 'success', text: JSON.stringify({
+          room_id: 'ops', key: 'release', current, history: [{ revision_id: 'old', decision: '周四发布' }],
+          support: [{ revision_id: 'source', speaker: 'Li', session_id: 'qa', statement: '需要复测' }],
+        }) } } };
+      }
       const value = command === '/team-shared' ? { items: [{
         key: 'decision', revision_id: 'bb'.repeat(16), scope: 'room:team', state: 'withdrawn',
         withdrawal_receipt: { ...artifact, reason_code: 'quotemem_revision_changed' },
@@ -129,4 +142,15 @@ test('open a fresh shared panel and download its persisted withdrawal receipt', 
   assert.deepEqual(callLog, ['/team-shared', `/team-receipt ${receiptId}`, '/team-shared', `/team-receipt ${receiptId}`]);
   assert.deepEqual(downloads, [`withdrawal-${receiptId}.json`, `withdrawal-${receiptId}.json`]);
   assert.deepEqual(JSON.parse(await blob.text()), artifact);
+  await button(render(), '最近决策')();
+  await button(render(), '周五发布')();
+  assert.match(JSON.stringify(render()), /需要复测/);
+  const input = render().children.find(child => child?.tag === 'div').children.find(child => child?.tag === 'input');
+  input.props.onChange({ target: { value: 'release' } });
+  await button(render(), '查看交接')();
+  const card = JSON.stringify(render());
+  for (const text of ['周五发布', '尚未明确', '小赵', '测试延期', '周四发布', '需要复测']) assert.ok(card.includes(text));
+  removed = true;
+  await button(render(), '查看交接')();
+  assert.doesNotMatch(JSON.stringify(render()), /周五发布|需要复测/);
 });

@@ -201,7 +201,8 @@ def needs_selection(db, actor, context, task_id, query, selected, cutoff, requir
             or event["next_assertion"] is None
             or (event["previous_revision"] is not None and event["previous_assertion"] is None)):
             return True
-        if event["key"] in required_keys or event["previous_revision"] in selected:
+        # Imported chat has speaker and session postings outside the assertion.
+        if event["key"].startswith("compat-") or event["key"] in required_keys or event["previous_revision"] in selected:
             return True
         new_rank = rank(query_terms, event["key"], event["memory_id"], event["next_assertion"],
                         decision_fallback=decision_fallback and event["next_kind"] == "decision")

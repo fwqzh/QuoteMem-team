@@ -219,6 +219,18 @@ class LiveDshTest(unittest.TestCase):
         self.assertEqual(draft["state"], "proposed")
         own = bob.post("memories/mine", {})["items"]
         self.assertEqual(next(row["scope"] for row in own if row["revision_id"] == draft["revision_id"]), "room:backend")
+        model.plan = (("memory_handoff_propose", {"key": "handover", "source": "meeting",
+                       "record": "决定：周五发布\n负责人：小李\n复核人：小吴",
+                       "operation_id": "handover-1", "allow_declared": True}),)
+        proposal = [json.loads(line) for line in dsh("--profile", "headless", "--json", "Share the handover.").splitlines()]
+        draft = next(result_content({"content": event["result"]}) for event in proposal if event["type"] == "tool_result")
+        self.assertEqual(draft["state"], "proposed")
+        bob.post(f"memories/{draft['revision_id']}/confirm", {})
+        model.plan = (("memory_handoff", {}), ("memory_handoff", {"key": "handover"}))
+        check = [json.loads(line) for line in dsh("--profile", "headless", "--json", "Who owns handover?").splitlines()]
+        listing, read = [result_content({"content": event["result"]}) for event in check if event["type"] == "tool_result"]
+        self.assertEqual(listing["recent"][0]["key"], "handover")
+        self.assertEqual(read["current"]["responsibility"]["owner"], "小李")
         model.plan = ()
         model.requests.clear()
         query = "gateway 当前决定是什么？"

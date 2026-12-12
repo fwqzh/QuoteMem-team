@@ -8,11 +8,12 @@ from .journal import EVIDENCE_EVENT_MIGRATION, SEMANTIC_EVENT_MIGRATION
 from .memory_index import COVERAGE_MIGRATION, MIGRATION as MEMORY_INDEX_MIGRATION, rebuild_projection
 from .positioning import MIGRATION as POSITION_MIGRATION
 from .rooms import MIGRATION as ROOM_MIGRATION
+from . import room_history
 from .semantic import MIGRATION as SEMANTIC_MIGRATION
 from .sharing import MIGRATION as SHARING_MIGRATION
 
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 20
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -54,6 +55,9 @@ DROP INDEX IF EXISTS room_memory_vectors_by_room;
 CREATE INDEX IF NOT EXISTS room_memory_vectors_by_space ON room_memory_vectors(workspace,room_id,space);
 """,
     18: "CREATE INDEX IF NOT EXISTS memory_event_heads_key ON memory_event_heads(key,seq);",
+    # Version 19 was used by the experimental posting-length index.
+    19: "",
+    20: room_history.MIGRATION,
 }
 
 
@@ -100,9 +104,11 @@ def migrate(db, initial_schema, *, system_tables=()):
                 apply_statements(db, RECEIPT_MIGRATION)
             else:
                 apply_statements(db, initial_schema if version == 1 else MIGRATIONS[version])
-            if version == 12:
-                rebuild_projection(db)
+            if version == 20:
+                room_history.backfill(db)
             db.execute(f"PRAGMA user_version={version}")
+        if current < 12:
+            rebuild_projection(db)
         db.execute(f"PRAGMA application_id={APPLICATION_ID}")
         db.commit()
     except BaseException:
