@@ -91,6 +91,49 @@ def _sources(store, db, actor, room, drafts):
     ) if row["imported"] and row["recorded_by"] == actor["principal"] and row["quote"] == row["assertion"]}
 
 
+def objections(store, db, actor, room, newer, older):
+    """At most two outstanding objections to the exact old message, before this replacement."""
+    rows = db.execute(
+        "SELECT hd.id, hd.sources, hs.spec FROM handoff_drafts hd "
+        "JOIN handoff_semantics hs ON hd.id=hs.draft_id "
+        "JOIN room_intervals mid ON mid.revision_id=json_extract(hd.sources,'$[0]') AND mid.end_seq IS NULL "
+        "JOIN room_intervals a ON a.revision_id=? AND a.end_seq IS NULL "
+        "JOIN room_intervals b ON b.revision_id=? AND b.end_seq IS NULL "
+        "WHERE hd.workspace=? AND hd.room_id=? AND hd.principal=? AND hd.state='pending' "
+        "AND json_extract(hd.sources,'$[1]')=? AND json_extract(hs.spec,'$.status')='objected' "
+        "AND mid.start_seq>a.start_seq AND mid.start_seq<b.start_seq ORDER BY mid.start_seq DESC LIMIT 2",
+        (older, newer, *_owner(actor, room), older)).fetchall()
+    visible = _sources(store, db, actor, room, rows)
+    for row in reversed(rows):
+        refs = json.loads(row["sources"])
+        if (all(ref in visible for ref in refs)
+                and json.loads(row["spec"])["source_digest"] == digest([visible[ref]["quote"] for ref in refs])):
+            yield row["id"], refs[0], visible[refs[0]]["quote"]
+
+
+def transition_candidate(db, actor, room, refs, spec, quotes):
+    """Bind to the exact source of a reviewed decision, never a model-supplied key."""
+    from .decision_semantics import render, topic
+
+    key, record, _ = render(spec, *quotes[:2])
+    tag = topic(quotes[0])
+    previous = db.execute(
+        "SELECT m.key FROM handoff_drafts hd JOIN memories m ON m.current=hd.revision_id "
+        "WHERE hd.workspace=? AND hd.room_id=? AND hd.principal=? AND hd.state='confirmed' "
+        "AND m.workspace=hd.workspace AND m.scope='room:' || hd.room_id "
+        "AND json_extract(hd.sources,'$[0]')=? LIMIT 2", (*_owner(actor, room), refs[1])
+    ).fetchall()
+    if len(previous) == 1 and (not tag or previous[0]["key"] == tag):
+        key = previous[0]["key"]
+    else:
+        # No approval button without a unique link to the current reviewed plan.
+        spec["unlinked"] = True
+    if spec["status"] != "adopted":
+        label = "异议" if spec["status"] == "objected" else "提议"
+        record = record.replace("决定：", label + "：", 1)
+    return key, record, 1 + len(spec.get("objections", []))
+
+
 def _preview(db, actor, room, draft, sources):
     refs = json.loads(draft["sources"])
     if any(ref not in sources for ref in refs):
@@ -109,7 +152,13 @@ def _preview(db, actor, room, draft, sources):
         quotes = [s["quote"] for s in support]
         if not refs or digest(quotes) != spec["source_digest"]:
             raise Problem(409, "draft_evidence_changed")
-        candidate = render(spec, *quotes)
+        if spec["kind"] == "transition":
+            for ref in spec.get("objections", []):
+                if not db.execute("SELECT 1 FROM handoff_drafts WHERE id=? AND state='pending'", (ref,)).fetchone():
+                    raise Problem(409, "draft_evidence_changed")
+            candidate = transition_candidate(db, actor, room, refs, spec, quotes)
+        else:
+            candidate = render(spec, *quotes)
     else:
         extractor = decision_cues.extract_import if refs else decision_cues.extract
         candidate = extractor(support[0]["quote"], [s["quote"] for s in support[1:]])
@@ -125,7 +174,13 @@ def _preview(db, actor, room, draft, sources):
     if head["current"] and (head["kind"] != "decision" or
                             (head["author"] != actor["principal"] and actor["role"] != "admin")):
         raise Problem(409, "replacement_denied")
-    return {"draft_id": draft["id"], "key": key, "record": record, "sources": support,
+    details = {}
+    if spec and spec["kind"] == "transition":
+        details = {"change_status": spec["status"], "before": quotes[1][slice(*spec["before"])],
+                   "after": quotes[0][slice(*spec["decision"])],
+                   "objections": support[2:],
+                   "review_only": spec["status"] != "adopted" or bool(spec.get("unlinked"))}
+    return {"draft_id": draft["id"], "key": key, "record": record, "sources": support, **details,
             **({"discovery_kind": spec["kind"]} if spec else {}),
             "expected_revision_id": head["current"]}
 
@@ -174,6 +229,8 @@ def decide(store, db, actor, body, draft_id, action):
                 raise Problem(409, "room_intake_required")
             sources = _sources(store, db, actor, room, [row])
             draft = _preview(db, actor, room, row, sources)
+            if draft.get("review_only"):
+                raise Problem(409, "unsettled_change")
             refs = json.loads(row["sources"])
             # Keep the literal original as evidence. The structured assertion
             # is a member-reviewed interpretation, never a fabricated quote.

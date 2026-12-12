@@ -325,18 +325,22 @@ export async function apply(ctx, config) {
     ({ room_id, member, ...body }, signal) => post(`${positionRoute(room_id, member)}/propose`, body, signal));
 
   ctx.inject(['commands'], scope => {
-    scope.commands.register({
-      name: 'team-discover', description: 'Send one batch of Room imports to the configured decision model', recordInput: false,
-      async handler({ rawInput = '', signal }) {
-        if (rawInput.trim()) return { kind: 'error', text: 'Usage: /team-discover' };
-        try {
-          const data = await post('handoffs/discover', { room_id: defaultRoom ?? 'team' }, signal, { timeout: 195000 });
-          return { kind: 'success', text: JSON.stringify(data) };
-        } catch (error) {
-          return { kind: 'error', text: error.message };
-        }
-      },
-    });
+    for (const route of ['discover', 'changes']) {
+      const name = 'team-' + route;
+      scope.commands.register({
+        name, description: route === 'changes' ? 'Compare earlier plans with recent Room imports using the decision model'
+          : 'Send one batch of Room imports to the configured decision model', recordInput: false,
+        async handler({ rawInput = '', signal }) {
+          if (rawInput.trim()) return { kind: 'error', text: 'Usage: /' + name };
+          try {
+            const data = await post('handoffs/' + route, { room_id: defaultRoom ?? 'team' }, signal, { timeout: 195000 });
+            return { kind: 'success', text: JSON.stringify(data) };
+          } catch (error) {
+            return { kind: 'error', text: error.message };
+          }
+        },
+      });
+    }
     for (const [name, action] of [['team-drafts', 'list'], ['team-accept-draft', 'confirm'], ['team-dismiss-draft', 'dismiss']]) {
       scope.commands.register({
         name, description: 'Review my decision drafts in the configured Room', recordInput: false,

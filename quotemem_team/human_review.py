@@ -20,11 +20,13 @@ def review_handoffs(args):
     body = {"room_id": room}
     if getattr(args, "discover", False):
         print(encode(client.post("handoffs/discover", body, timeout=195)))
+    if getattr(args, "changes", False):
+        print(encode(client.post("handoffs/changes", body, timeout=195)))
     drafts = client.post("handoffs/drafts/list", body)["items"]
     print(encode({"workspace": args.workspace, **body, "pending": len(drafts)}))
     for row in drafts:
         print(encode(row))
-        choices = ("dismiss",) if row.get("blocked") else ("confirm", "dismiss")
+        choices = ("dismiss",) if row.get("blocked") or row.get("review_only") else ("confirm", "dismiss")
         try:
             action = input(f"[{'/'.join(choices)}/skip] ").strip().lower()
         except EOFError:

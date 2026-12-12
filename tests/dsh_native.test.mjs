@@ -117,9 +117,14 @@ test('open a fresh shared panel and download its persisted withdrawal receipt', 
       if (command === '/team-drafts') {
         const items = pending ? [{ draft_id: draftId, key: 'rollout', previous: '周二上线',
           record: '决定：周三上线', sources: [{ speaker: '小李', quote: '我们决定周三上线' }] }] : [];
-        return { ok: true, value: { result: { kind: 'success', text: JSON.stringify({ room_id: 'ops', items, discovery_enabled: true }) } } };
+        if (callLog.includes('/team-changes')) items.push({
+          draft_id: 'a'.repeat(32), key: 'handoff', change_status: 'objected', review_only: true,
+          before: '周五上线', after: '反对周五上线', sources: [{speaker: '小王'}, {speaker: '小李'}],
+        });
+        return { ok: true, value: { result: { kind: 'success', text: JSON.stringify({
+          room_id: 'ops', items, discovery_enabled: true, change_scan_enabled: true }) } } };
       }
-      if (command === '/team-discover') {
+      if (command === '/team-discover' || command === '/team-changes') {
         return { ok: true, value: { result: { kind: 'success', text: JSON.stringify({ scanned: 16, evaluated: 7, drafted: 2, has_more: true }) } } };
       }
       if (command === '/team-accept-draft ' + draftId) pending = false;
@@ -176,6 +181,11 @@ test('open a fresh shared panel and download its persisted withdrawal receipt', 
   await button(render(), '查找决策')();
   assert.equal(callLog.filter(c => c === '/team-discover').length, 1);
   assert.match(JSON.stringify(render()), /送审 7 · 新草稿 2 · 还有未扫描的消息/);
+  await button(render(), '追踪变更')();
+  assert.equal(callLog.filter(c => c === '/team-changes').length, 1);
+  assert.match(JSON.stringify(render()), /反对周五上线/);
+  assert.match(JSON.stringify(render()), /仅供核对/);
+  assert.doesNotMatch(JSON.stringify(render()), /确认并共享/);
   await button(render(), '最近决策')();
   await button(render(), '周五发布')();
   assert.match(JSON.stringify(render()), /需要复测/);

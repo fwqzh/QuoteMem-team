@@ -32,6 +32,8 @@ uv pip install --python .venv/bin/python -c constraints-macos-py312.txt ./quotem
 
 ## 让 DeepSeek 从讨论中找出决定
 
+要看多人意见怎样演变，在配置好下文的服务端密钥后，可先运行 `python -m quotemem_team.handoff_demo --changes --interactive`。它用五条模拟消息演示原计划、反对意见、改期和撤回。在 DSH 点**追踪变更**或输入 `/team-changes`。见[变更追踪的使用方法和评测](decision-changes.md)。
+
 默认只运行本地规则。要体验语义发现，在隔离环境中设置 `TEAM_DECISION_MODEL_KEY`，再运行下面的命令。它会向百炼的 DeepSeek V4 Flash 发送两条模拟发言，可能产生费用。不要把密钥写进共享配置。
 
 ```sh

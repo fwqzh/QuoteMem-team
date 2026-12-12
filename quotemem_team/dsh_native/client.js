@@ -5,6 +5,9 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const namespace = 'quotemem-team-native';
     const en = {
+      changes: 'Trace changes', changeNote: 'Sends up to 5 messages and up to 5 earlier messages per candidate to the model. Charges may apply.',
+      before: 'Earlier statement', after: 'Later statement', proposedChange: 'Proposal', objected: 'Objection',
+      adopted: 'Potential replacement', noApproval: 'For review only. This cannot update the current decision.',
       discover: 'Find decisions', modelNote: 'Sends up to 12 of your imported messages plus preceding turns to the configured model. Charges may apply.',
       scanned: 'Scanned', evaluated: 'Sent', drafted: 'New drafts', more: 'More messages remain.', semantic: 'Model suggestion',
       drafts: 'My decision drafts', approveDraft: 'Confirm and share', dismissDraft: 'Dismiss',
@@ -33,6 +36,9 @@ window.__ModuleLoader__.load({
       invalid_quotemem_url: 'The configured QuoteMem address is invalid.',
     };
     const zh = {
+      changes: '追踪变更', changeNote: '每次最多发送 5 条候选消息及各自最多 5 条历史原话给模型，可能产生费用。',
+      before: '先前说法', after: '后续说法', proposedChange: '变更提议', objected: '有人反对',
+      adopted: '待核实的定案', noApproval: '仅供核对，不能用这条记录更新当前决定。',
       discover: '查找决策', modelNote: '每次最多把你导入的 12 条候选消息和各自的上一条对话发给已配置的模型，可能产生费用。',
       scanned: '已扫描', evaluated: '送审', drafted: '新草稿', more: '还有未扫描的消息。', semantic: '模型建议',
       drafts: '待确认的决策', approveDraft: '确认并共享', dismissDraft: '忽略',
@@ -129,9 +135,9 @@ window.__ModuleLoader__.load({
               }
             });
           }
-          function discover() {
+          function discover(command = '/team-discover') {
             return request(async () => {
-              const result = await operation(sessionId, '/team-discover');
+              const result = await operation(sessionId, command);
               setNotice(['scanned', 'evaluated', 'drafted'].map(k => t(k) + ' ' + result[k]).join(' · ') +
                 (result.has_more ? ' · ' + t('more') : ''));
               await refresh();
@@ -141,18 +147,25 @@ window.__ModuleLoader__.load({
             if (drafts?.sessionId !== sessionId || (!drafts?.items?.length && !drafts?.discovery_enabled)) return null;
             return h('section', { style: { overflowWrap: 'anywhere' } },
               h('strong', null, t('drafts'), ' · ', drafts.room_id),
-              drafts.discovery_enabled && h('div', null, h('p', null, t('modelNote')), button('discover', discover)),
+              drafts.discovery_enabled && h('div', null, h('p', null, t('modelNote')), button('discover', () => discover())),
+              drafts.change_scan_enabled && h('div', null, h('p', null, t('changeNote')), button('changes', () => discover('/team-changes'))),
               h('p', null, t('reviewOnly')),
               drafts.items.map(row => h('article', { style: rowStyle, key: row.draft_id },
                 row.blocked ? h('p', null, t('blockedDraft')) : h('div', null,
                   h('strong', null, row.key),
                   row.discovery_kind && h('small', null, ' · ', t('semantic')),
-                  row.previous && h('p', { style: { whiteSpace: 'pre-wrap' } }, t('previous'), ' · ', row.previous),
-                  h('p', { style: { whiteSpace: 'pre-wrap' } }, t('newDecision'), '\n', row.record),
+                  row.previous && !row.review_only && h('p', { style: { whiteSpace: 'pre-wrap' } }, t('previous'), ' · ', row.previous),
+                  row.change_status ? h('div', null,
+                    h('b', null, t(row.change_status === 'proposed' ? 'proposedChange' : row.change_status)),
+                    h('p', null, t('before'), ' · ', row.sources[1].speaker || '', '　', row.before),
+                    row.objections?.map(s => h('p', { key: s.revision_id }, t('objected'), ' · ', s.speaker || '', '　', s.quote)),
+                    h('p', null, t('after'), ' · ', row.sources[0].speaker || '', '　', row.after),
+                    row.review_only ? h('small', null, t('noApproval')) : h('p', { style: { whiteSpace: 'pre-wrap' } }, row.record))
+                    : h('p', { style: { whiteSpace: 'pre-wrap' } }, t('newDecision'), '\n', row.record),
                   h('details', null, h('summary', null, t('preview'), ' · ', row.sources.length),
                     row.sources.map((source, i) => h('p', { key: i, style: { whiteSpace: 'pre-wrap' } },
                       [source.session_id, source.speaker, source.quote].filter(Boolean).join(' · '))))),
-                !row.blocked && button('approveDraft', () => reviewDraft(row, true)),
+                !row.blocked && !row.review_only && button('approveDraft', () => reviewDraft(row, true)),
                 button('dismissDraft', () => reviewDraft(row, false)))));
           }
           function exportReceipt(id) {
@@ -189,6 +202,9 @@ window.__ModuleLoader__.load({
             const roles = current.responsibility;
             return h('article', { style: { ...rowStyle, overflowWrap: 'anywhere' } },
               h('strong', null, room_id, ' · ', current.decision),
+              current.transition && h('p', null, t('before'), ' · ', current.transition.previous_speaker || '', '　', current.transition.before,
+                ' → ', current.transition.speaker || '', '　', current.transition.after),
+              current.transition?.objections?.map(s => h('p', { key: s.revision_id }, t('objected'), ' · ', s.speaker || '', '　', s.statement)),
               current.reason && h('p', null, t('reason'), ' · ', current.reason),
               ['owner', 'reviewer', 'backup', 'announcer'].map(role =>
                 (role === 'owner' || roles[role]) && h('div', { key: role }, t(role), ' · ', roles[role] || t('unknown'))),

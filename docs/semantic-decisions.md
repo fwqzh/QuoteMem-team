@@ -14,7 +14,7 @@ quotemem-team --data-dir "$data_dir" serve --port 18770 --compat-workspace demo 
 - 在 DSH 的共享记忆面板点**查找决策**或输入 `/team-discover`。终端也可以执行 `quotemem-team review-handoffs demo launch --discover --url http://127.0.0.1:18770`。查看已有草稿不调用模型。没有添加可供模型调用的审批工具。
 - HTTP 接口是 `POST /v1/workspaces/demo/handoffs/discover`，沿用成员鉴权，只接收 `{"room_id":"launch"}`。响应包括扫描数量 `scanned`、候选数量 `evaluated`、新增草稿数 `drafted`、失效数 `invalidated` 和是否还有下一批 `has_more`。每次最多查看 256 条导入记录，最多送审 12 条候选。再次触发从该成员在该房间上次完成的位置继续。已扫描的记录不会因模型升级自动重跑。
 - 在 `/team-drafts` 或面板中核对原话和旧版。确认后，队友可从 `memory_handoff` 或 `/team-handoff` 看到决定。成员凭据代表账号，服务无法判断操作者是否本人。已有分享策略的房间仍须走原有审核流程。
-- 新增两张表，工作区版本升至 22。试用时使用独立目录。旧服务无法打开升级后的数据库，生产升级前先备份。
+- 0.3.0 新增两张表，工作区版本升至 22。0.4.0 为[变更追踪](decision-changes.md)新增独立扫描进度，版本升至 23。试用时使用独立目录。旧服务无法打开升级后的数据库，生产升级前先备份。
 
 ## 哪些内容会发送给模型
 

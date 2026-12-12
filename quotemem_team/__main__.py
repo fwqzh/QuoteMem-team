@@ -79,12 +79,13 @@ def handler(store, *, classifier=None, embed=None, compat_workspace=None, decisi
                 authorization = self.headers.get("Authorization")
                 discovery = (decision_room is not None and parts[2] == compat_workspace
                              and body.get("room_id") == decision_room)
-                if route == ["handoffs", "discover"]:
+                if route in (["handoffs", "discover"], ["handoffs", "changes"]):
                     if not discovery:
                         raise Problem(404, "not_found")
                     from .decision_scan import run
 
-                    self.reply(200, run(store, parts[2], authorization, body, decision_model))
+                    self.reply(200, run(store, parts[2], authorization, body, decision_model,
+                                        changes=route[-1] == "changes"))
                     return
                 if len(route) == 3 and route[0] == "rooms" and route[2] == "intake":
                     self.reply(200, intake.submit(store, parts[2], authorization, route[1], body,
@@ -109,6 +110,7 @@ def handler(store, *, classifier=None, embed=None, compat_workspace=None, decisi
                         if (discovery and route == ["handoffs", "drafts", "list"]
                                 and not store.requires_intake(db, actor, "room:" + decision_room)):
                             result["discovery_enabled"] = True
+                            result["change_scan_enabled"] = True
                 self.reply(200, result)
             except Problem as error:
                 self.reply(error.status, {"error": error.code})
@@ -308,8 +310,11 @@ def main():
     drafts.add_argument("room")
     drafts.add_argument("--url", default="http://127.0.0.1:8770")
     drafts.add_argument("--ca-file")
-    drafts.add_argument("--discover", action="store_true",
-                        help="Send up to 12 eligible Room imports and their preceding turns to the configured model")
+    scan = drafts.add_mutually_exclusive_group()
+    scan.add_argument("--discover", action="store_true",
+                      help="Send up to 12 eligible Room imports and their preceding turns to the configured model")
+    scan.add_argument("--changes", action="store_true",
+                      help="Compare up to 5 imports with up to 5 earlier messages each using the configured model")
     revoke = commands.add_parser("revoke-member", help="Disable a principal's workspace credential")
     revoke.add_argument("workspace")
     revoke.add_argument("principal")

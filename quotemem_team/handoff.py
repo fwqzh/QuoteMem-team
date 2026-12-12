@@ -138,4 +138,17 @@ def read(store, db, actor, body):
         if reviewed:
             positions = {ref: i for i, ref in enumerate(json.loads(reviewed[0]))}
             result["support"].sort(key=lambda row: positions.get(row["revision_id"], len(positions)))
+            meta = db.execute("SELECT hs.spec FROM handoff_semantics hs JOIN handoff_drafts hd "
+                              "ON hd.id=hs.draft_id WHERE hd.revision_id=?", (current["revision_id"],)).fetchone()
+            if meta and len(result["support"]) >= 2 and len(result["support"]) == len(positions):
+                spec = json.loads(meta[0])
+                new, old, *objections = result["support"]
+                if spec["kind"] == "transition" and spec["status"] == "adopted":
+                    result["current"]["transition"] = {
+                        "previous_speaker": old["speaker"], "speaker": new["speaker"],
+                        "before": old["statement"][slice(*spec["before"])],
+                        "after": new["statement"][slice(*spec["decision"])],
+                        "objections": [{"speaker": s["speaker"], "statement": s["statement"],
+                                        "revision_id": s["revision_id"]} for s in objections],
+                    }
     return result

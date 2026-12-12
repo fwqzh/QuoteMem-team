@@ -21,7 +21,7 @@ def tool(client, name, **arguments):
     return result["structuredContent"]
 
 
-def run(store, url, *, discover=False, interactive=False, semantic=False):
+def run(store, url, *, discover=False, interactive=False, semantic=False, changes=False):
     editor = Bridge(url, "demo", store.member("demo", "alice", "admin"))
     newcomer = Bridge(url, "demo", store.member("demo", "bob", "member"))
     editor.post("rooms", {"room_id": "launch"})
@@ -45,6 +45,48 @@ def run(store, url, *, discover=False, interactive=False, semantic=False):
     def propose(record, operation, **options):
         return tool(editor, "memory_handoff_propose", **topic, record=record, source="示例发布会纪要",
                     operation_id=operation, allow_declared=True, **options)["revision_id"]
+
+    if changes:
+        room = {"room_id": "launch"}
+        plan = {**room, "key": "gateway"}
+        turns = [("小李", "【gateway】我们决定网关周四上午十点发布。"), ("小金", "客服周四需要安排培训。"),
+                 ("小陈", "【gateway】我反对网关周四上午十点发布，回归测试周四还没有完成。"),
+                 ("小刘", "周报发群里了。"), ("小林", "【gateway】团队最终决定网关从周四上午十点改到周五下午三点发布。因为回归测试周五上午才能完成。")]
+        for speaker, message in turns:
+            print(f"  {speaker}  {message}")
+        import_turns("release", turns)
+        first = next(d for d in editor.post("handoffs/drafts/list", room)["items"]
+                     if d["sources"][0]["quote"] == turns[0][1])
+        editor.post("handoffs/drafts/" + first["draft_id"] + "/confirm", room)
+        original = tool(newcomer, "memory_handoff", **plan)["current"]
+        print("原计划已在模拟房间中确认   ", original["decision"])
+        scan = editor.post("handoffs/changes", room, timeout=195)
+        print(f"模型比较了 {scan['evaluated']} 条候选消息，留下 {scan['drafted']} 条变更线索。")
+        rows = editor.post("handoffs/drafts/list", room)["items"]
+        assert not newcomer.post("handoffs/drafts/list", room)["items"]
+        assert tool(newcomer, "memory_handoff", **plan)["current"] == original
+        for row in reversed(rows):
+            if row.get("change_status"):
+                print("仅供核对" if row["review_only"] else "可供确认", row["sources"][0]["speaker"], row["record"])
+        candidate = next((d for d in rows if d.get("change_status") == "adopted" and not d["review_only"]), None)
+        if not candidate or not interactive:
+            print("保留原计划。只有关联到已确认版本的明确变更才能提交确认。")
+            return
+        print("将替换   ", candidate["previous"])
+        for evidence in [candidate["sources"][1], *candidate["objections"], candidate["sources"][0]]:
+            print("关联原话   ", evidence["speaker"], evidence["quote"])
+        if input("输入 y 确认并共享上述变更及关联原话，回车保留原计划  ").strip().lower() != "y":
+            return
+        editor.post("handoffs/drafts/" + candidate["draft_id"] + "/confirm", room)
+        latest = tool(newcomer, "memory_handoff", **plan)
+        print("接手人现在看到   ", latest["current"]["decision"])
+        for objection in latest["current"]["transition"]["objections"]:
+            print("曾经提出异议   ", objection["speaker"], objection["statement"])
+        ref = latest["support"][0]["evidence_id"]
+        editor.post(f"evidence/{ref}/withdraw", {})
+        assert tool(newcomer, "memory_handoff", **plan)["current"] is None
+        print("撤回新决定原话后，当前无有效决定。")
+        return
 
     first = propose("决定：网关周四发布\n公布人：发布组", "plan")
     assert tool(newcomer, "memory_handoff", **topic)["current"] is None
@@ -140,15 +182,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--discover", action="store_true", help="Generate a draft from a group conversation")
     parser.add_argument("--interactive", action="store_true", help="Accept or dismiss the generated draft yourself")
-    parser.add_argument("--semantic", action="store_true", help="Use the configured decision model on two demo messages (paid)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--semantic", action="store_true", help="Use the configured decision model on two demo messages (paid)")
+    mode.add_argument("--changes", action="store_true", help="Trace a disagreement and a revised plan in demo messages (paid)")
     opts = parser.parse_args()
     options = {}
-    if opts.semantic:
+    if opts.semantic or opts.changes:
         from .decision_semantics import DecisionModel
 
         model = DecisionModel.from_environment()
         if not model:
-            parser.error("--semantic requires TEAM_DECISION_MODEL_KEY")
+            parser.error("Semantic demos require TEAM_DECISION_MODEL_KEY")
         options = {"decision_room": "launch", "decision_model": model}
     with TemporaryDirectory() as root, closing(Store(Path(root) / "team")) as store:
         with ThreadingHTTPServer(("127.0.0.1", 0), handler(store, compat_workspace="demo", **options)) as server:
@@ -156,7 +200,7 @@ def main():
             thread.start()
             try:
                 run(store, f"http://127.0.0.1:{server.server_port}", discover=opts.discover or opts.interactive,
-                    interactive=opts.interactive, semantic=opts.semantic)
+                    interactive=opts.interactive, semantic=opts.semantic, changes=opts.changes)
             finally:
                 server.shutdown()
                 thread.join()

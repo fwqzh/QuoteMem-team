@@ -109,6 +109,13 @@ class Replay:
         review = specs is not None
         body = ds.review_body(windows, specs) if review else ds.request_body(windows)
         stage = "review" if review else "extract"
+        def parse(response):
+            return ds.review_decode(response, specs) if review else ds.decode(response, windows)
+
+        return self.request(index, batch, body, stage, parse, partial=partial)
+
+    def request(self, index, batch, body, stage, parse, *, partial=False):
+        review = stage == "review"
         reserve = 3 * (len(encode(body).encode()) + 2048) + 9 * body["max_tokens"]
         for attempt in range(3):
             with self.lock:
@@ -128,7 +135,7 @@ class Replay:
                 if type(prompt) is not int or type(output) is not int or prompt < 1 or output < 0:
                     raise ValueError
                 charge, uncertain = prompt * 3 + output * 9, False
-                accepted = ds.review_decode(response, specs) if review else ds.decode(response, windows)
+                accepted = parse(response)
                 status = "ok"
             except HTTPError as error:
                 status = "HTTP_" + str(error.code)

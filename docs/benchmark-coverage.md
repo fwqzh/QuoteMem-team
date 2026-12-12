@@ -16,6 +16,12 @@ and scales differ.
 
 ## GroupMemBench
 
+The [change tracking diagnostic](decision-changes.md) matches later messages
+to earlier ones. Of 340 annotated links available in chronological order, 126
+were in the top five retrieved messages, 58 were selected on the first pass
+and 22 survived review. Nineteen of the final matches involved two different
+speaker labels. These are message pairs, separate from the QA benchmark.
+
 The [decision discovery replay](semantic-decisions.md) separately measures
 overlap with conversation annotations. It produced 304 private draft candidates
 from 120,000 messages, with 9 of 434 change messages selected. It did not

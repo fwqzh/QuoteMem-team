@@ -19,6 +19,11 @@ imported conversations for less explicit commitments. It runs on request
 in one configured Room. The importer reviews the quoted messages before
 any decision becomes shared. The default flow makes no discovery model calls.
 
+Use [Trace changes](docs/decision-changes.md) to compare a discussion with
+earlier plans in the same channel. The private review shows who raised an
+objection and which messages support a replacement. Only a member can
+approve a change anchored to the current reviewed plan.
+
 Try an [incident handoff](docs/incident-handoff.md) to see an on-call agent
 recover a rollout decision that changed mid-incident. The
 [DSH trial](docs/dsh-room-intake.md#two-person-trial) covers live plugin setup.

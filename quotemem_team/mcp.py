@@ -186,7 +186,7 @@ def run(bridge, source, destination):
                 version = "2025-11-25"
             initialized = True
             send(request_id, result={"protocolVersion": version, "capabilities": {"tools": {}},
-                                     "serverInfo": {"name": "quotemem-team", "version": "0.3.0"}})
+                                     "serverInfo": {"name": "quotemem-team", "version": "0.4.0"}})
         elif method == "ping":
             send(request_id, result={})
         elif not ready:

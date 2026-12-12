@@ -4,7 +4,7 @@ import json
 import time
 from uuid import uuid4
 
-from . import decision_cues, decision_drafts as drafts, decision_semantics as ds
+from . import decision_changes, decision_cues, decision_drafts as drafts, decision_semantics as ds
 from .store import Problem, digest, encode
 
 PAGE = 256
@@ -73,43 +73,107 @@ def _page(store, db, actor, room, cursor):
     return targets, windows, cursor, scanned, scanned < len(rows)
 
 
-def run(store, workspace, authorization, body, model):
+def _changes_page(store, db, actor, room, cursor):
+    args = (actor["workspace"], "room:" + room, actor["principal"])
+    rows = db.execute(IMPORTS + " AND i.start_seq>? ORDER BY i.start_seq LIMIT ?",
+                      (*args, cursor, PAGE + 1)).fetchall()
+    sources = _read(store, db, actor, room, [r["revision_id"] for r in rows[:PAGE]])
+    targets, windows, scanned = [], [], 0
+    histories = {}
+    for row in rows[:PAGE]:
+        ref, session = row["revision_id"], row["session_id"]
+        scanned += 1
+        cursor = row["start_seq"]
+        source = sources.get(ref)
+        if not session or not _user(source) or ds.SECRET.search(source["quote"]):
+            continue
+        text = source["quote"]
+        if decision_changes.eligible(text):
+            if session not in histories:
+                history = histories[session] = decision_changes.History()
+                before = db.execute(IMPORTS + " AND r.session_id=? AND i.start_seq<? "
+                                    "ORDER BY i.start_seq DESC LIMIT ?",
+                                    (*args, session, cursor, decision_changes.HISTORY)).fetchall()
+                refs = [r["revision_id"] for r in reversed(before)]
+                sources.update(_read(store, db, actor, room, refs))
+                for old in refs:
+                    item = sources.get(old)
+                    if _user(item) and not ds.SECRET.search(item["quote"]):
+                        history.add(old, item["quote"])
+            priors = histories[session].search(text)
+            if priors:
+                targets.append((ref, priors))
+                windows.append((text, [sources[p]["quote"] for p in priors]))
+            if len(targets) == decision_changes.BATCH or len(histories) == decision_changes.BATCH:
+                break
+        if session in histories:
+            histories[session].add(ref, text)
+    return targets, windows, cursor, scanned, scanned < len(rows)
+
+
+def run(store, workspace, authorization, body, model, *, changes=False):
     if set(body) != {"room_id"}:
         raise Problem(422, "invalid_discovery_request")
     worker = uuid4().hex
+    table = "handoff_change_scans" if changes else "handoff_scans"
     with store.transaction(write=True) as db:
         actor, room = _authorize(store, db, workspace, authorization, body)
         scope = drafts._owner(actor, room)
-        db.execute("INSERT OR IGNORE INTO handoff_scans(workspace,room_id,principal) VALUES(?,?,?)", scope)
-        scan = db.execute("SELECT * FROM handoff_scans WHERE " + SCOPE, scope).fetchone()
+        db.execute(f"INSERT OR IGNORE INTO {table}(workspace,room_id,principal) VALUES(?,?,?)", scope)
+        scan = db.execute(f"SELECT * FROM {table} WHERE " + SCOPE, scope).fetchone()
         if scan["worker"] and scan["lease_until"] > time.time():
             raise Problem(409, "discovery_busy")
-        targets, windows, cursor, scanned, more = _page(store, db, actor, room, scan["through_seq"])
-        db.execute("UPDATE handoff_scans SET worker=?,lease_until=? WHERE " + SCOPE,
+        db.execute(f"UPDATE {table} SET worker=?,lease_until=? WHERE " + SCOPE,
                    (worker, time.time() + LEASE, *scope))
 
     # Never hold the workspace write lock during either provider round trip.
     try:
-        found = model(windows) if windows else {}
+        with store.transaction() as db:
+            actor, room = _authorize(store, db, workspace, authorization, body)
+            if scope != drafts._owner(actor, room):
+                raise Problem(409, "discovery_expired")
+            page = _changes_page if changes else _page
+            targets, windows, cursor, scanned, more = page(store, db, actor, room, scan["through_seq"])
+        if changes and windows:
+            found = decision_changes.compare(model, windows)
+        else:
+            found = model(windows) if windows else {}
         with store.transaction(write=True) as db:
             actor, room = _authorize(store, db, workspace, authorization, body)
             if scope != drafts._owner(actor, room) or not db.execute(
-                "UPDATE handoff_scans SET through_seq=?,worker=NULL,lease_until=NULL WHERE " + SCOPE +
+                f"UPDATE {table} SET through_seq=?,worker=NULL,lease_until=NULL WHERE " + SCOPE +
                 " AND worker=? AND lease_until>?", (cursor, *scope, worker, time.time())
             ).rowcount:
                 raise Problem(409, "discovery_expired")
-            live = _read(store, db, actor, room, {r for pair in targets for r in pair if r})
+            refs_to_check = {target for target, _ in targets}
+            for _, prior in targets:
+                if prior:
+                    refs_to_check.update(prior if changes else [prior])
+            live = _read(store, db, actor, room, refs_to_check)
             drafted = invalidated = 0
-            for i, spec in found.items():
+            # Import order matters even when the model shuffles the items.
+            for i, spec in sorted(found.items()):
                 ref, prior = targets[i]
                 target, context = windows[i]
-                refs = [ref, prior] if spec["kind"] == "consensus" else [ref]
+                if changes:
+                    spec = spec.copy()
+                    pos = spec.pop("prior_index")
+                    prior, context = prior[pos], context[pos]
+                refs = [ref, prior] if changes or spec["kind"] == "consensus" else [ref]
                 quotes = [target, context][:len(refs)]
                 if any(r not in live or live[r]["quote"] != q for r, q in zip(refs, quotes)):
                     invalidated += 1
                     continue
-                candidate = ds.render(spec, *quotes)
-                if not ds.topic(target) and drafts._head(db, actor, room, candidate[0])["current"]:
+                if changes:
+                    if spec["status"] == "adopted":
+                        for draft, source, quote in drafts.objections(store, db, actor, room, ref, prior):
+                            refs.append(source)
+                            quotes.append(quote)
+                            spec.setdefault("objections", []).append(draft)
+                    candidate = drafts.transition_candidate(db, actor, room, refs, spec, quotes)
+                else:
+                    candidate = ds.render(spec, *quotes)
+                if not changes and not ds.topic(target) and drafts._head(db, actor, room, candidate[0])["current"]:
                     # Only an explicit topic can replace a previous decision.
                     invalidated += 1
                     continue
@@ -120,6 +184,6 @@ def run(store, workspace, authorization, body, model):
                     "drafted": drafted, "invalidated": invalidated, "has_more": more}
     except BaseException:
         with store.transaction(write=True) as db:
-            db.execute("UPDATE handoff_scans SET worker=NULL,lease_until=NULL WHERE " + SCOPE +
+            db.execute(f"UPDATE {table} SET worker=NULL,lease_until=NULL WHERE " + SCOPE +
                        " AND worker=?", (*scope, worker))
         raise
