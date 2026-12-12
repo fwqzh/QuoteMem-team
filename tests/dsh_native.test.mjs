@@ -2,7 +2,20 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { applyPatch, blockFor, rewriteMessages, shareProposal } from '../quotemem_team/dsh_native/index.js';
+import { applyPatch, blockFor, captureText, rewriteMessages, shareProposal } from '../quotemem_team/dsh_native/index.js';
+
+test('automatic drafts are opt-in and limited to short explicit user decisions', () => {
+  const config = { TEAM_ROOM_ID: 'launch', TEAM_HANDOFF_CAPTURE: '1' };
+  const message = (text, kind = 'user') => ({ source: { kind }, content: [{ type: 'text', text }] });
+  const decision = '【网关发布】我们决定周五上线，由小梅负责。';
+  assert.equal(captureText([message(decision)], config), decision);
+  assert.equal(captureText([message(decision)], { TEAM_ROOM_ID: 'launch' }), '');
+  assert.equal(captureText([message(decision)], { TEAM_HANDOFF_CAPTURE: '1' }), '');
+  assert.equal(captureText([message(decision, 'plugin:quotemem-team')], config), '');
+  for (const input of ['建议周五上线', '我们决定周五上线吗？', '最终决定 API_KEY=sample', decision + 'a'.repeat(1000)]) {
+    assert.equal(captureText([message(input)], config), '');
+  }
+});
 
 test('write proposals follow the recall Room and preserve explicit scopes', () => {
   const args = Object.freeze({ key: 'launch', assertion: 'Friday' });
@@ -77,6 +90,8 @@ test('open a fresh shared panel and download its persisted withdrawal receipt', 
   let states;
   let cursor;
   let removed = false;
+  let pending = true;
+  const draftId = 'ac'.repeat(16);
   const react = {
     createElement(tag, props, ...children) { return { tag, props, children }; },
     useState(initial) {
@@ -99,6 +114,12 @@ test('open a fresh shared panel and download its persisted withdrawal receipt', 
     slots: { inject: (_, register) => register(), register: (_, panel) => { component = panel; } },
     remote: { commands: { async execute(_, command) {
       callLog.push(command);
+      if (command === '/team-drafts') {
+        const items = pending ? [{ draft_id: draftId, key: 'rollout', previous: '周二上线',
+          record: '决定：周三上线', sources: [{ speaker: '小李', quote: '我们决定周三上线' }] }] : [];
+        return { ok: true, value: { result: { kind: 'success', text: JSON.stringify({ room_id: 'ops', items }) } } };
+      }
+      if (command === '/team-accept-draft ' + draftId) pending = false;
       if (command === '/team-handoff') {
         const recent = [{ key: 'release', decision: '周五发布' }];
         return { ok: true, value: { result: { kind: 'success', text: JSON.stringify({ recent }) } } };
@@ -139,9 +160,15 @@ test('open a fresh shared panel and download its persisted withdrawal receipt', 
     assert.equal(clipboard, receiptId);
     await button(panel, '导出回执 JSON')();
   }
-  assert.deepEqual(callLog, ['/team-shared', `/team-receipt ${receiptId}`, '/team-shared', `/team-receipt ${receiptId}`]);
+  assert.deepEqual(callLog, ['/team-shared', '/team-drafts', `/team-receipt ${receiptId}`,
+    '/team-shared', '/team-drafts', `/team-receipt ${receiptId}`]);
   assert.deepEqual(downloads, [`withdrawal-${receiptId}.json`, `withdrawal-${receiptId}.json`]);
   assert.deepEqual(JSON.parse(await blob.text()), artifact);
+  const preview = JSON.stringify(render());
+  for (const part of ['待确认的决策', 'ops', '确认并共享', '周二上线', '小李', '我们决定周三上线']) assert.ok(preview.includes(part));
+  await button(render(), '确认并共享')();
+  assert.equal(pending, false);
+  assert.doesNotMatch(JSON.stringify(render()), /我们决定周三上线/);
   await button(render(), '最近决策')();
   await button(render(), '周五发布')();
   assert.match(JSON.stringify(render()), /需要复测/);

@@ -13,7 +13,7 @@ from .semantic import MIGRATION as SEMANTIC_MIGRATION
 from .sharing import MIGRATION as SHARING_MIGRATION
 
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -58,6 +58,17 @@ CREATE INDEX IF NOT EXISTS room_memory_vectors_by_space ON room_memory_vectors(w
     # Version 19 was used by the experimental posting-length index.
     19: "",
     20: room_history.MIGRATION,
+    21: """
+CREATE TABLE IF NOT EXISTS handoff_drafts(
+    id TEXT PRIMARY KEY, workspace TEXT NOT NULL, room_id TEXT NOT NULL, principal TEXT NOT NULL,
+    sources TEXT NOT NULL, private_text TEXT, fingerprint TEXT NOT NULL, base_epoch INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('pending','dismissed','confirmed')),
+    revision_id TEXT UNIQUE REFERENCES versions(id),
+    UNIQUE(workspace,room_id,principal,fingerprint),
+    FOREIGN KEY(workspace,room_id) REFERENCES rooms(workspace,id)
+);
+CREATE INDEX IF NOT EXISTS pending_handoffs ON handoff_drafts(workspace,room_id,principal,state);
+""",
 }
 
 

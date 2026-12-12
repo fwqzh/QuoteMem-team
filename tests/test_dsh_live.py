@@ -232,6 +232,19 @@ class LiveDshTest(unittest.TestCase):
         self.assertEqual(listing["recent"][0]["key"], "handover")
         self.assertEqual(read["current"]["responsibility"]["owner"], "小李")
         model.plan = ()
+        phrase = "【payroll】最终决定周一交付，由小陈负责。"
+        room = {"room_id": "backend"}
+        dsh("--profile", "headless", "--json", phrase)
+        self.assertEqual(bob.post("handoffs/drafts/list", room)["items"], [])
+        env["TEAM_HANDOFF_CAPTURE"] = "1"
+        dsh("--profile", "headless", "--json", phrase)
+        drafts = bob.post("handoffs/drafts/list", room)["items"]
+        self.assertEqual(len(drafts), 1)
+        self.assertEqual(drafts[0]["record"], "决定：周一交付\n负责人：小陈")
+        self.assertIsNone(client.post("handoffs/read", dict(room, key="payroll"))["current"])
+        self.assertFalse(client.post("handoffs/drafts/list", room)["items"])
+        bob.post(f"handoffs/drafts/{drafts[0]['draft_id']}/confirm", room)
+        self.assertEqual(client.post("handoffs/read", dict(room, key="payroll"))["current"]["decision"], "周一交付")
         model.requests.clear()
         query = "gateway 当前决定是什么？"
         first = [json.loads(line) for line in dsh("--profile", "headless", "--json", query).splitlines()]

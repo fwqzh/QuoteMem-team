@@ -1,0 +1,173 @@
+"""Owner-only suggestions. Resolve the original evidence again on every review."""
+
+import json
+from uuid import uuid4
+
+from . import decision_cues, rooms
+from .store import Problem, digest, encode, text
+
+
+def _room(db, actor, body):
+    room = rooms.room_id(body.get("room_id"))
+    rooms.require_member(db, actor, room)
+    return room
+
+
+def _owner(actor, room):
+    return actor["workspace"], room, actor["principal"]
+
+
+def _head(db, actor, room, key):
+    row = db.execute("SELECT m.head_epoch,m.current,v.kind,v.author FROM memories m "
+                     "LEFT JOIN versions v ON v.id=m.current "
+                     "WHERE m.workspace=? AND m.scope=? AND m.owner='' AND m.key=?",
+                     (actor["workspace"], "room:" + room, key)).fetchone()
+    return row or {"head_epoch": 0, "current": None}
+
+
+def _enqueue(db, actor, room, candidate, refs, private_text=None):
+    key, record, _ = candidate
+    if key.startswith("compat-"):
+        return None
+    baseline = _head(db, actor, room, key)["head_epoch"]
+    fingerprint = digest([key, record, refs, private_text, baseline])
+    owner = _owner(actor, room)
+    db.execute("INSERT INTO handoff_drafts(id,workspace,room_id,principal,sources,private_text,"
+               "fingerprint,base_epoch,state) VALUES(?,?,?,?,?,?,?,?,'pending') "
+               "ON CONFLICT(workspace,room_id,principal,fingerprint) DO NOTHING",
+               (uuid4().hex, *owner, encode(refs), private_text, fingerprint, baseline))
+    row = db.execute("SELECT id FROM handoff_drafts WHERE workspace=? AND room_id=? AND principal=? "
+                     "AND fingerprint=? AND state='pending'", (*owner, fingerprint)).fetchone()
+    return row[0] if row else None
+
+
+def discover_import(db, actor, room, messages):
+    """Only contiguous user turns from the same /add request can supply additional facts."""
+    for i, (ref, content) in enumerate(messages):
+        if ref is None:
+            continue
+        following = []
+        for other, reply in messages[i + 1:i + 6]:
+            if other is None:
+                break
+            following.append(reply)
+        candidate = decision_cues.extract_import(content, following)
+        if candidate:
+            refs = [item[0] for item in messages[i:i + 1 + candidate[2]]]
+            _enqueue(db, actor, room, candidate, refs)
+
+
+def capture(store, db, actor, body):
+    """An explicitly enabled host can submit one user message for private review."""
+    room = _room(db, actor, body)
+    if store.requires_intake(db, actor, "room:" + room):
+        raise Problem(409, "room_intake_required")
+    message = text(body.get("text"), 1000).strip()
+    candidate = decision_cues.extract(message)
+    draft = _enqueue(db, actor, room, candidate, [], message) if candidate else None
+    return {"room_id": room, "draft_id": draft}
+
+
+def _sources(store, db, actor, room, drafts):
+    # One permission and lineage check for an entire page. Imports never copy
+    # the source text into the queue. A removed source invalidates the preview.
+    from .visibility import scoped
+
+    refs = {ref for draft in drafts for ref in json.loads(draft["sources"])}
+    if not refs:
+        return {}
+    args = {**scoped(actor), "ids": encode(sorted(refs)), "partitions": encode([["room:" + room, ""]])}
+    return {row["revision_id"]: row for row in store.context_rows(
+        db, args, "candidates(id) AS (SELECT value FROM json_each(:ids))"
+    ) if row["imported"] and row["recorded_by"] == actor["principal"] and row["quote"] == row["assertion"]}
+
+
+def _preview(db, actor, room, draft, sources):
+    refs = json.loads(draft["sources"])
+    if any(ref not in sources for ref in refs):
+        raise Problem(409, "draft_evidence_changed")
+    if refs:
+        support = [{"revision_id": ref, "speaker": sources[ref]["speaker"],
+                    "session_id": sources[ref]["session_id"], "quote": sources[ref]["quote"]} for ref in refs]
+    else:
+        support = [{"quote": draft["private_text"]}]
+    extractor = decision_cues.extract_import if refs else decision_cues.extract
+    candidate = extractor(support[0]["quote"], [s["quote"] for s in support[1:]])
+    if not candidate:
+        raise Problem(409, "draft_evidence_changed")
+    key, record, used = candidate
+    if (used + 1 != len(support) or draft["fingerprint"] !=
+            digest([key, record, refs, draft["private_text"], draft["base_epoch"]])):
+        raise Problem(409, "draft_evidence_changed")
+    head = _head(db, actor, room, key)
+    if head["head_epoch"] != draft["base_epoch"]:
+        raise Problem(409, "revision_conflict")
+    if head["current"] and (head["kind"] != "decision" or
+                            (head["author"] != actor["principal"] and actor["role"] != "admin")):
+        raise Problem(409, "replacement_denied")
+    return {"draft_id": draft["id"], "key": key, "record": record, "sources": support,
+            "expected_revision_id": head["current"]}
+
+
+def pending(store, db, actor, body):
+    room = _room(db, actor, body)
+    if store.requires_intake(db, actor, "room:" + room):
+        return {"room_id": room, "items": []}
+    drafts = db.execute("SELECT * FROM handoff_drafts WHERE workspace=? AND room_id=? AND principal=? "
+                        "AND state='pending' ORDER BY rowid DESC LIMIT 10", _owner(actor, room)).fetchall()
+    sources = _sources(store, db, actor, room, drafts)
+    items = []
+    for draft in drafts:
+        try:
+            items.append(_preview(db, actor, room, draft, sources))
+        except Problem as exc:
+            if exc.status != 409:
+                raise
+            items.append({"draft_id": draft["id"], "blocked": exc.code})
+    keys = [item["key"] for item in items if item.get("expected_revision_id")]
+    if keys:
+        view = store.state_view(db, actor, {"room_id": room, "keys": keys, "history": False})
+        heads = {entry["key"]: entry["current"]["assertion"] for entry in view["states"] if entry["current"]}
+        for item in items:
+            if item.get("key") in heads:
+                item["previous"] = heads[item["key"]]
+    return {"room_id": room, "items": items}
+
+
+def decide(store, db, actor, body, draft_id, action):
+    room = _room(db, actor, body)
+    if set(body) != {"room_id"}:
+        raise Problem(422, "invalid_draft_review")
+    row = db.execute("SELECT * FROM handoff_drafts WHERE workspace=? AND room_id=? AND principal=? AND id=?",
+                     (*_owner(actor, room), draft_id)).fetchone()
+    if not row:
+        raise Problem(404, "not_found")
+    state = {"confirm": "confirmed", "dismiss": "dismissed"}[action]
+    if row["state"] not in ("pending", state):
+        raise Problem(409, "draft_already_decided")
+    revision = row["revision_id"]
+    if row["state"] == "pending":
+        if action == "confirm":
+            scope = "room:" + room
+            if store.requires_intake(db, actor, scope):
+                raise Problem(409, "room_intake_required")
+            sources = _sources(store, db, actor, room, [row])
+            draft = _preview(db, actor, room, row, sources)
+            refs = json.loads(row["sources"])
+            # Keep the literal original as evidence. The structured assertion
+            # is a member-reviewed interpretation, never a fabricated quote.
+            if refs:
+                evidence = sources[refs[0]]["evidence_id"]
+            else:
+                evidence = store.evidence(db, actor, {"quote": row["private_text"], "source": "member-review",
+                                                       "scope": scope, "evidence_mode": "quote"})["evidence_id"]
+            proposed = store.publish(db, actor, {
+                "scope": scope, "kind": "decision", "key": draft["key"], "assertion": draft["record"],
+                "evidence_id": evidence, "expected_revision_id": draft["expected_revision_id"],
+                "depends_on": refs, "allow_declared": True,
+            }, propose_shared=True)
+            revision = proposed["revision_id"]
+            store.manage_version(db, actor, revision, confirm=True)
+        db.execute("UPDATE handoff_drafts SET state=?,revision_id=?,private_text=NULL WHERE id=?",
+                   (state, revision, draft_id))
+    return {"draft_id": draft_id, "state": state, "revision_id": revision}

@@ -7,10 +7,12 @@ quote. When a decision changes or its evidence is withdrawn, the next read
 reflects that change. QuoteMem supplies evidence binding and the bundled
 HeavenBase runtime stores Room state.
 
-**[团队交接 · Team handoff](docs/team-handoff.md)** lets a new teammate
-see what changed, why, who owns the work, and which conversations support
-the decision. Try `python -m quotemem_team.handoff_demo` after installation.
-The demo uses a temporary local Room and needs no model key.
+**[团队交接 · Team handoff](docs/team-handoff.md)** finds explicit decisions
+in imported Room conversations and prepares a private draft for the importer.
+Review the original messages and the previous plan, then confirm or dismiss
+the draft. A new teammate can see what changed, why, and who owns the work.
+Try `python -m quotemem_team.handoff_demo --interactive` after installation.
+The temporary local Room needs no model key.
 
 Try an [incident handoff](docs/incident-handoff.md) to see an on-call agent
 recover a rollout decision that changed mid-incident. The
@@ -322,7 +324,11 @@ the panel for legacy proposals. Rooms with a configured policy use
 In an ordinary Room, use `memory_handoff_propose` to submit a decision for
 confirmation. A teammate can enter its key in **Shared memory → Team handoff**,
 run `/team-handoff gateway-release`, or ask the agent to call `memory_handoff`.
-See the [worked example](docs/team-handoff.md) for updates and source withdrawal.
+Review suggested decisions in **Shared memory → My decision drafts** or
+`quotemem-team review-handoffs demo launch`. To also capture short decision
+messages from the DSH user, opt in with `TEAM_HANDOFF_CAPTURE=1` and configure
+`TEAM_ROOM_ID`. See the [worked example](docs/team-handoff.md) for privacy,
+scope, updates and source withdrawal.
 
 The native integration selects shared memory from the latest user request,
 refreshes its own block before the provider call, and appends the Room's

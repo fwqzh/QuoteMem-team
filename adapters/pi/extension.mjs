@@ -77,6 +77,8 @@ export default function configure(pi) {
       ["memory_state", "Read Room state", "Use principal for member records or speaker and session_id for imported chat.",
         "states", {key: string, at_seq: integer, principal: string, speaker: string, session_id: string,
           history: {type: "boolean"}, limit: integer}, []],
+      ["memory_handoff_capture", "Suggest a private draft", "Only when asked, submit a short decision in the user's exact words for their review in Shared memory.",
+        "handoffs/capture", {text: string}, ["text"]],
       ["memory_handoff_propose", "Propose team handoff", "Propose an exact quote for human review. Supply evidence_id or record and source. Use labeled lines for Decision, Reason, Owner, Reviewer, Backup, Announcer. Omit unknown roles. Only allow declared sources with permission.",
         "handoffs/propose", {operation_id: string, key: string, record: string, source: string, evidence_id: string,
           expected_revision_id: string, allow_declared: {type: "boolean"}, depends_on: {type: "array", items: string}},

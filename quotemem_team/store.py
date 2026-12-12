@@ -55,7 +55,8 @@ def write_scope(db, actor, body):
 
 def context_memory(row):
     item = dict(row)
-    roles = handoff.assignment(item["memory_kind"], item["assertion"], item["quote"])
+    roles = handoff.assignment(item["memory_kind"], item["assertion"], item["quote"],
+                               reviewed=item.pop("draft_reviewed", False))
     if roles:
         item["responsibility"] = roles
     item.pop("scope")
@@ -604,6 +605,8 @@ class Store:
             "SELECT m.id AS memory_id,m.key,m.scope,v.id AS revision_id,v.assertion,"
             "v.kind AS memory_kind,e.id AS evidence_id,e.evidence_mode,"
             "rm.revision_id AS imported,rm.speaker,rm.session_id,v.author AS recorded_by,"
+            "CASE WHEN v.kind='decision' THEN EXISTS(SELECT 1 FROM handoff_drafts hd "
+            "WHERE hd.revision_id=v.id AND hd.state='confirmed') END AS draft_reviewed,"
             "CASE WHEN e.evidence_mode='quote' THEN e.quote END AS quote,"
             "CASE WHEN e.evidence_mode<>'attestation' THEN e.source END AS source,"
             "EXISTS(SELECT 1 FROM quotemem_bindings b WHERE b.evidence_id="

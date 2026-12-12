@@ -11,6 +11,31 @@ from .rooms import room_id
 from .store import encode
 
 
+def review_handoffs(args):
+    if not sys.stdin.isatty():
+        raise ValueError("Human review requires an interactive terminal")
+    room = room_id(args.room)
+    token = getpass.getpass("Team member credential: ")
+    client = WorkspaceClient(args.url, args.workspace, token, args.ca_file)
+    body = {"room_id": room}
+    drafts = client.post("handoffs/drafts/list", body)["items"]
+    print(encode({"workspace": args.workspace, **body, "pending": len(drafts)}))
+    for row in drafts:
+        print(encode(row))
+        choices = ("dismiss",) if row.get("blocked") else ("confirm", "dismiss")
+        try:
+            action = input(f"[{'/'.join(choices)}/skip] ").strip().lower()
+        except EOFError:
+            return
+        if action not in choices:
+            continue
+        try:
+            print(encode(client.post(f"handoffs/drafts/{row['draft_id']}/{action}", body)))
+        except HTTPError as error:
+            with error:
+                print(encode({"draft_id": row["draft_id"], **json.load(error)}), file=sys.stderr)
+
+
 def review_intake(args):
     if not sys.stdin.isatty():
         raise ValueError("Human review requires an interactive terminal")

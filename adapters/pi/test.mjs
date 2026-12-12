@@ -22,6 +22,10 @@ test("handoff tools stay in the configured Room and retry with the same operatio
     assert.equal(calls[1].id, "evt-1");
     assert.deepEqual(calls[1], calls[2]);
     assert.equal(calls[1].body.operation_id, undefined);
+    await registered.get("memory_handoff_capture").execute("3", {text: "Decision: Friday"});
+    assert.match(calls[3].url, /handoffs\/capture$/);
+    assert.deepEqual(calls[3].body, {room_id: "ops", text: "Decision: Friday"});
+    assert.equal(registered.has("memory_handoff_confirm"), false);
   } finally {
     globalThis.fetch = original;
     for (const name of ["TEAM_WORKSPACE", "TEAM_TOKEN", "TEAM_ROOM_ID"]) {

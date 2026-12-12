@@ -34,6 +34,7 @@ function configuration() {
       TEAM_WORKSPACE: Schema.string().description('Workspace name.'),
       TEAM_TOKEN: Schema.string().description('Independent device credential.'),
       TEAM_ROOM_ID: Schema.string().description('Room for automatic recall and write proposals.'),
+      TEAM_HANDOFF_CAPTURE: Schema.string().description('Set to 1 to suggest private drafts from short user decisions.'),
     });
   } catch {
     return undefined;
@@ -112,6 +113,17 @@ function latestText(messages) {
   return text ? Array.from(text).slice(0, 2000).join('') : '';
 }
 
+// Only consider an original user turn, never a recall block, tool output or
+// provider retry. The server rechecks the complete message before saving.
+export function captureText(messages, config) {
+  if (config.TEAM_HANDOFF_CAPTURE !== '1' || !config.TEAM_ROOM_ID) return '';
+  const user = messages.findLast(message => message.source?.kind === 'user');
+  if (user?.content?.length !== 1 || user.content[0].type !== 'text' || typeof user.content[0].text !== 'string') return '';
+  const text = user.content[0].text.trim();
+  if (text.length > 1000 || /[?？]|https?:\/\/|密码|密钥|私聊|不要分享|sk-|bearer\s|password|api[_-]?key|secret|token/i.test(text)) return '';
+  return /^(?:\[[^\]\n]{1,80}\]|【[^】\n]{1,80}】)?\s*(?:(?:我们|团队|大家)?(?:最终|已经|一致|正式)?决定|最终决策|最终确定|拍板|那就定了|定了|(?:(?:final\s+)?decision|approved|confirmed|locked(?:\s+in)?|final call)\s*:|(?:we|the team)\s+(?:have\s+)?(?:decided|agreed)\s)/i.test(text) ? text : '';
+}
+
 function stateBlock(items, state) {
   const byKey = new Map((state?.states ?? []).map(item => [item.key, item.current]));
   const current = [];
@@ -170,6 +182,7 @@ export async function apply(ctx, config) {
     hostModule('@deepseek-ai/dsh-tools'), hostModule('@deepseek-ai/dsh-llm'),
   ]);
   const sessions = new WeakMap();
+  const lastDraft = new WeakMap();
   const requests = new WeakMap();
   const amended = new WeakSet();
 
@@ -207,7 +220,14 @@ export async function apply(ctx, config) {
     if (decision.kind !== 'enter') return decision;
     const messages = rewriteMessages(decision.messages, '', createUserMessage);
     const query = latestText(messages) || sessions.get(payload.agent)?.query;
-    await update(payload.agent, query, payload.signal);
+    const tasks = [update(payload.agent, query, payload.signal)];
+    const text = captureText(messages, config);
+    if (text && payload.agent && lastDraft.get(payload.agent) !== text) {
+      lastDraft.set(payload.agent, text);
+      tasks.push(post('handoffs/capture', { room_id: defaultRoom, text }, payload.signal, { timeout: 1000 })
+        .catch(() => lastDraft.delete(payload.agent)));
+    }
+    await Promise.all(tasks);
     if (payload.agent && payload.signal) requests.set(payload.signal, { agent: payload.agent, used: false });
     return { ...decision, messages };
   });
@@ -267,6 +287,9 @@ export async function apply(ctx, config) {
   define('memory_handoff', 'Omit key to list recent decisions. Supply key for reason, roles, prior versions and linked sources. Leave unknown owners unresolved.',
     { room_id: string, key: string, at_seq: { type: 'integer' }, history_limit: { type: 'integer' } },
     ({ room_id, ...body }, signal) => post('handoffs/read', { ...body, room_id: validRoom(room_id || defaultRoom) }, signal));
+  define('memory_handoff_capture', "Only when asked, submit a short decision in the user's exact words for their private review in Shared memory.",
+    { room_id: string, text: { ...string, required: true } },
+    ({ room_id, text }, signal) => post('handoffs/capture', { room_id: validRoom(room_id || defaultRoom), text }, signal));
   define('memory_handoff_propose', 'Propose an exact decision quote for the author to confirm in Shared memory. Pass evidence_id or record and source. Use one labeled line per field, Decision or 决定 required, optional Reason, Owner, Backup, Reviewer, Announcer. Omit unknown roles. Only allow declared sources with permission. Use intake for managed Rooms.',
     { room_id: string, key: { ...string, required: true }, operation_id: { ...string, required: true },
       record: string, source: string, evidence_id: string, expected_revision_id: string,
@@ -302,6 +325,22 @@ export async function apply(ctx, config) {
     ({ room_id, member, ...body }, signal) => post(`${positionRoute(room_id, member)}/propose`, body, signal));
 
   ctx.inject(['commands'], scope => {
+    for (const [name, action] of [['team-drafts', 'list'], ['team-accept-draft', 'confirm'], ['team-dismiss-draft', 'dismiss']]) {
+      scope.commands.register({
+        name, description: 'Review my decision drafts in the configured Room', recordInput: false,
+        async handler({ rawInput = '', signal }) {
+          const id = rawInput.trim();
+          if (action === 'list' ? id : !/^[a-f0-9]{32}$/.test(id)) return { kind: 'error', text: 'Invalid draft ID.' };
+          const route = action === 'list' ? 'handoffs/drafts/list' : 'handoffs/drafts/' + id + '/' + action;
+          try {
+            const data = await post(route, { room_id: defaultRoom ?? 'team' }, signal);
+            return { kind: 'success', text: JSON.stringify(data) };
+          } catch (error) {
+            return { kind: 'error', text: error.message };
+          }
+        },
+      });
+    }
     scope.commands.register({
       name: 'team-handoff', description: 'List recent decisions or read one with its sources', recordInput: false,
       async handler({ rawInput = '', signal }) {

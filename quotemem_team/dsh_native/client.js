@@ -5,6 +5,10 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const namespace = 'quotemem-team-native';
     const en = {
+      drafts: 'My decision drafts', approveDraft: 'Confirm and share', dismissDraft: 'Dismiss',
+      preview: 'Quoted messages', previous: 'Replaces', newDecision: 'New decision', approved: 'Decision shared.',
+      blockedDraft: 'The source, decision or access changed. Dismiss this draft and check the latest record.',
+      draftOutage: 'Drafts unavailable. Refresh to retry.', reviewOnly: 'Only you see this draft. Check the room and wording.',
       handoff: 'Team handoff', lookup: 'Look up', recent: 'Recent decisions', key: 'Decision key', unknown: 'Unassigned or unknown',
       missing: 'No visible current decision.', reason: 'Reason', past: 'Earlier decisions', support: 'Source statements',
       owner: 'Owner', reviewer: 'Reviewer', backup: 'Backup', announcer: 'Announcer', recorded: 'Recorded by',
@@ -27,6 +31,10 @@ window.__ModuleLoader__.load({
       invalid_quotemem_url: 'The configured QuoteMem address is invalid.',
     };
     const zh = {
+      drafts: '待确认的决策', approveDraft: '确认并共享', dismissDraft: '忽略',
+      preview: '查看原话', previous: '将替换', newDecision: '新增决策', approved: '已共享到当前房间。',
+      blockedDraft: '原话、版本或权限已变化。请忽略这条草稿，重新核对最新记录。',
+      draftOutage: '暂时无法读取交接草稿，请刷新重试。', reviewOnly: '草稿仅自己可见。请核对房间、原话和分工。',
       handoff: '团队交接', lookup: '查看交接', recent: '最近决策', key: '决策标识', unknown: '尚未明确',
       missing: '没有可见的当前决策。', reason: '原因', past: '历史决策', support: '相关原话',
       owner: '负责人', reviewer: '复核人', backup: '备份负责人', announcer: '公布人', recorded: '记录人',
@@ -74,9 +82,16 @@ window.__ModuleLoader__.load({
           const [busy, setBusy] = React.useState(false);
           const [key, setKey] = React.useState('');
           const [handoff, setHandoff] = React.useState(null);
+          const [drafts, setDrafts] = React.useState(null);
           const refresh = async () => {
             setHandoff(null);
-            setItems((await operation(sessionId, '/team-shared')).items);
+            setDrafts(null);
+            setItems(null);
+            const [versions, queue] = await Promise.all([operation(sessionId, '/team-shared'),
+              operation(sessionId, '/team-drafts').catch(() => null)]);
+            setItems(versions.items);
+            if (queue) setDrafts({ ...queue, sessionId });
+            else setError(t('draftOutage'));
           };
           async function request(callback) {
             setError('');
@@ -95,6 +110,36 @@ window.__ModuleLoader__.load({
               await operation(sessionId, `/${command} ${revision}`);
               await refresh();
             });
+          }
+          function reviewDraft(row, approve) {
+            return request(async () => {
+              try {
+                const command = approve ? 'team-accept-draft' : 'team-dismiss-draft';
+                await operation(sessionId, `/${command} ${row.draft_id}`);
+                if (approve) {
+                  setKey(row.key);
+                  setNotice(t('approved'));
+                }
+              } finally {
+                await refresh();
+              }
+            });
+          }
+          function draftCards() {
+            if (drafts?.sessionId !== sessionId || !drafts?.items?.length) return null;
+            return h('section', { style: { overflowWrap: 'anywhere' } },
+              h('strong', null, t('drafts'), ' · ', drafts.room_id),
+              h('p', null, t('reviewOnly')),
+              drafts.items.map(row => h('article', { style: rowStyle, key: row.draft_id },
+                row.blocked ? h('p', null, t('blockedDraft')) : h('div', null,
+                  h('strong', null, row.key),
+                  row.previous && h('p', { style: { whiteSpace: 'pre-wrap' } }, t('previous'), ' · ', row.previous),
+                  h('p', { style: { whiteSpace: 'pre-wrap' } }, t('newDecision'), '\n', row.record),
+                  h('details', null, h('summary', null, t('preview'), ' · ', row.sources.length),
+                    row.sources.map((source, i) => h('p', { key: i, style: { whiteSpace: 'pre-wrap' } },
+                      [source.session_id, source.speaker, source.quote].filter(Boolean).join(' · '))))),
+                !row.blocked && button('approveDraft', () => reviewDraft(row, true)),
+                button('dismissDraft', () => reviewDraft(row, false)))));
           }
           function exportReceipt(id) {
             return request(async () => {
@@ -170,7 +215,8 @@ window.__ModuleLoader__.load({
           button('refresh', () => request(refresh)),
           error && h('div', { role: 'status' }, error),
           notice && h('div', { role: 'status' }, notice),
-          items?.length === 0 && h('p', null, t('empty')),
+          draftCards(),
+          items?.length === 0 && !drafts?.items?.length && h('p', null, t('empty')),
           items?.map(item => h('article', { style: rowStyle, key: item.revision_id },
             h('strong', null, item.key), ' · ', item.scope, ' · ', t(item.state),
             item.assertion && h('p', { style: { margin: '0.25rem 0', whiteSpace: 'pre-wrap' } }, item.assertion),

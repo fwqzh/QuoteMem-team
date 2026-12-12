@@ -9,7 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import delivery, handoff, intake, journal, lessons, memory_index, positioning, receipts, rooms, semantic, verification, workspace
+from . import decision_drafts, delivery, handoff, intake, journal, lessons, memory_index, positioning
+from . import receipts, rooms, semantic, verification, workspace
 from .client import WorkspaceClient
 from .quotemem import enqueue_withdrawal, read_quote, reconcile, run_withdrawals
 from .store import Problem, Store, digest, encode, text
@@ -233,6 +234,12 @@ def dispatch(store, db, actor, route, body, *, operation_id=None):
             return handoff.read(store, db, actor, body)
         case ["handoffs", "propose"]:
             return handoff.propose(store, db, actor, body)
+        case ["handoffs", "capture"]:
+            return decision_drafts.capture(store, db, actor, body)
+        case ["handoffs", "drafts", "list"]:
+            return decision_drafts.pending(store, db, actor, body)
+        case ["handoffs", "drafts", ref, "confirm" | "dismiss" as action]:
+            return decision_drafts.decide(store, db, actor, body, ref, action)
         case ["contexts", ref, "validate" | "refresh" as action]:
             return store.check(db, actor, ref, body, refresh=action == "refresh")
         case _:
@@ -277,6 +284,11 @@ def main():
     review.add_argument("intake")
     review.add_argument("--url", default="http://127.0.0.1:8770")
     review.add_argument("--ca-file")
+    drafts = commands.add_parser("review-handoffs", help="Review private decision drafts from a terminal")
+    drafts.add_argument("workspace")
+    drafts.add_argument("room")
+    drafts.add_argument("--url", default="http://127.0.0.1:8770")
+    drafts.add_argument("--ca-file")
     revoke = commands.add_parser("revoke-member", help="Disable a principal's workspace credential")
     revoke.add_argument("workspace")
     revoke.add_argument("principal")
@@ -339,11 +351,14 @@ def main():
     if args.command == "dsh-bundle":
         print(DSH_BUNDLE.with_name("dsh_native") if args.native else DSH_BUNDLE)
         return
-    if args.command == "review-room-intake":
-        from .human_review import review_intake
+    if args.command in ("review-room-intake", "review-handoffs"):
+        from .human_review import review_handoffs, review_intake
 
         try:
-            review_intake(args)
+            if args.command == "review-handoffs":
+                review_handoffs(args)
+            else:
+                review_intake(args)
         except (OSError, Problem, ValueError) as error:
             cli.exit(1, f"{error.code if isinstance(error, Problem) else str(error)}\n")
         return

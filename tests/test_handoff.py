@@ -16,7 +16,7 @@ from quotemem_team.mcp import Bridge
 from quotemem_team.store import Store
 
 
-class HandoffTest(unittest.TestCase):
+class HandoffFixture(unittest.TestCase):
     def setUp(self):
         self.path = Path(self.enterContext(TemporaryDirectory())) / "team"
         self.store = self.enterContext(closing(Store(self.path)))
@@ -53,6 +53,8 @@ class HandoffTest(unittest.TestCase):
     def view(self, **options):
         return self.bob.post("handoffs/read", {**self.topic, **options})
 
+
+class HandoffTest(HandoffFixture):
     def test_decision_as_of_across_compaction_and_replacement(self):
         first = self.proposal("Decision: Thursday\nAnnouncer: Data Engineering\nReviewer: Li")
         self.assertIsNone(self.view()["current"])

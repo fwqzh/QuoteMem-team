@@ -1,5 +1,6 @@
 """Try a release handoff with two members and two imported channels on loopback."""
 
+import argparse
 from contextlib import closing
 from http.server import ThreadingHTTPServer
 import json
@@ -20,20 +21,24 @@ def tool(client, name, **arguments):
     return result["structuredContent"]
 
 
-def run(store, url):
+def run(store, url, *, discover=False, interactive=False):
     editor = Bridge(url, "demo", store.member("demo", "alice", "admin"))
     newcomer = Bridge(url, "demo", store.member("demo", "bob", "member"))
     editor.post("rooms", {"room_id": "launch"})
     editor.post("rooms/launch/members", {"principal": "bob", "role": "member"})
     topic = {"room_id": "launch", "key": "gateway-release"}
 
-    def import_chat(session, speaker, content):
+    def import_turns(session, turns):
         body = {"source_metadata_version": 1, "user_id": "launch", "session_id": session,
-                "request_id": session, "messages": [{"role": "user", "speaker": speaker, "content": content}]}
+                "request_id": session, "messages": [{"role": "user", "speaker": speaker, "content": content}
+                                                    for speaker, content in turns]}
         req = Request(url + "/add", data=json.dumps(body).encode(), headers={
             "Content-Type": "application/json", "Authorization": "Bearer " + editor.token})
         with build_opener(ProxyHandler({})).open(req, timeout=10) as response:
             response.read()
+
+    def import_chat(session, speaker, content):
+        import_turns(session, [(speaker, content)])
         view = tool(newcomer, "memory_state", room_id="launch", speaker=speaker, session_id=session)
         return view["states"][0]["current"]
 
@@ -48,17 +53,45 @@ def run(store, url):
     assert plan["responsibility"]["status"] == "unresolved"
     print(f"原计划  {plan['decision']}。{plan['responsibility']['announcer']}负责公布，执行负责人尚未明确。")
 
-    dev = import_chat("engineering", "小李", "网关构建已经完成。")
-    qa = import_chat("qa", "小陈", "回归测试周五上午才能完成。")
-    revision = propose("决定：网关周五下午发布\n原因：等待回归测试完成\n负责人：小梅\n复核人：小陈\n备份：小周",
-                       "reschedule", expected_revision_id=first, depends_on=[dev["revision_id"], qa["revision_id"]])
-    assert tool(newcomer, "memory_handoff", **topic)["current"] == plan
-    editor.post(f"memories/{revision}/confirm", {})
+    if discover:
+        turns = [("小李", "建议推迟到周六，大家觉得呢？"),
+                 ("小林", "【gateway-release】我们决定网关周五下午发布。"),
+                 ("小陈", "因为回归测试周五上午才能完成。"), ("小梅", "由小梅负责，小陈复核，小周备份。")]
+        print("\n发布群讨论（模拟）")
+        for speaker, message in turns:
+            print(f"  {speaker}  {message}")
+        import_turns("release", turns)
+        room = {"room_id": topic["room_id"]}
+        draft, = editor.post("handoffs/drafts/list", room)["items"]
+        assert not newcomer.post("handoffs/drafts/list", room)["items"]
+        assert tool(newcomer, "memory_handoff", **topic)["current"] == plan
+        print("\n自动发现  1 条待确认草稿，引用了", len(draft["sources"]), "条原话。")
+        print("房间      launch    主题    " + draft["key"])
+        print(draft["record"])
+        print("\n此时接手人仍然看到原计划。")
+        if interactive:
+            accept = input("把这份交接共享到演示房间？输入 y 确认，按回车忽略  ").lower().strip() == "y"
+        else:
+            print("演示程序模拟成员点击「确认并共享」。")
+            accept = True
+        action = "confirm" if accept else "dismiss"
+        editor.post(f"handoffs/drafts/{draft['draft_id']}/{action}", room)
+        if not accept:
+            assert tool(newcomer, "memory_handoff", **topic)["current"] == plan
+            print("已忽略草稿。当前决定仍为周四发布。")
+            return
+    else:
+        dev = import_chat("engineering", "小李", "网关构建已经完成。")
+        qa = import_chat("qa", "小陈", "回归测试周五上午才能完成。")
+        revision = propose("决定：网关周五下午发布\n原因：等待回归测试完成\n负责人：小梅\n复核人：小陈\n备份：小周",
+                           "reschedule", expected_revision_id=first, depends_on=[dev["revision_id"], qa["revision_id"]])
+        assert tool(newcomer, "memory_handoff", **topic)["current"] == plan
+        editor.post(f"memories/{revision}/confirm", {})
     latest = tool(newcomer, "memory_handoff", room_id="launch")["recent"][0]
     handoff = tool(newcomer, "memory_handoff", room_id="launch", key=latest["key"])
     current = handoff["current"]
     roles = current["responsibility"]
-    assert handoff["history"][0]["revision_id"] == first and len(handoff["support"]) == 2
+    assert handoff["history"][0]["revision_id"] == first and len(handoff["support"]) == (3 if discover else 2)
     print(f"新同事  {current['decision']}，原因是{current['reason']}。")
     print(f"分工    {roles['owner']}负责，{roles['reviewer']}复核，{roles['backup']}备份。")
     for source in sorted(handoff["support"], key=lambda row: row["session_id"]):
@@ -67,7 +100,8 @@ def run(store, url):
     past = tool(newcomer, "memory_handoff", **topic, at_seq=plan["valid_from_seq"])
     assert past["current"] == plan
     print(f"回看    {past['current']['decision']}。")
-    editor.post(f"evidence/{qa['evidence']['id']}/withdraw", {})
+    qa_ref = next(row["evidence_id"] for row in handoff["support"] if row["speaker"] == "小陈")
+    editor.post(f"evidence/{qa_ref}/withdraw", {})
     after = tool(newcomer, "memory_handoff", **topic)
     if after["current"] is not None:
         raise RuntimeError("Decision still available after evidence withdrawal")
@@ -75,12 +109,17 @@ def run(store, url):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--discover", action="store_true", help="Generate a draft from a group conversation")
+    parser.add_argument("--interactive", action="store_true", help="Accept or dismiss the generated draft yourself")
+    opts = parser.parse_args()
     with TemporaryDirectory() as root, closing(Store(Path(root) / "team")) as store:
         with ThreadingHTTPServer(("127.0.0.1", 0), handler(store, compat_workspace="demo")) as server:
             thread = Thread(target=server.serve_forever, args=(0.05,), daemon=True)
             thread.start()
             try:
-                run(store, f"http://127.0.0.1:{server.server_port}")
+                run(store, f"http://127.0.0.1:{server.server_port}", discover=opts.discover or opts.interactive,
+                    interactive=opts.interactive)
             finally:
                 server.shutdown()
                 thread.join()

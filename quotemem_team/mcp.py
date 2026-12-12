@@ -41,6 +41,9 @@ TOOLS = {
                        "An unresolved owner must stay unknown.", "handoffs/read",
                        {"room_id": STRING, "key": STRING, "at_seq": INTEGER, "history_limit": INTEGER},
                        ["room_id"]),
+    "memory_handoff_capture": ("Only when asked, submit a short explicit decision in the user's exact words. "
+                               "Generates a private draft for the member to review in Shared memory.",
+                               "handoffs/capture", {"room_id": STRING, "text": STRING}, ["room_id", "text"]),
     "memory_handoff_propose": ("Propose an exact decision quote for human review. Pass evidence_id or record and "
                                "source. Use one labeled line each for Decision and optional Reason, Owner, Backup, "
                                "Reviewer, Announcer. Omit unknown roles. Only allow declared evidence with permission.",
@@ -183,7 +186,7 @@ def run(bridge, source, destination):
                 version = "2025-11-25"
             initialized = True
             send(request_id, result={"protocolVersion": version, "capabilities": {"tools": {}},
-                                     "serverInfo": {"name": "quotemem-team", "version": "0.1.0"}})
+                                     "serverInfo": {"name": "quotemem-team", "version": "0.2.0"}})
         elif method == "ping":
             send(request_id, result={})
         elif not ready:

@@ -6,7 +6,7 @@ from quotemem.adapters.http.models import AddResponseV1, SearchRequestV1, parse_
 from quotemem.core.add_outcome import AddOutcomeV1
 from quotemem.core.errors import QuoteMemError
 
-from . import room_history, rooms, semantic
+from . import decision_drafts, room_history, rooms, semantic
 from .store import Problem, digest, encode, text
 
 
@@ -61,6 +61,7 @@ def add(store, db, actor, room, request):
     scope = "room:" + room
     if store.requires_intake(db, actor, scope):
         raise Problem(409, "room_intake_required")
+    turns = []
     for ordinal, message in enumerate(request.messages):
         content = text(message.content, 4000)
         source = encode({"session": session, "ordinal": ordinal, "role": message.role,
@@ -73,6 +74,8 @@ def add(store, db, actor, room, request):
         }, propose_shared=True)
         room_history.register_message(db, version["revision_id"], message.speaker, session)
         store.manage_version(db, actor, version["revision_id"], confirm=True)
+        turns.append((version["revision_id"] if message.role == "user" else None, content))
+    decision_drafts.discover_import(db, actor, room, turns)
     response = AddResponseV1.from_request(request, AddOutcomeV1(added=len(request.messages))).model_dump(mode="json")
     db.execute("INSERT INTO operations VALUES (?,?,?,?,?,?)", (*operation, fingerprint, encode(response)))
     return response

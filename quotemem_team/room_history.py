@@ -151,7 +151,9 @@ def states(db, actor, body, *, revisions=None, recent_decisions=False):
              "visible AS (SELECT v.id,v.assertion,v.author,v.kind,v.evidence_id,m.key,i.start_seq,i.end_seq,"
              "r.revision_id AS imported,r.speaker,r.session_id," + current + " AS active" + relation +
              " AND m.key IN (SELECT key FROM requested)) "
-             "SELECT x.*,e.source,e.evidence_mode,CASE WHEN e.evidence_mode='quote' THEN e.quote END AS quote "
+             "SELECT x.*,e.source,e.evidence_mode,CASE WHEN e.evidence_mode='quote' THEN e.quote END AS quote,"
+             "CASE WHEN x.kind='decision' THEN EXISTS(SELECT 1 FROM handoff_drafts hd "
+             "WHERE hd.revision_id=x.id AND hd.state='confirmed') END AS draft_reviewed "
              "FROM visible x JOIN evidence e ON e.id=x.evidence_id "
              "ORDER BY x.key,x.start_seq DESC,x.id DESC")
     entries, revisions = {}, {}
@@ -172,7 +174,7 @@ def states(db, actor, body, *, revisions=None, recent_decisions=False):
             item["valid_to_seq"] = None
         if row["imported"]:
             item.update(speaker=row["speaker"], session_id=row["session_id"], recorded_by=row["author"])
-        roles = handoff.assignment(row["kind"], row["assertion"], row["quote"])
+        roles = handoff.assignment(row["kind"], row["assertion"], row["quote"], reviewed=row["draft_reviewed"])
         if roles:
             item["responsibility"] = roles
         if (row["active"] and not filters) or (filters and entry["current"] is None):

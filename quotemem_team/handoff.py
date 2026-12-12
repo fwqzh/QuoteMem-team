@@ -1,5 +1,6 @@
 """Evidence-backed handoffs projected from Room decision revisions."""
 
+import json
 import re
 
 from . import rooms
@@ -36,9 +37,10 @@ def fields(record):
     return parsed if "decision" in parsed else None
 
 
-def assignment(kind, assertion, quote):
-    # A quote from an imported chat alone cannot authorize a team assignment.
-    if kind != "decision" or assertion != quote:
+def assignment(kind, assertion, quote, *, reviewed=False):
+    # Reviewed drafts record an extractive assertion alongside the actual
+    # original wording. The flag comes from the server-side review ledger.
+    if kind != "decision" or (assertion != quote and not reviewed):
         return None
     parsed = fields(assertion)
     if parsed is None:
@@ -76,7 +78,7 @@ def propose(store, db, actor, body):
 
 def _summary(item):
     evidence = item["evidence"]
-    explicit = assignment(item["kind"], item["assertion"], evidence.get("quote"))
+    explicit = item.get("responsibility")
     data = fields(item["assertion"]) if explicit else {}
     return {"decision": data.get("decision", item["assertion"]), "reason": data.get("reason"),
             "responsibility": explicit or {"status": "unresolved", **dict.fromkeys(ROLES)},
@@ -131,4 +133,9 @@ def read(store, db, actor, body):
                                       "speaker": row.get("speaker"), "session_id": row.get("session_id"),
                                       "recorded_by": row["author"], "statement": row["assertion"],
                                       "evidence_id": row["evidence"]["id"]})
+        reviewed = db.execute("SELECT sources FROM handoff_drafts WHERE revision_id=? AND state='confirmed'",
+                              (current["revision_id"],)).fetchone()
+        if reviewed:
+            positions = {ref: i for i, ref in enumerate(json.loads(reviewed[0]))}
+            result["support"].sort(key=lambda row: positions.get(row["revision_id"], len(positions)))
     return result
