@@ -13,7 +13,7 @@ from .semantic import MIGRATION as SEMANTIC_MIGRATION
 from .sharing import MIGRATION as SHARING_MIGRATION
 
 
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -68,6 +68,17 @@ CREATE TABLE IF NOT EXISTS handoff_drafts(
     FOREIGN KEY(workspace,room_id) REFERENCES rooms(workspace,id)
 );
 CREATE INDEX IF NOT EXISTS pending_handoffs ON handoff_drafts(workspace,room_id,principal,state);
+""",
+    22: """
+CREATE TABLE IF NOT EXISTS handoff_semantics(
+    draft_id TEXT PRIMARY KEY REFERENCES handoff_drafts(id), spec TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS handoff_scans(
+    workspace TEXT NOT NULL, room_id TEXT NOT NULL, principal TEXT NOT NULL,
+    through_seq INTEGER NOT NULL DEFAULT 0, worker TEXT, lease_until REAL,
+    PRIMARY KEY(workspace,room_id,principal),
+    FOREIGN KEY(workspace,room_id) REFERENCES rooms(workspace,id)
+);
 """,
 }
 

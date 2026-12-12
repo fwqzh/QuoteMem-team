@@ -19,7 +19,14 @@ from .store import Problem, Store, digest, encode, text
 DSH_BUNDLE = Path(__file__).with_name("dsh_bundle").resolve()
 
 
-def handler(store, *, classifier=None, embed=None, compat_workspace=None):
+def handler(store, *, classifier=None, embed=None, compat_workspace=None, decision_room=None, decision_model=None):
+    if decision_room is not None:
+        try:
+            rooms.room_id(decision_room)
+        except Problem as error:
+            raise ValueError("Invalid --decision-room") from error
+        if not compat_workspace or decision_model is None:
+            raise ValueError("--decision-room requires --compat-workspace and TEAM_DECISION_MODEL_KEY")
     if embed is not None:
         from .team_evidence import configured_model
         configured_model()  # Validate the optional local checkpoint before accepting traffic.
@@ -70,6 +77,15 @@ def handler(store, *, classifier=None, embed=None, compat_workspace=None):
                     raise Problem(400, "invalid_json") from None
                 route = parts[3:]
                 authorization = self.headers.get("Authorization")
+                discovery = (decision_room is not None and parts[2] == compat_workspace
+                             and body.get("room_id") == decision_room)
+                if route == ["handoffs", "discover"]:
+                    if not discovery:
+                        raise Problem(404, "not_found")
+                    from .decision_scan import run
+
+                    self.reply(200, run(store, parts[2], authorization, body, decision_model))
+                    return
                 if len(route) == 3 and route[0] == "rooms" and route[2] == "intake":
                     self.reply(200, intake.submit(store, parts[2], authorization, route[1], body,
                                                   self.headers.get("Idempotency-Key"), classifier))
@@ -90,6 +106,9 @@ def handler(store, *, classifier=None, embed=None, compat_workspace=None):
                         result = self.publish_once(db, actor, route, body)
                     else:
                         result = dispatch(store, db, actor, route, body, operation_id=self.headers.get("Idempotency-Key"))
+                        if (discovery and route == ["handoffs", "drafts", "list"]
+                                and not store.requires_intake(db, actor, "room:" + decision_room)):
+                            result["discovery_enabled"] = True
                 self.reply(200, result)
             except Problem as error:
                 self.reply(error.status, {"error": error.code})
@@ -289,6 +308,8 @@ def main():
     drafts.add_argument("room")
     drafts.add_argument("--url", default="http://127.0.0.1:8770")
     drafts.add_argument("--ca-file")
+    drafts.add_argument("--discover", action="store_true",
+                        help="Send up to 12 eligible Room imports and their preceding turns to the configured model")
     revoke = commands.add_parser("revoke-member", help="Disable a principal's workspace credential")
     revoke.add_argument("workspace")
     revoke.add_argument("principal")
@@ -347,6 +368,8 @@ def main():
     serve.add_argument("--compat-workspace", metavar="WORKSPACE",
                        help="Enable QuoteMem-style /add and /search. user_id names an existing Team room.")
     serve.add_argument("--port", type=int, default=8770)
+    serve.add_argument("--decision-room", metavar="ROOM",
+                       help="Allow explicit semantic discovery over imports in this compatibility Room")
     args = cli.parse_args()
     if args.command == "dsh-bundle":
         print(DSH_BUNDLE.with_name("dsh_native") if args.native else DSH_BUNDLE)
@@ -542,11 +565,14 @@ def main():
             cli.exit(1)
     else:
         from .sharing_model import SharingModel
+        from .decision_semantics import DecisionModel
 
         try:
             classifier = SharingModel.from_environment()
+            model = DecisionModel.from_environment() if args.decision_room is not None else None
             with semantic.open_embedder() as embed, ThreadingHTTPServer(
                 ("127.0.0.1", args.port), handler(store, classifier=classifier, embed=embed,
+                                                  decision_model=model, decision_room=args.decision_room,
                                                   compat_workspace=args.compat_workspace),
             ) as server:
                 try:

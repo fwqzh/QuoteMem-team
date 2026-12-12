@@ -16,6 +16,11 @@ and scales differ.
 
 ## GroupMemBench
 
+The [decision discovery replay](semantic-decisions.md) separately measures
+overlap with conversation annotations. It produced 304 private draft candidates
+from 120,000 messages, with 9 of 434 change messages selected. It did not
+run the 715 questions or change the QA scores.
+
 The best retained policy opens selected original messages, finds additional
 sources with local dense search and MiniLM reranking, and adds up to ten
 previously unseen originals under a 1,600-token supplement budget.

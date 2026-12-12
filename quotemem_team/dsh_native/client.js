@@ -5,6 +5,8 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const namespace = 'quotemem-team-native';
     const en = {
+      discover: 'Find decisions', modelNote: 'Sends up to 12 of your imported messages plus preceding turns to the configured model. Charges may apply.',
+      scanned: 'Scanned', evaluated: 'Sent', drafted: 'New drafts', more: 'More messages remain.', semantic: 'Model suggestion',
       drafts: 'My decision drafts', approveDraft: 'Confirm and share', dismissDraft: 'Dismiss',
       preview: 'Quoted messages', previous: 'Replaces', newDecision: 'New decision', approved: 'Decision shared.',
       blockedDraft: 'The source, decision or access changed. Dismiss this draft and check the latest record.',
@@ -31,6 +33,8 @@ window.__ModuleLoader__.load({
       invalid_quotemem_url: 'The configured QuoteMem address is invalid.',
     };
     const zh = {
+      discover: '查找决策', modelNote: '每次最多把你导入的 12 条候选消息和各自的上一条对话发给已配置的模型，可能产生费用。',
+      scanned: '已扫描', evaluated: '送审', drafted: '新草稿', more: '还有未扫描的消息。', semantic: '模型建议',
       drafts: '待确认的决策', approveDraft: '确认并共享', dismissDraft: '忽略',
       preview: '查看原话', previous: '将替换', newDecision: '新增决策', approved: '已共享到当前房间。',
       blockedDraft: '原话、版本或权限已变化。请忽略这条草稿，重新核对最新记录。',
@@ -125,14 +129,24 @@ window.__ModuleLoader__.load({
               }
             });
           }
+          function discover() {
+            return request(async () => {
+              const result = await operation(sessionId, '/team-discover');
+              setNotice(['scanned', 'evaluated', 'drafted'].map(k => t(k) + ' ' + result[k]).join(' · ') +
+                (result.has_more ? ' · ' + t('more') : ''));
+              await refresh();
+            });
+          }
           function draftCards() {
-            if (drafts?.sessionId !== sessionId || !drafts?.items?.length) return null;
+            if (drafts?.sessionId !== sessionId || (!drafts?.items?.length && !drafts?.discovery_enabled)) return null;
             return h('section', { style: { overflowWrap: 'anywhere' } },
               h('strong', null, t('drafts'), ' · ', drafts.room_id),
+              drafts.discovery_enabled && h('div', null, h('p', null, t('modelNote')), button('discover', discover)),
               h('p', null, t('reviewOnly')),
               drafts.items.map(row => h('article', { style: rowStyle, key: row.draft_id },
                 row.blocked ? h('p', null, t('blockedDraft')) : h('div', null,
                   h('strong', null, row.key),
+                  row.discovery_kind && h('small', null, ' · ', t('semantic')),
                   row.previous && h('p', { style: { whiteSpace: 'pre-wrap' } }, t('previous'), ' · ', row.previous),
                   h('p', { style: { whiteSpace: 'pre-wrap' } }, t('newDecision'), '\n', row.record),
                   h('details', null, h('summary', null, t('preview'), ' · ', row.sources.length),

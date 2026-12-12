@@ -14,6 +14,11 @@ the draft. A new teammate can see what changed, why, and who owns the work.
 Try `python -m quotemem_team.handoff_demo --interactive` after installation.
 The temporary local Room needs no model key.
 
+An optional [DeepSeek decision scan](docs/semantic-decisions.md) checks
+imported conversations for less explicit commitments. It runs on request
+in one configured Room. The importer reviews the quoted messages before
+any decision becomes shared. The default flow makes no discovery model calls.
+
 Try an [incident handoff](docs/incident-handoff.md) to see an on-call agent
 recover a rollout decision that changed mid-incident. The
 [DSH trial](docs/dsh-room-intake.md#two-person-trial) covers live plugin setup.

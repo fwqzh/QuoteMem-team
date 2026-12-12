@@ -21,7 +21,7 @@ def tool(client, name, **arguments):
     return result["structuredContent"]
 
 
-def run(store, url, *, discover=False, interactive=False):
+def run(store, url, *, discover=False, interactive=False, semantic=False):
     editor = Bridge(url, "demo", store.member("demo", "alice", "admin"))
     newcomer = Bridge(url, "demo", store.member("demo", "bob", "member"))
     editor.post("rooms", {"room_id": "launch"})
@@ -53,6 +53,34 @@ def run(store, url, *, discover=False, interactive=False):
     assert plan["responsibility"]["status"] == "unresolved"
     print(f"原计划  {plan['decision']}。{plan['responsibility']['announcer']}负责公布，执行负责人尚未明确。")
 
+    if semantic:
+        turns = [("小李", "要不把网关发布改到周六？还需要负责人批准。"),
+                 ("小林", "【gateway-release】网关发布时间已从周四改到周五下午，由小梅负责。")]
+        for speaker, message in turns:
+            print(f"  {speaker}  {message}")
+        import_turns("release", turns)
+        room = {"room_id": topic["room_id"]}
+        result = editor.post("handoffs/discover", room, timeout=195)
+        print(f"模型检查了 {result['evaluated']} 条候选发言，生成 {result['drafted']} 份草稿。")
+        assert not newcomer.post("handoffs/drafts/list", room)["items"]
+        assert tool(newcomer, "memory_handoff", **topic)["current"] == plan
+        print("确认前，接手人仍然看到周四的计划。")
+        for draft in editor.post("handoffs/drafts/list", room)["items"]:
+            print("原话   ", draft["sources"][0]["quote"])
+            print(draft["record"])
+            if not interactive or draft["key"] != topic["key"]:
+                continue
+            if input("确认替换演示房间中的原计划？输入 y 确认，回车跳过  ").strip().lower() != "y":
+                continue
+            editor.post(f"handoffs/drafts/{draft['draft_id']}/confirm", room)
+            latest = tool(newcomer, "memory_handoff", **topic)
+            print("接手人现在看到   ", latest["current"]["decision"])
+            ref = latest["support"][0]["evidence_id"]
+            editor.post(f"evidence/{ref}/withdraw", {})
+            assert tool(newcomer, "memory_handoff", **topic)["current"] is None
+            print("撤回原话后，当前无有效决定。")
+            break
+        return
     if discover:
         turns = [("小李", "建议推迟到周六，大家觉得呢？"),
                  ("小林", "【gateway-release】我们决定网关周五下午发布。"),
@@ -112,14 +140,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--discover", action="store_true", help="Generate a draft from a group conversation")
     parser.add_argument("--interactive", action="store_true", help="Accept or dismiss the generated draft yourself")
+    parser.add_argument("--semantic", action="store_true", help="Use the configured decision model on two demo messages (paid)")
     opts = parser.parse_args()
+    options = {}
+    if opts.semantic:
+        from .decision_semantics import DecisionModel
+
+        model = DecisionModel.from_environment()
+        if not model:
+            parser.error("--semantic requires TEAM_DECISION_MODEL_KEY")
+        options = {"decision_room": "launch", "decision_model": model}
     with TemporaryDirectory() as root, closing(Store(Path(root) / "team")) as store:
-        with ThreadingHTTPServer(("127.0.0.1", 0), handler(store, compat_workspace="demo")) as server:
+        with ThreadingHTTPServer(("127.0.0.1", 0), handler(store, compat_workspace="demo", **options)) as server:
             thread = Thread(target=server.serve_forever, args=(0.05,), daemon=True)
             thread.start()
             try:
                 run(store, f"http://127.0.0.1:{server.server_port}", discover=opts.discover or opts.interactive,
-                    interactive=opts.interactive)
+                    interactive=opts.interactive, semantic=opts.semantic)
             finally:
                 server.shutdown()
                 thread.join()

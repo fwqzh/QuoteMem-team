@@ -25,12 +25,19 @@ def _head(db, actor, room, key):
     return row or {"head_epoch": 0, "current": None}
 
 
-def _enqueue(db, actor, room, candidate, refs, private_text=None):
+def _fingerprint(key, record, refs, private_text, baseline, spec):
+    payload = [key, record, refs, private_text, baseline]
+    if spec is not None:
+        payload.append(spec)
+    return digest(payload)
+
+
+def _enqueue(db, actor, room, candidate, refs, private_text=None, *, spec=None):
     key, record, _ = candidate
     if key.startswith("compat-"):
         return None
     baseline = _head(db, actor, room, key)["head_epoch"]
-    fingerprint = digest([key, record, refs, private_text, baseline])
+    fingerprint = _fingerprint(key, record, refs, private_text, baseline, spec)
     owner = _owner(actor, room)
     db.execute("INSERT INTO handoff_drafts(id,workspace,room_id,principal,sources,private_text,"
                "fingerprint,base_epoch,state) VALUES(?,?,?,?,?,?,?,?,'pending') "
@@ -38,6 +45,8 @@ def _enqueue(db, actor, room, candidate, refs, private_text=None):
                (uuid4().hex, *owner, encode(refs), private_text, fingerprint, baseline))
     row = db.execute("SELECT id FROM handoff_drafts WHERE workspace=? AND room_id=? AND principal=? "
                      "AND fingerprint=? AND state='pending'", (*owner, fingerprint)).fetchone()
+    if row and spec is not None:
+        db.execute("INSERT OR IGNORE INTO handoff_semantics VALUES(?,?)", (row[0], encode(spec)))
     return row[0] if row else None
 
 
@@ -91,13 +100,24 @@ def _preview(db, actor, room, draft, sources):
                     "session_id": sources[ref]["session_id"], "quote": sources[ref]["quote"]} for ref in refs]
     else:
         support = [{"quote": draft["private_text"]}]
-    extractor = decision_cues.extract_import if refs else decision_cues.extract
-    candidate = extractor(support[0]["quote"], [s["quote"] for s in support[1:]])
+    semantic = db.execute("SELECT spec FROM handoff_semantics WHERE draft_id=?", (draft["id"],)).fetchone()
+    spec = None
+    if semantic:
+        from .decision_semantics import render
+
+        spec = json.loads(semantic[0])
+        quotes = [s["quote"] for s in support]
+        if not refs or digest(quotes) != spec["source_digest"]:
+            raise Problem(409, "draft_evidence_changed")
+        candidate = render(spec, *quotes)
+    else:
+        extractor = decision_cues.extract_import if refs else decision_cues.extract
+        candidate = extractor(support[0]["quote"], [s["quote"] for s in support[1:]])
     if not candidate:
         raise Problem(409, "draft_evidence_changed")
     key, record, used = candidate
     if (used + 1 != len(support) or draft["fingerprint"] !=
-            digest([key, record, refs, draft["private_text"], draft["base_epoch"]])):
+            _fingerprint(key, record, refs, draft["private_text"], draft["base_epoch"], spec)):
         raise Problem(409, "draft_evidence_changed")
     head = _head(db, actor, room, key)
     if head["head_epoch"] != draft["base_epoch"]:
@@ -106,6 +126,7 @@ def _preview(db, actor, room, draft, sources):
                             (head["author"] != actor["principal"] and actor["role"] != "admin")):
         raise Problem(409, "replacement_denied")
     return {"draft_id": draft["id"], "key": key, "record": record, "sources": support,
+            **({"discovery_kind": spec["kind"]} if spec else {}),
             "expected_revision_id": head["current"]}
 
 

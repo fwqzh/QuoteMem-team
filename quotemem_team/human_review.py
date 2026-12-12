@@ -18,6 +18,8 @@ def review_handoffs(args):
     token = getpass.getpass("Team member credential: ")
     client = WorkspaceClient(args.url, args.workspace, token, args.ca_file)
     body = {"room_id": room}
+    if getattr(args, "discover", False):
+        print(encode(client.post("handoffs/discover", body, timeout=195)))
     drafts = client.post("handoffs/drafts/list", body)["items"]
     print(encode({"workspace": args.workspace, **body, "pending": len(drafts)}))
     for row in drafts:

@@ -30,6 +30,18 @@ uv pip install --python .venv/bin/python -c constraints-macos-py312.txt ./quotem
 
 用 `--discover` 可以自动走完模拟确认分支。不带参数时运行手工关联两个频道的原版演示。
 
+## 让 DeepSeek 从讨论中找出决定
+
+默认只运行本地规则。要体验语义发现，在隔离环境中设置 `TEAM_DECISION_MODEL_KEY`，再运行下面的命令。它会向百炼的 DeepSeek V4 Flash 发送两条模拟发言，可能产生费用。不要把密钥写进共享配置。
+
+```sh
+python -m quotemem_team.handoff_demo --semantic --interactive
+```
+
+在下方独立 DSH 试用流程中，给服务启动命令追加 `--decision-room launch`，并只在服务端设置密钥。用同一账号导入聊天后，在**共享记忆 → 待确认的决策**里点击**查找决策**，也可以输入 `/team-discover`。每次只扫描一批，成员确认前只有导入者能看到草稿。原始导入消息仍按房间权限共享。
+
+详见 [语义发现的使用条件、数据范围和实测](semantic-decisions.md)。
+
 ## 把讨论整理成交接草稿
 
 普通房间的导入人可以在 **共享记忆 → 待确认的决策** 查看目标房间、当前计划、新草稿和原话。核对后点**确认并共享**或**忽略**。发布后在**最近决策**查看。若对话已撤回、权限或版本发生变化，服务会在确认时再检查，过期草稿不会覆盖新决定。
