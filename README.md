@@ -305,7 +305,9 @@ pass `allow_declared: true` only when the user explicitly accepts it.
 
 Select the directory from `quotemem-team dsh-bundle --native` in **Add plugin**
 and set the same connection values. Set `TEAM_ROOM_ID` to select a specific
-Room for automatic recall and the intake tool. In an active conversation, open
+Room for automatic recall, intake and `memory_share` proposals. An explicit
+`scope` on a proposal takes precedence. With no configured Room, proposals
+still default to `room:team`. In an active conversation, open
 **Shared memory** under the composer to review proposals, confirm a version,
 see context deliveries, or withdraw it. The `memory_share` tool creates the
 proposal. `memory_confirm` guides the author to confirm that exact revision in

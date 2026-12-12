@@ -65,6 +65,68 @@ readers, an evidence recheck improved abstention from 3/14 to 8/14.
 The answerable score stayed at 4/13. No fresh full run was made with
 this policy. [Paired study and audit](https://github.com/fwqzh/QuoteMem-team/blob/1e67fa86a1eccc6e0c03de0604d3623e18212717/docs/acceptance.md#recheck-source-disagreements-before-abstaining).
 
+### Role and source ablations
+
+With the experimental switches off, the December 12 offline replay
+matched all 2,168 requests from the 475/715 run by digest, including
+23 answer retries. It reproduced every evidence packet and every
+scored row with the recorded model replies. This checks the default
+pipeline for regressions. A fresh call to the model can still vary.
+
+On December 12, the pilot reused the best run's opened source IDs and
+original evidence prefix. We excluded three earlier pilot rosters and
+selected by a fixed hash within question wording groups. The sample
+contains 32 responsibility questions, 24 about changes, eight about a
+member's position and eight other questions. The role instructions
+apply to the first 64 only. Selection at inference uses the question
+text, without the gold answer or benchmark category.
+
+Both control and treatment answers were generated afresh with
+`deepseek-v4-flash-0731` and an 8,192-token cap. The same model judged
+the answers, sharing one verdict for identical answers to the same
+question. Five incomplete responses needed a retry. All 208 answers
+were usable. The 393 API requests cost at most ¥7.37 under the local
+peak-rate ledger without cache discounts.
+
+| Paired intervention | Control | Trial | Gained | Lost |
+| --- | ---: | ---: | ---: | ---: |
+| Role and decision instructions, unchanged evidence | 42/64 | 41/64 | 5 | 6 |
+| Cross-topic candidates and duplicate removal, unchanged reader | 49/72 | 47/72 | 5 | 7 |
+
+On the 19 abstention cases in the first comparison, correct answers
+rose from 7 to 10. Other categories lost four net correct answers.
+The two-sided exact paired tests give p = 1.000 for the instructions
+and p = 0.774 for the source variant. The small, targeted sample
+establishes neither a full-run gain nor equivalence.
+
+The source variant reserves up to 20 of 100 candidate slots for dense
+matches outside the seeded topics that share a salient question term.
+It searches within one authorized domain. It drops repeated standalone
+messages only when the same source ID and body remain visible and
+preserves the first three passages. Across 715 frozen prefixes it
+removed 1,997 duplicate displays and saved 243,994 prefix tokens.
+All distinct source ID and body pairs survived. Among 132 questions
+with a searchable reference phrase absent from the prefix, the
+100-candidate bank contained a matching source in 36 cases versus 34
+before. This diagnostic measures candidate coverage. The final reader
+can see at most ten supplements under the same 1,600-token limit.
+In the paired trial, the packed source IDs changed on 33/72 questions.
+
+The default full replay retains the original reader and supplement.
+`examples.groupmem_minilm_full` accepts `--team-evidence roles`,
+`--team-evidence sources` or `--team-evidence both` for separate runs.
+The combined setting has no measured QA result. These switches operate
+on the benchmark archive independently of the Room service's optional
+local reranker.
+
+The local pilot under `bench-results/groupmem-team-evidence-20261212`
+stores the frozen roster, evidence packets, paired answers and usage
+ledger. The roster excludes the Qwen/BGE, attributed-answer and phase
+pilots. Within each group it takes the lowest SHA-256 values of
+`team-v1-1212|` followed by the domain and question ID joined with
+`/`. The paired answer file's SHA-256 is
+`b93c4c32eb022d5f1e2150453084208b2d2e6f2c638b892edf86564e1927af12`.
+
 ### Source checks for disputed answers
 
 The optional reader checks a concrete answer when at least one of three other

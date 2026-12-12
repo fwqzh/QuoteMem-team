@@ -17,6 +17,8 @@ from examples.groupmem_best_full import linked_input
 from examples.groupmem_calendar_safe_guard import calendar_request, review_disputed_fact
 from examples.groupmem_claim_review import ReviewSources
 from examples.groupmem_guarded_reader import needs_review
+from examples.groupmem_team_evidence import compact_prefix, source_bank
+from quotemem_team.team_evidence import interleave, reader_prompt
 from examples.groupmem_local_evidence_answer_trial import EXTRA_TOKENS, extend
 from examples.groupmem_topic_time import TopicTime
 from examples.groupmem_topic_time_trial import best_sources, unique
@@ -40,7 +42,8 @@ def import_from(path):
 class OriginalSupplement:
     """Rerank a question's unused source IDs inside its authorized archive."""
 
-    def __init__(self, archive, score):
+    def __init__(self, archive, score, *, team_sources=False):
+        self.team_sources = team_sources
         self.archive = archive
         self.route = TopicTime(archive)
         self.visible = ReviewSources(archive)
@@ -56,16 +59,23 @@ class OriginalSupplement:
         topic = best_sources(scope, self.positions, query_scores, BANK_SIZE)
         nearest = [self.nodes[i] for i in np.argsort(-query_scores, kind="stable")
                    if self.nodes[i] not in seen][:BANK_SIZE]
-        bank = unique(topic, nearest, count=BANK_SIZE)
+        if self.team_sources:
+            prefix = compact_prefix(prefix, self.visible)
+            bank = source_bank(topic, nearest, scope, self.archive.transcript, question, BANK_SIZE)
+        else:
+            bank = unique(topic, nearest, count=BANK_SIZE)
         originals = [self.archive.transcript.by_node[node].render() for node in bank]
         scores = self.score(question, originals)
+        if self.team_sources:
+            return extend(prefix, interleave(bank, scores)[:PACKING_CANDIDATES], self.archive, measure)
         order = sorted(zip(scores, bank, strict=True), key=lambda item: -item[0])
         ranked = unique([node for lane in zip_longest(bank, (node for _, node in order)) for node in lane],
                         count=PACKING_CANDIDATES)
         return extend(prefix, ranked, self.archive, measure)
 
 
-def build(assets, output, ledger, *, disagreement_archives=(), budget=BUDGET, project_cap=PROJECT_CAP):
+def build(assets, output, ledger, *, disagreement_archives=(), budget=BUDGET, project_cap=PROJECT_CAP,
+          team_evidence=None):
     frozen = assets / "groupmem-main-52e2c3d-full-20261208"
     with import_from(frozen):
         from prepare import load
@@ -120,6 +130,8 @@ def build(assets, output, ledger, *, disagreement_archives=(), budget=BUDGET, pr
     engine.CAP, engine.TOTAL = budget, project_cap
     write = engine.write
     paths = [Path(__file__), local_protocol, dense_protocol, *expected]
+    if team_evidence:
+        paths.extend([Path("examples/groupmem_team_evidence.py"), Path("quotemem_team/team_evidence.py")])
     paths.extend(Path("examples") / f"groupmem_{name}.py" for name in
                  ("topic_time", "topic_time_trial", "local_evidence_answer_trial", "claim_review"))
 
@@ -154,7 +166,8 @@ def build(assets, output, ledger, *, disagreement_archives=(), budget=BUDGET, pr
                 documents = np.concatenate(shards).astype(np.float32)
                 if documents.shape != (len(nodes), 384):
                     raise ValueError(f"Embedding order does not match {domain}")
-                self.supplements[domain] = OriginalSupplement(archive, reranker.score)
+                self.supplements[domain] = OriginalSupplement(
+                    archive, reranker.score, team_sources=team_evidence in ("sources", "both"))
                 cases = [case for case, (name, _) in self.tasks.items() if name == domain]
                 questions = [adapter.QUERY_PREFIX + self.tasks[case][1]["question"] for case in cases]
                 rows = dense.encode(questions) @ documents.T
@@ -199,8 +212,11 @@ def build(assets, output, ledger, *, disagreement_archives=(), budget=BUDGET, pr
             asker = f"Asking user: {author}\n\n" if author else ""
             prompt = (f"{asker}Question:\n{ask}\n\nRetrieved passages:\n{numbered}\n\n"
                       "Answer the question using the retrieved passages.")
+            system = self.prompts["agent"]
+            if team_evidence in ("roles", "both"):
+                system = reader_prompt(system, ask)
             for stage, thinking in (("answer", True), ("answer_retry", False)):
-                response, end = call(case, stage, self.prompts["agent"], prompt, thinking, 8192)
+                response, end = call(case, stage, system, prompt, thinking, 8192)
                 _, answer = self.parser["split_reasoning_and_final"](response)
                 if answer and end != "length":
                     break
@@ -239,6 +255,8 @@ def build(assets, output, ledger, *, disagreement_archives=(), budget=BUDGET, pr
 
     def write_protocol(path, value, *, fixed=False):
         if path.name == "protocol.json":
+            if team_evidence:
+                value["team_evidence"] = team_evidence
             value.update(
                 policy="selective original reads plus topic-dense search and MiniLM on unseen originals",
                 supplemental_input="question, fresh opened IDs, visible original IDs, and scoped source index",
@@ -262,6 +280,8 @@ def build(assets, output, ledger, *, disagreement_archives=(), budget=BUDGET, pr
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--assets", type=Path, required=True)
+    cli.add_argument("--team-evidence", choices=("roles", "sources", "both"),
+                     help="Opt into scoped reader guidance, cross-topic sourcing with deduplication, or both.")
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--disagreement-archives", type=Path, nargs=3, metavar=("RUN1", "RUN2", "RUN3"),
                      help="Enable the guarded reader using three completed, scope-matched answer archives.")
@@ -282,7 +302,7 @@ def main():
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
         replay = build(args.assets.resolve(), output, args.budget_ledger.resolve(),
                        disagreement_archives=args.disagreement_archives or (),
-                       budget=args.run_cap, project_cap=args.project_cap)
+                       budget=args.run_cap, project_cap=args.project_cap, team_evidence=args.team_evidence)
         if args.audit:
             replay.audit()
         elif args.preflight:
@@ -293,6 +313,8 @@ def main():
                 packet = replay.supplements[domain].packet(
                     record["question"], prefix, [], replay.query_scores[case], replay.measure
                 )
+                if replay.supplements[domain].team_sources:
+                    prefix = compact_prefix(prefix, replay.supplements[domain].visible)
                 assert packet["context"][:len(prefix)] == prefix and 0 < packet["extra_tokens"] <= EXTRA_TOKENS
                 print(f"Verified {len(packet['new_nodes'])} new original messages for {domain}.", flush=True)
         else:

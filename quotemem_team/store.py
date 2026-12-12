@@ -1,14 +1,16 @@
 """Transactional workspace storage and deterministic context selection."""
 
 import json
+import logging
 import re
 import secrets
 import sqlite3
 import time
 from hashlib import sha256
+from itertools import chain, islice
 from uuid import uuid4
 
-from . import delivery, evidence_paths, journal, memory_index, rooms, semantic, sharing
+from . import delivery, evidence_paths, journal, memory_index, rooms, semantic, sharing, team_evidence
 from .migrations import migrate
 from .search import rank, rank_score, selected_cutoff, terms
 from .visibility import BLOCKED_TASKS, permits_derivation, readable_support_sql, role_scope, room_audience, scoped, visible_sql
@@ -720,6 +722,34 @@ class Store:
         )
 
     @staticmethod
+    def _ranked_room_rows(db, arguments, positions):
+        # The projection is a hint only. Recheck the current revision, its entire
+        # lineage and the caller's audience in this same snapshot before use.
+        start, size = 0, 32
+        while start < len(positions):
+            page = positions[start:start + size]
+            ids = [entry[2] for entry in page]
+            rows = Store.context_rows(db, {**arguments, "page": encode(ids)},
+                                      "candidates(id) AS (SELECT value FROM json_each(:page))")
+            visible = {row["revision_id"]: row for row in rows}
+            for _, _, ref, has_vector in page:
+                if ref in visible:
+                    yield visible[ref], has_vector
+            start += size
+            size = min(1024, size * 2)
+
+    @staticmethod
+    def _indexed_room_order(db, arguments, semantic_query):
+        positions = semantic.ranked_room_ids(db, arguments, semantic_query)
+        stream = Store._ranked_room_rows(db, arguments, positions)
+        head = list(islice(stream, evidence_paths.SEED_LIMIT))
+        # With no visible vector the exhaustive path may need lexical tie
+        # breaks. Do not infer vector availability from the index alone.
+        if not any(has_vector for _, has_vector in head):
+            return None
+        return (row for row, _ in chain(head, stream))
+
+    @staticmethod
     def select(db, actor, query, budget, task_id=None, max_items=None, required_keys=(), shared_only=False,
                *, room=None, stats=None, semantic_query=None):
         query_terms = terms(query)
@@ -750,7 +780,9 @@ class Store:
             stats["candidates"] = db.execute(
                 "WITH " + candidates + " SELECT count(*) FROM candidates", arguments,
             ).fetchone()[0]
-        rows = Store.context_rows(db, arguments, candidates, vector_column, vector_join)
+        # Room filters exclude team-wide required keys.
+        fast = Store._indexed_room_order(db, arguments, semantic_query) if indexed_hybrid else None
+        rows = () if fast is not None else Store.context_rows(db, arguments, candidates, vector_column, vector_join)
         required = {
             key: {"kind": "required_key", "key": key, "state": "unavailable",
                   "revision_id": f"required:{digest(key)}:unavailable"}
@@ -780,11 +812,26 @@ class Store:
         if remaining < 0:
             code = "task_context_exceeds_budget" if task_id else "required_context_exceeds_budget"
             raise Problem(422, code)
-        ordered = (semantic.combined_order(ranked, semantic_rows, semantic_query) if semantic_rows
-                   else [row for _, row in sorted(ranked)])
+        if fast is not None:
+            ordered = fast
+        elif semantic_rows:
+            ordered = iter(semantic.combined_order(ranked, semantic_rows, semantic_query))
+        else:
+            ordered = (row for _, row in sorted(ranked))
+        hybrid = room is not None and (fast is not None or bool(semantic_rows))
+        model = team_evidence.configured_model() if hybrid and max_items != 1 else None
+        head = list(islice(ordered, team_evidence.ROOM_LIMIT if model else evidence_paths.SEED_LIMIT))
+        if model:
+            try:
+                head = team_evidence.rank_visible(model, query, head)
+            except Exception as exc:
+                # Native ONNX backends have distinct exception hierarchies.
+                # Never log the model input, exception text or retrieved records.
+                logging.getLogger(__name__).warning("Room reranking failed (%s), keeping hybrid order",
+                                                    type(exc).__name__)
         supports = {}
-        if room is not None and semantic_rows and max_items != 1:
-            supports = evidence_paths.support_candidates(db, ordered)
+        if hybrid and max_items != 1:
+            supports = evidence_paths.support_candidates(db, head)
         readable = {}
         if supports:
             identifiers = sorted({parent for parents in supports.values() for parent in parents})
@@ -824,10 +871,10 @@ class Store:
                     break
 
         # Retain the best direct hits before including narrower supporting evidence.
-        first_hits = [row for row in ordered[:2] if append(row)]
+        first_hits = [row for row in head[:2] if append(row)]
         for row in first_hits:
             append_supports(row)
-        for row in ordered[2:]:
+        for row in chain(head[2:], ordered):
             if selected == max_items:
                 break
             if append(row):

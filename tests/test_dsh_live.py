@@ -212,6 +212,13 @@ class LiveDshTest(unittest.TestCase):
         explicit = [json.loads(line) for line in dsh("--profile", "headless", "--json", "Check the current state.").splitlines()]
         details = next(result_content({"content": event["result"]}) for event in explicit if event["type"] == "tool_result")
         self.assertEqual(details["states"][0]["current"]["revision_id"], revision)
+        note = bob.post("evidence", {"scope": "room:backend", "source": "native:review", "quote": "reviewed"})
+        model.plan = (("memory_share", {"key": "review", "assertion": "reviewed", **note, "allow_declared": True}),)
+        proposal = [json.loads(line) for line in dsh("--profile", "headless", "--json", "Share review status.").splitlines()]
+        draft = next(result_content({"content": event["result"]}) for event in proposal if event["type"] == "tool_result")
+        self.assertEqual(draft["state"], "proposed")
+        own = bob.post("memories/mine", {})["items"]
+        self.assertEqual(next(row["scope"] for row in own if row["revision_id"] == draft["revision_id"]), "room:backend")
         model.plan = ()
         model.requests.clear()
         query = "gateway 当前决定是什么？"

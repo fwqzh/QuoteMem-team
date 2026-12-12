@@ -6,6 +6,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import batched
 from struct import Struct
 from time import sleep
 
@@ -226,16 +227,49 @@ def index_room(store, workspace, room, embed, *, workers=INDEX_WORKERS):
     return {"eligible": len(current), "indexed": indexed, "added": added}
 
 
-def combined_order(lexical, rows, query):
+def _similarities(vectors, query):
     import numpy as np
 
     normalized = np.frombuffer(query.vector, dtype="<f4")
+    matrix = np.frombuffer(b"".join(vectors), dtype="<f4")
+    return np.einsum("ij,j->i", matrix.reshape(-1, normalized.size), normalized, dtype=np.float64)
+
+
+def _score(query, relevance, similarity):
     lexical_weight = 0.15 if query.space == ASYMMETRIC else 0.25
+    # A removal must not re-score unaffected records.
+    return (1 - lexical_weight) * (similarity + 1) / 2 + lexical_weight * relevance / (relevance + 3)
+
+
+def ranked_room_ids(db, arguments, query):
+    """Score compact index entries. These IDs are untrusted until context_rows checks them."""
+    from .memory_index import MATCHES
+
+    hits = {row[0]: (row[1], row[2]) for row in db.execute(
+        "WITH " + MATCHES + " SELECT c.id,c.relevance,m.key FROM candidates c "
+        "JOIN versions v ON v.id=c.id JOIN memories m ON m.id=v.memory_id", arguments)}
+    vectors = db.execute(
+        "SELECT rv.revision_id,m.key,rv.vector FROM room_memory_vectors rv "
+        "CROSS JOIN versions v ON v.id=rv.revision_id CROSS JOIN memories m ON m.id=v.memory_id "
+        "WHERE rv.workspace=:workspace AND rv.room_id=:semantic_room AND rv.space=:semantic_space", arguments)
+    positions = []
+    for batch in batched(vectors, 512):
+        similarities = _similarities([row[2] for row in batch], query)
+        for row, similarity in zip(batch, similarities, strict=True):
+            ref, key = row[0], row[1]
+            relevance, _ = hits.pop(ref, (0, None))
+            positions.append((-_score(query, relevance, float(similarity)), key, ref, True))
+    positions.extend((-_score(query, relevance, 0.0), key, ref, False)
+                     for ref, (relevance, key) in hits.items())
+    positions.sort()
+    return positions
+
+
+def combined_order(lexical, rows, query):
     candidates = {row["revision_id"]: (-rank[0], 0.0, row) for rank, row in lexical}
     for start in range(0, len(rows), 512):
         batch = rows[start:start + 512]
-        matrix = np.frombuffer(b"".join(row["semantic_vector"] for row in batch), dtype="<f4")
-        scores = np.einsum("ij,j->i", matrix.reshape(len(batch), normalized.size), normalized, dtype=np.float64)
+        scores = _similarities([row["semantic_vector"] for row in batch], query)
         for row, similarity in zip(batch, scores, strict=True):
             ref = row["revision_id"]
             relevance = candidates[ref][0] if ref in candidates else 0
@@ -243,8 +277,6 @@ def combined_order(lexical, rows, query):
 
     def position(value):
         relevance, similarity, row = value
-        # A removal must not re-score unaffected records.
-        score = (1 - lexical_weight) * (similarity + 1) / 2 + lexical_weight * relevance / (relevance + 3)
-        return -score, row["key"], row["revision_id"]
+        return -_score(query, relevance, similarity), row["key"], row["revision_id"]
 
     return [row for _, _, row in sorted(candidates.values(), key=position)]

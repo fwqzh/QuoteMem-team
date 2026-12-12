@@ -19,6 +19,10 @@ DSH_BUNDLE = Path(__file__).with_name("dsh_bundle").resolve()
 
 
 def handler(store, *, classifier=None, embed=None, compat_workspace=None):
+    if embed is not None:
+        from .team_evidence import configured_model
+        configured_model()  # Validate the optional local checkpoint before accepting traffic.
+
     class Handler(BaseHTTPRequestHandler):
         timeout = 15
 

@@ -2,7 +2,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { applyPatch, blockFor, rewriteMessages } from '../quotemem_team/dsh_native/index.js';
+import { applyPatch, blockFor, rewriteMessages, shareProposal } from '../quotemem_team/dsh_native/index.js';
+
+test('write proposals follow the recall Room and preserve explicit scopes', () => {
+  const args = Object.freeze({ key: 'launch', assertion: 'Friday' });
+  assert.deepEqual(shareProposal(args, 'dfx'), { ...args, scope: 'room:dfx' });
+  assert.equal(shareProposal(args).scope, 'room:team');
+  assert.equal(shareProposal({ ...args, scope: 'room:ops' }, 'dfx').scope, 'room:ops');
+  assert.equal(shareProposal({ ...args, scope: 'private' }, 'dfx').scope, 'private');
+  assert.throws(() => shareProposal(args, 'invalid/room'), /Invalid Room/);
+});
 
 test('replace shared data and retain personal QuoteMem and unrelated runtime sections', () => {
   const message = (kind, text) => ({ source: { kind }, content: [{ type: 'text', text }] });

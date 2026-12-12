@@ -102,6 +102,10 @@ function selector(query, room) {
     ...(room ? { room_id: validRoom(room) } : {}) };
 }
 
+export function shareProposal(args, defaultRoom) {
+  return { ...args, scope: args.scope ?? `room:${validRoom(defaultRoom ?? 'team')}` };
+}
+
 function latestText(messages) {
   const user = messages.findLast(message => message.source?.kind === 'user');
   const text = user?.content?.filter(block => block.type === 'text').map(block => block.text).join('\n').trim();
@@ -246,7 +250,7 @@ export async function apply(ctx, config) {
     { key: { ...string, required: true }, scope: string, assertion: string, evidence_id: string,
       source_revision_id: string, evidence_mode: string, kind: string, expected_revision_id: string,
       allow_declared: { type: 'boolean' }, depends_on: { type: 'array', items: string } },
-    (args, signal) => post('memories', { scope: 'room:team', ...args }, signal));
+    (args, signal) => post('memories', shareProposal(args, defaultRoom), signal));
   define('memory_confirm', 'Ask the user to confirm the exact pending revision in the Shared memory panel.',
     { revision_id: { ...string, required: true } },
     args => ({ status: 'needs_human_confirmation', revision_id: args.revision_id }));

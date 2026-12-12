@@ -91,6 +91,51 @@ budgets. Each added revision passes the usual Room, current-head, evidence,
 and dependency checks and is recorded as delivered. Refresh rechecks both
 the results and their supporting material after an authority change.
 
+### Optional local reranking
+
+The service first ranks compact Room index entries. It loads full records
+in pages and rechecks current heads, evidence, membership and dependency
+lineage in the same transaction. A hidden or oversized result does not
+consume a slot. The selector continues into later pages as needed. An
+incomplete index uses the exhaustive selector.
+
+Hybrid retrieval keeps its existing order by default. To try a local
+MiniLM cross-encoder, install the extra with `pip install '.[rerank]'`
+in the service environment. Place the trusted single-score ONNX checkpoint
+beside its matching `tokenizer.json` and set the service variable before
+startup, for example
+
+```sh
+export TEAM_ROOM_RERANK_MODEL=/opt/models/minilm/model_qint8_arm64.onnx
+```
+
+The service validates that it can load the files at startup. A multi-item
+hybrid request scores at most 16 visible keys and assertions on CPU. It
+keeps the leading hybrid hit and alternates reranked hits with the original
+list, deduplicating by revision ID. The same rules apply on a refresh that
+requires reselection. Inference errors leave the hybrid order intact.
+This adds CPU time during selection, including the context write transaction.
+Check local latency and concurrent writes before enabling it on a busy
+server. Unset the variable and restart to disable it. No reindexing is needed.
+
+With reranking disabled, a local run of
+`python -m examples.benchmark_room_index --hybrid --sizes 1000 10000 50000 --repetitions 20`
+measured the following P95 times. This synthetic workload uses precomputed
+vectors, a five-item limit and one matching record. It excludes network
+calls, embedding inference and answer generation.
+
+| Room records | Exhaustive hybrid selection (ms) | Paged hybrid selection (ms) |
+| ---: | ---: | ---: |
+| 1,000 | 13.663 | 5.138 |
+| 10,000 | 192.267 | 79.449 |
+| 50,000 | 1,225.432 | 261.495 |
+
+A separate comparison used 132 mixed English and Chinese records and
+160 selectors with varying byte limits, item limits, partial vector
+coverage and explicit dependencies. The paged selector returned exactly
+the same serialized items in the same order as exhaustive selection
+on all 160 queries with reranking disabled.
+
 The default endpoint can still query an existing compatible index before
 reindexing. Run indexing during a quiet period on upgrades. The service
 uses the new vectors as batches are committed, and memory without a vector
