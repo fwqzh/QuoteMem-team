@@ -7,6 +7,11 @@ quote. When a decision changes or its evidence is withdrawn, the next read
 reflects that change. QuoteMem supplies evidence binding and the bundled
 HeavenBase runtime stores Room state.
 
+**[一句话建队和加入 · Host and connect](docs/onboarding.md)**
+在 Mac 上对能执行终端命令的 DSH 说「按 https://github.com/fwqzh/QuoteMem-team/blob/main/docs/onboarding.md
+在本机局域网创建 Backend 团队，生成一条 3 人使用、24 小时有效的邀请指令」。把返回的
+`prompt` 私发给同事。每人使用单独的 DSH 环境和设备凭据。只在一台电脑试用时请明确说「仅本机」。
+
 **[执行前检查团队决定 · Decision guard](docs/team-handoff.md#执行前检查团队决定)**
 can catch a proposed implementation that conflicts with a confirmed Room
 decision. Set `TEAM_DECISION_GUARD=1` in an isolated native DSH profile with

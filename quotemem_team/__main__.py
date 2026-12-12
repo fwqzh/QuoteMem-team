@@ -47,7 +47,16 @@ def handler(store, *, classifier=None, embed=None, compat_workspace=None, decisi
             self.wfile.write(payload)
 
         def do_GET(self):
-            if urlsplit(self.path).path == "/health":
+            path = urlsplit(self.path).path
+            if path.startswith("/join/"):
+                from .invitations import preview
+                try:
+                    with store.transaction() as db:
+                        result = preview(db, path)
+                    self.reply(200, result)
+                except Problem as error:
+                    self.reply(error.status, {"error": error.code})
+            elif path == "/health":
                 self.reply(200, {"status": "ok"})
             else:
                 self.reply(404, {"error": "not_found"})
@@ -77,6 +86,12 @@ def handler(store, *, classifier=None, embed=None, compat_workspace=None, decisi
                     raise Problem(400, "invalid_json") from None
                 route = parts[3:]
                 authorization = self.headers.get("Authorization")
+                if route == ["invitations", "accept"]:
+                    from .invitations import accept
+                    with store.transaction(write=True) as db:
+                        result = accept(db, parts[2], body)
+                    self.reply(200, result)
+                    return
                 discovery = (decision_room is not None and parts[2] == compat_workspace
                              and body.get("room_id") == decision_room)
                 if route == ["handoffs", "interpret"]:
@@ -286,6 +301,8 @@ def main():
     cli = argparse.ArgumentParser(prog="python -m quotemem_team")
     cli.add_argument("--data-dir", type=Path, help="Private QuoteMem / HeavenBase workspace")
     commands = cli.add_subparsers(dest="command", required=True)
+    from . import onboarding
+    onboarding.register(commands)
     member = commands.add_parser("member", help="Issue or rotate a local member credential")
     member.add_argument("workspace")
     member.add_argument("principal")
@@ -391,6 +408,14 @@ def main():
     serve.add_argument("--decision-room", metavar="ROOM",
                        help="Allow explicit semantic discovery over imports in this compatibility Room")
     args = cli.parse_args()
+    if args.command in onboarding.COMMANDS:
+        try:
+            print(json.dumps(onboarding.run(args), ensure_ascii=False, indent=2))
+        except Problem as error:
+            cli.exit(1, error.code + "\n")
+        except (OSError, ValueError, RuntimeError) as error:
+            cli.exit(1, str(error) + "\n")
+        return
     if args.command == "dsh-bundle":
         print(DSH_BUNDLE.with_name("dsh_native") if args.native else DSH_BUNDLE)
         return

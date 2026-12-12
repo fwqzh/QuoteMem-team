@@ -13,7 +13,7 @@ from .semantic import MIGRATION as SEMANTIC_MIGRATION
 from .sharing import MIGRATION as SHARING_MIGRATION
 
 
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 APPLICATION_ID = 0x51544D31  # QTM1
 
 MIGRATIONS = {
@@ -86,6 +86,19 @@ CREATE TABLE IF NOT EXISTS handoff_change_scans(
     through_seq INTEGER NOT NULL DEFAULT 0, worker TEXT, lease_until REAL,
     PRIMARY KEY(workspace,room_id,principal),
     FOREIGN KEY(workspace,room_id) REFERENCES rooms(workspace,id)
+);
+""",
+    24: """
+CREATE TABLE IF NOT EXISTS team_invites(
+    id TEXT PRIMARY KEY, workspace TEXT NOT NULL, room_id TEXT NOT NULL,
+    secret_hash TEXT NOT NULL, issuer TEXT NOT NULL,
+    expires_at INTEGER, capacity INTEGER, revoked INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY(workspace,room_id) REFERENCES rooms(workspace,id)
+);
+CREATE TABLE IF NOT EXISTS team_enrollments(
+    invite_id TEXT NOT NULL REFERENCES team_invites(id), principal TEXT NOT NULL,
+    device_hash TEXT NOT NULL UNIQUE, joined_at INTEGER NOT NULL,
+    PRIMARY KEY(invite_id,principal)
 );
 """,
 }

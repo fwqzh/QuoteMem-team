@@ -1,0 +1,18 @@
+#!/bin/sh
+# Client only. The macOS desktop distribution includes a Node runtime and DSH CLI.
+set -eu
+base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+app="/Applications/DeepSeek Harness.app/Contents"
+if ! command -v dsh >/dev/null 2>&1 && [ -x "$app/Resources/runtime/cli/bin/dsh" ]; then
+  PATH="$app/Resources/runtime/cli/bin:$PATH"
+  export PATH
+fi
+if ! command -v dsh >/dev/null 2>&1; then
+  echo 'Install DeepSeek Harness or make dsh available on PATH.' >&2
+  exit 1
+fi
+if [ -f "$base/quotemem_team/connect.mjs" ]; then base="$base/quotemem_team"; fi
+if [ -x "$app/MacOS/DeepSeek Harness" ]; then
+  ELECTRON_RUN_AS_NODE=1 exec "$app/MacOS/DeepSeek Harness" "$base/connect.mjs" "$@"
+fi
+exec node "$base/connect.mjs" "$@"

@@ -1,9 +1,11 @@
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { autoLessons, optedOut, sensitive } from './lessons.js';
 import { installCards } from './cards.js';
 import { beforeWork, naturalSignal } from './guard.js';
+import { lanTransport } from './transport.js';
 
 export const name = 'quotemem-team-native';
 export const inject = ['tools', 'llm', 'sessionProjections'];
@@ -60,6 +62,7 @@ async function hostModule(name) {
 
 export function teamClient(config, fetchImpl = fetch) {
   const { TEAM_URL: address, TEAM_WORKSPACE: workspace, TEAM_TOKEN: token } = config;
+  if (config.TEAM_LAN_CERT) fetchImpl = lanTransport(address, config.TEAM_LAN_CERT);
   let endpoint;
   if (address) endpoint = new URL(address);
   if (endpoint && ((endpoint.protocol !== 'https:' &&
@@ -185,6 +188,11 @@ export function rewriteMessages(input, current, createUserMessage) {
 }
 
 export async function apply(ctx, config) {
+  // A managed profile keeps the device key out of DSH config dumps and child environments.
+  if (process.env.QUOTEMEM_TEAM_PROFILE === '1' && process.env.DSH_HOME) {
+    const file = join(process.env.DSH_HOME, 'quotemem-connection.json');
+    config = { ...config, ...JSON.parse(readFileSync(file, 'utf8')) };
+  }
   const post = teamClient(config);
   const defaultRoom = config.TEAM_ROOM_ID ? validRoom(config.TEAM_ROOM_ID) : undefined;
   const [{ defineTool }, { createUserMessage, isAgentLoopRequest, markAgentLoopRequest }] = await Promise.all([

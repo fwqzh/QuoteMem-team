@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quotemem-team"
-version = "0.7.0"
+version = "0.8.0"
 description = "Evidence-backed shared workspaces and context for agents"
 readme = "README.md"
 license = "MIT"
@@ -24,6 +24,7 @@ include = ["quotemem_team*"]
 
 [tool.setuptools.package-data]
 quotemem_team = [
+    "connect.mjs",
     "dsh_bundle/*.json", "dsh_bundle/*.yml", "dsh_bundle/*.svg", "dsh_bundle/locale/*.json",
     "dsh_native/*.js", "dsh_native/*.json", "dsh_native/*.yml", "dsh_native/*.svg", "dsh_native/locale/*.json",
 ]

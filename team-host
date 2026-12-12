@@ -1,0 +1,20 @@
+#!/bin/sh
+# Local host with a dedicated, versioned virtual environment.
+set -eu
+umask 077
+base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+envdir="$HOME/.quotemem-team/runtime/0.8.0"
+if [ ! -x "$envdir/bin/quotemem-team" ]; then
+  package="$base"
+  if [ -f "$base/quotemem_team-0.8.0-py3-none-any.whl" ]; then
+    package="$base/quotemem_team-0.8.0-py3-none-any.whl"
+  fi
+  if command -v uv >/dev/null 2>&1; then
+    if [ ! -x "$envdir/bin/python" ]; then uv venv --quiet --python 3.12 "$envdir" >&2; fi
+    uv pip install --quiet --python "$envdir/bin/python" "$package" >&2
+  else
+    if [ ! -x "$envdir/bin/python" ]; then python3.12 -m venv "$envdir" >&2; fi
+    "$envdir/bin/python" -m pip install --quiet "$package" >&2
+  fi
+fi
+exec "$envdir/bin/quotemem-team" "$@"
