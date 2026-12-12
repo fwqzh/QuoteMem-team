@@ -2,6 +2,7 @@
 const privacy = /密码|密钥|私聊|保密|敏感|不要分享|不共享|隐私|凭证|令牌|机密|password|passwd|secret|credential|bearer|api[ _-]?key|token|private|confidential|sk-|:\/\/|@|\\|\/Users\/|\/home\/|~\/|\.env\b|[a-z0-9_+/=-]{32,}|\d{9}|\b(?:\d{1,3}\.){3}\d{1,3}\b/i;
 const optOut = /(?:不要|别|禁止|不许|不要自动|不)(?:记录|保存|记住|共享|上传|分享|写入|同步|外传)|仅本地|仅自己|do not (?:share|record|save|remember|store)|don['’]t (?:share|record|save|remember|store)|no sharing|local only/i;
 export const sensitive = text => privacy.test(text.normalize('NFKC')) || optOut.test(text.normalize('NFKC'));
+export const optedOut = text => optOut.test(text.normalize('NFKC'));
 const review = /决定|决策|拍板|负责|上线|发布|生产|权限|认证|安全|删除数据|迁移|争议|冲突|待确认|\b(?:decid\w*|decision|owner|deploy\w*|release|production|security|auth\w*|permission\w*|migrat\w*|conflict\w*)\b/i;
 
 const guidance = 'If you just fixed a reproducible development bug, end the final answer with exactly three short plain lines in the user language: ' +
@@ -16,6 +17,19 @@ function report(reply) {
   if (!labels.every((label, i) => label.test(lines[i]) && lines[i].length <= 196)) return;
   const record = lines.join('\n');
   if (!/[<>{}\x60$|;\p{Cf}]|[\x00-\x09\x0b-\x1f]/u.test(record.normalize('NFKC'))) return record;
+}
+
+// Only retain recognized single-line fields. Drop an entire suspect field,
+// without trying to guess which substring might contain the secret.
+export function safeFields(reply) {
+  if (!reply || reply.length > 12000 || optedOut(reply)) return [];
+  const lines = reply.trim().split(/\r?\n/).slice(-3);
+  return [/^(?:问题|Issue)[:：]/i, /^(?:修复|Fix)[:：]/i, /^(?:验证|Verification)[:：]/i].map(label => {
+    const hits = lines.filter(line => label.test(line));
+    if (hits.length !== 1 || sensitive(hits[0]) || /[<>{}\x60$|;\p{Cf}\p{Cc}]/u.test(hits[0])) return '';
+    const field = hits[0].replace(label, '').trim();
+    return field.length <= 180 ? field : '';
+  });
 }
 
 function classify(call) {
@@ -36,7 +50,7 @@ function passed(message) {
     /\b[1-9]\d* passed\b|Ran [1-9]\d* tests? in [\s\S]*\nOK\b|(?:#|ℹ) pass [1-9]\d*|^ok\s+\S+|test result: ok\. [1-9]\d* passed/im.test(log);
 }
 
-export function autoLessons(ctx, room, post) {
+export function autoLessons(ctx, room, post, cards) {
   const turns = new WeakMap();
   const pending = new WeakMap();
   const status = new WeakMap();
@@ -50,11 +64,12 @@ export function autoLessons(ctx, room, post) {
     if (!state) return;
     try {
       if (type === 'user/message' && data.source?.kind === 'user') {
-        if (state.user || data.content.length !== 1 || data.content[0].type !== 'text' || sensitive(data.content[0].text)) {
+        if (state.user || data.content.length !== 1 || data.content[0].type !== 'text' || optedOut(data.content[0].text)) {
           turns.delete(session);
           return;
         }
         state.user = true;
+        state.private = sensitive(data.content[0].text);
         state.review = review.test(data.content[0].text.normalize('NFKC'));
       }
       if (data.turn !== state.id) return;
@@ -77,12 +92,31 @@ export function autoLessons(ctx, room, post) {
         if (!state.calls.size) state.parallel = false;
       } else if (type === 'turn/end') {
         turns.delete(session);
-        if (data.reason.kind !== 'completed' || !state.user || !state.edited || state.calls.size) return;
+        if (data.reason.kind !== 'completed' || !state.user || state.calls.size) return;
+        if (state.private || (state.edited && state.reply && sensitive(state.reply))) {
+          status.set(session, { state: 'sensitive' });
+          // DSH forbids synchronous log appends inside a session event.
+          const fields = state.private ? [] : safeFields(state.reply);
+          queueMicrotask(() => cards?.local(session, 'sensitive', fields));
+          return;
+        }
+        if (!state.edited) return;
         const record = report(state.reply);
-        if (!record) return;
+        if (!record) {
+          if (state.reply && /修复|解决了|根因|修正|修好了|\b(?:fixed|resolved|root cause)\b/i.test(state.reply)) {
+            status.set(session, { state: 'uncertain' });
+            const fields = safeFields(state.reply);
+            queueMicrotask(() => cards?.local(session, 'uncertain', fields));
+          }
+          return;
+        }
         const body = { room_id: room, record, runner: state.runner, needs_review: state.review };
         const job = post('lessons/capture', body, undefined, { timeout: 1800 })
-          .then(result => status.set(session, result), () => status.set(session, { state: 'unavailable' }));
+          .catch(() => ({ state: 'unavailable' }))
+          .then(result => {
+            status.set(session, result);
+            cards?.captured(session, result);
+          });
         pending.set(session, job);
       }
     } catch {
@@ -93,7 +127,7 @@ export function autoLessons(ctx, room, post) {
   return {
     hint(session) {
       const turn = turns.get(session);
-      return turn?.edited && turn.user ? '\n\n' + guidance : '';
+      return turn?.edited && turn.user && !turn.private ? '\n\n' + guidance : '';
     },
     status: session => status.get(session) ?? { state: 'idle' },
   };

@@ -11,7 +11,10 @@ HeavenBase runtime stores Room state.
 teammates reuse fixes from completed development turns. With an explicit Room
 and `TEAM_AUTO_LESSONS=1`, the native plugin checks edit and test events before
 sharing a short summary. Conflicting fixes and uncertain results stay in the
-author's review queue. Try the offline service demo with
+author's review queue. The DSH input dock shows a non-blocking card for
+comparison, approval, local saving or dismissal. Suspected sensitive text
+is excluded from automatic capture. [Card behavior and privacy](docs/team-handoff.md#在输入框上方核对记忆).
+Try the offline service demo with
 `python -m quotemem_team.handoff_demo --lessons --interactive`.
 
 **[团队交接 · Team handoff](docs/team-handoff.md)** finds explicit decisions

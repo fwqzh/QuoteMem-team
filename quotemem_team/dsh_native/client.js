@@ -5,6 +5,18 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const namespace = 'quotemem-team-native';
     const en = {
+      decision: 'Review a team decision', shared: 'Fix shared', offline: 'Could not verify the save. Check Shared memory.',
+      sensitive: 'Possible sensitive information', uncertain: 'Keep a note about this fix?',
+      safeNote: 'Capture skipped. Suspect fields were removed. Check the remaining text before sending.',
+      incomplete: 'No complete summary. Add a reusable fix or skip it.', later: 'Later', openCard: 'Review',
+      redacted: 'Prepare safe text', private: 'Save on this device', edit: 'Edit', checkText: 'Preview',
+      submit: 'Send private draft', cancel: 'Cancel', skip: 'Close', queue: 'Memory suggestions',
+      currentFix: 'Current', draftFix: 'Suggested', myDevice: 'Saved under DSH_HOME',
+      stillPending: 'Local copy saved. The private draft still needs dismissal.', template: 'Issue: \nFix: \nVerification: ',
+      invalid: 'Check the three lines, keep the original issue and remove sensitive details.',
+      stale: 'No actionable draft. Check Shared memory.', removed: 'Withdrawn', skipped: 'Dismissed',
+      sent: 'Private draft submitted for your review.', pendingNote: 'Only you can see this draft.',
+      location: 'Local notes are plain text on the DSH host.', edited: 'Share edited fix',
       changes: 'Trace changes', changeNote: 'Sends up to 5 messages and up to 5 earlier messages per candidate to the model. Charges may apply.',
       before: 'Earlier statement', after: 'Later statement', proposedChange: 'Proposal', objected: 'Objection',
       adopted: 'Potential replacement', noApproval: 'For review only. This cannot update the current decision.',
@@ -38,6 +50,17 @@ window.__ModuleLoader__.load({
       invalid_quotemem_url: 'The configured QuoteMem address is invalid.',
     };
     const zh = {
+      decision: '有一条团队决策待确认', shared: '已自动共享修复经验', offline: '没能确认写入结果，请查看共享记忆。',
+      sensitive: '可能包含敏感信息', uncertain: '要保留这次修复经验吗？',
+      safeNote: '已跳过自动记录，疑似敏感字段已清空。提交前请核对其余内容。',
+      incomplete: '没有提取到完整摘要。可以补充可复用的修法，或直接忽略。', later: '稍后', openCard: '核对内容',
+      redacted: '填写脱敏摘要', private: '仅存本机', edit: '编辑', checkText: '预览',
+      submit: '提交个人草稿', cancel: '取消', skip: '关闭', queue: '记忆提醒',
+      currentFix: '当前版本', draftFix: '待确认版本', myDevice: '已保存到 DSH_HOME 下的',
+      stillPending: '已保存本机副本，个人草稿仍待忽略。', template: '问题：\n修复：\n验证：',
+      invalid: '请核对三行格式，保留原问题，移除敏感信息。', stale: '没有可操作的草稿，请核对共享记忆。',
+      removed: '已撤回', skipped: '已忽略', sent: '已提交个人草稿，确认后才会共享。', pendingNote: '这条草稿只有你可见。',
+      location: '本机笔记以明文保存在运行 DSH 的设备上。', edited: '确认共享修改版',
       changes: '追踪变更', changeNote: '每次最多发送 5 条候选消息及各自最多 5 条历史原话给模型，可能产生费用。',
       before: '先前说法', after: '后续说法', proposedChange: '变更提议', objected: '有人反对',
       adopted: '待核实的定案', noApproval: '仅供核对，不能用这条记录更新当前决定。',
@@ -87,8 +110,109 @@ window.__ModuleLoader__.load({
           return JSON.parse(result.text);
         }
 
-        function Panel({ useSession }) {
-          const sessionId = useSession(view => view.sessionId ?? view.id);
+        const cardStyle = { color: 'var(--dsw-alias-text-l1, inherit)', fontSize: '13px', lineHeight: 1.55,
+          border: '1px solid #8896a74a', borderRadius: 12, padding: '10px 14px', marginBlock: 6,
+          maxHeight: 'min(44vh, 26rem)', overflow: 'auto', overflowWrap: 'anywhere' };
+        const flex = { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 };
+        const noteStyle = { whiteSpace: 'pre-wrap', margin: '6px 0', padding: '7px 10px',
+          background: '#8495ad12', borderRadius: 6 };
+        function Suggestion({ card, sessionId, later, done, pin }) {
+          const [draft, setDraft] = React.useState(null);
+          const [editing, setEditing] = React.useState(false);
+          const [record, setRecord] = React.useState('');
+          const [busy, setBusy] = React.useState(false);
+          const [error, setError] = React.useState('');
+          const local = ['sensitive', 'uncertain'].includes(card.kind);
+          const notice = ['shared', 'offline'].includes(card.kind);
+          const edited = draft && record !== draft.record;
+          const perform = async (action, value) => {
+            if (busy) return;
+            setBusy(true);
+            setError('');
+            try {
+              const result = await operation(sessionId, '/team-card ' + JSON.stringify({ id: card.id, action, record: value }));
+              if (action === 'preview') {
+                if (local) {
+                  result.record = t('template').split('\n').map((line, i) => line + (result.fields?.[i] || '')).join('\n');
+                  setEditing(true);
+                }
+                setDraft(result);
+                setRecord(result.record);
+                return;
+              }
+              if (result.pending) { setError(t('stillPending')); return; }
+              done(action === 'private' ? t('myDevice') + ' ' + result.path : action === 'hide' ? '' :
+                t(({ withdraw: 'removed', dismiss: 'skipped', submit: 'sent',
+                  confirm: card.kind === 'decision' ? 'approved' : 'sharedFix' })[action]));
+            } catch (cause) {
+              setError(t(['invalid', 'stale'].includes(cause.message) ? cause.message : 'unavailable'));
+            } finally { setBusy(false); }
+          };
+          function button(label, handler, primary = false) {
+            return h('button', { type: 'button', disabled: busy, onClick: handler,
+              style: { cursor: busy ? 'wait' : 'pointer', color: primary ? 'white' : 'inherit', fontSize: 12,
+                borderRadius: 7, padding: '4px 10px', background: primary ? '#245ed0' : 'transparent',
+                border: primary ? '1px solid #245ed0' : '1px solid #8896a752' } }, t(label));
+          }
+          const open = () => { pin(card.id); return perform('preview'); };
+          return h('section', { style: cardStyle, 'aria-label': t('queue'), 'data-quotemem-card': card.kind },
+            h('div', { style: flex, role: 'status' },
+              h('span', { style: { width: 8, height: 8, borderRadius: '50%', background:
+                card.kind === 'shared' ? '#14956f' : (card.kind === 'sensitive' || card.kind === 'conflict') ? '#d97706' : '#3975e4' } }),
+              h('strong', null, t(card.kind)), h('small', { style: { opacity: .72 } }, 'QuoteMem · ', card.room),
+              notice && card.kind === 'shared' && button('withdraw', () => perform('withdraw')),
+              notice && button('skip', () => perform('hide'))),
+            !notice && h('div', { style: { margin: '4px 0 8px', opacity: .8 } },
+              t(local ? card.kind === 'sensitive' ? 'safeNote' : 'incomplete' : 'pendingNote')),
+            draft?.previous && h('div', null, h('small', null, t('currentFix')), h('p', { style: noteStyle }, draft.previous)),
+            draft && !editing && h('div', null, draft.previous && h('small', null, t('draftFix')),
+              h('p', { style: noteStyle }, record)),
+            editing && h('textarea', { rows: 4, value: record, maxLength: 600, disabled: busy,
+              'aria-label': t('edit'), style: { ...noteStyle, width: '100%', boxSizing: 'border-box', color: 'inherit' },
+              onKeyDown: e => e.stopPropagation(), onChange: e => setRecord(e.target.value) }),
+            draft?.review_only && h('p', null, t('readOnlyFix')),
+            draft && h('small', null, t('location')),
+            !notice && h('div', { style: { ...flex, marginTop: 6 } },
+              !draft && button(card.kind === 'sensitive' ? 'redacted' : local ? 'edit' : 'openCard', open, true),
+              editing && button('checkText', () => setEditing(false), true),
+              draft && !editing && !draft.review_only && (local ?
+                button('submit', () => perform('submit', record), true) :
+                button(edited ? 'edited' : 'approveDraft', () => perform('confirm', edited ? record : undefined), true)),
+              draft && !editing && card.kind !== 'decision' && button('edit', () => setEditing(true)),
+              draft && !editing && button('private', () => perform('private', record)),
+              editing && button('cancel', () => { setEditing(false); setRecord(draft.record); if (local) setDraft(null); }),
+              !editing && button('dismissDraft', () => perform(local ? 'hide' : 'dismiss')),
+              !editing && !edited && button('later', later)),
+            error && h('p', { role: 'alert' }, error, ' ', button('skip', () => perform('hide'))));
+        }
+
+        function CardStack({ items, sessionId }) {
+          const [snoozed, snooze] = React.useState([]);
+          const [message, setMessage] = React.useState('');
+          const [pinned, pin] = React.useState('');
+          const current = items.find(item => item.id === pinned) || items.find(item => !snoozed.includes(item.id));
+          return h('div', null,
+            message && h('div', { role: 'status', style: { ...flex, overflowWrap: 'anywhere', fontSize: 12 } }, message,
+              h('button', { type: 'button', onClick: () => setMessage('') }, t('skip'))),
+            current && h(Suggestion, { key: current.id, card: current, sessionId, pin,
+              done: text => { pin(''); setMessage(text); },
+              later: () => { pin(''); snooze([...snoozed, current.id]); } }),
+            !current && items.length > 0 && h('button', { type: 'button', onClick: () => snooze([]) },
+              t('queue'), ' · ', items.length));
+        }
+        function Notifications({ sessionId, useProjection }) {
+          const items = useProjection('quoteMemCards');
+          if (!sessionId || !items) return null;
+          return h(CardStack, { key: sessionId, items, sessionId });
+        }
+
+        ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+          name: 'conversation.input.dock', id: 'quotemem-team-notifications', order: 20,
+        }, Notifications));
+
+        function Panel({ useSession, sessionId: activeId }) {
+          const selectedId = useSession(view => view.sessionId ?? view.id);
+          const sessionId = activeId ?? selectedId;
           const [items, setItems] = React.useState(null);
           const [receipts, setReceipts] = React.useState({});
           const [error, setError] = React.useState('');

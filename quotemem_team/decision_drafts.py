@@ -198,8 +198,10 @@ def pending(store, db, actor, body):
     room = _room(db, actor, body)
     if store.requires_intake(db, actor, "room:" + room):
         return {"room_id": room, "items": []}
+    target = text(body["draft_id"], 32) if "draft_id" in body else None
     drafts = db.execute("SELECT * FROM handoff_drafts WHERE workspace=? AND room_id=? AND principal=? "
-                        "AND state='pending' ORDER BY rowid DESC LIMIT 10", _owner(actor, room)).fetchall()
+                        "AND state='pending' AND (? IS NULL OR id=?) ORDER BY rowid DESC LIMIT 10",
+                        (*_owner(actor, room), target, target)).fetchall()
     sources = _sources(store, db, actor, room, drafts)
     items = []
     for draft in drafts:
@@ -221,7 +223,8 @@ def pending(store, db, actor, body):
 
 def decide(store, db, actor, body, draft_id, action):
     room = _room(db, actor, body)
-    if set(body) != {"room_id"}:
+    edited = action == "confirm" and "lesson_record" in body
+    if set(body) != ({"room_id", "lesson_record"} if edited else {"room_id"}):
         raise Problem(422, "invalid_draft_review")
     row = db.execute("SELECT * FROM handoff_drafts WHERE workspace=? AND room_id=? AND principal=? AND id=?",
                      (*_owner(actor, room), draft_id)).fetchone()
@@ -231,6 +234,8 @@ def decide(store, db, actor, body, draft_id, action):
     if row["state"] not in ("pending", state):
         raise Problem(409, "draft_already_decided")
     revision = row["revision_id"]
+    if edited and row["state"] != "pending":
+        raise Problem(409, "draft_already_decided")
     if row["state"] == "pending":
         if action == "confirm":
             scope = "room:" + room
@@ -244,11 +249,16 @@ def decide(store, db, actor, body, draft_id, action):
             # Keep the literal original as evidence. The structured assertion
             # is a member-reviewed interpretation, never a fabricated quote.
             if draft.get("discovery_kind") == "lesson":
-                from .auto_lessons import publish
+                from .auto_lessons import candidate, publish
 
-                revision = publish(store, db, actor, room, draft["key"], draft["record"],
-                                   draft["expected_revision_id"], "dsh-reviewed")
+                record = body.get("lesson_record", draft["record"])
+                if candidate(record)[0] != draft["key"]:
+                    raise Problem(422, "lesson_issue_changed")
+                revision = publish(store, db, actor, room, draft["key"], record,
+                                   draft["expected_revision_id"], "member-edited" if edited else "dsh-reviewed")
             else:
+                if edited:
+                    raise Problem(422, "invalid_draft_review")
                 if refs:
                     evidence = sources[refs[0]]["evidence_id"]
                 else:

@@ -1,10 +1,11 @@
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { autoLessons, sensitive } from './lessons.js';
+import { autoLessons, optedOut, sensitive } from './lessons.js';
+import { installCards } from './cards.js';
 
 export const name = 'quotemem-team-native';
-export const inject = ['tools', 'llm'];
+export const inject = ['tools', 'llm', 'sessionProjections'];
 const section = 'quotemem-team:shared-memory';
 const marker = '[QuoteMem-team shared memory]';
 const stateMarker = '[QuoteMem-team current state]';
@@ -188,7 +189,9 @@ export async function apply(ctx, config) {
   const lastDraft = new WeakMap();
   const requests = new WeakMap();
   const amended = new WeakSet();
-  const lessons = defaultRoom && config.TEAM_AUTO_LESSONS === '1' ? autoLessons(ctx, defaultRoom, post) : null;
+  const cards = defaultRoom && (config.TEAM_AUTO_LESSONS === '1' || config.TEAM_HANDOFF_CAPTURE === '1')
+    ? await installCards(ctx, config, post, hostModule) : null;
+  const lessons = cards && config.TEAM_AUTO_LESSONS === '1' ? autoLessons(ctx, defaultRoom, post, cards) : null;
 
   async function update(agent, query, signal) {
     if (!agent || !query) return;
@@ -223,12 +226,23 @@ export async function apply(ctx, config) {
     const decision = await next();
     if (decision.kind !== 'enter') return decision;
     const messages = rewriteMessages(decision.messages, '', createUserMessage);
-    const query = latestText(messages) || sessions.get(payload.agent)?.query;
+    // Inspect the full user turn before truncating it for search. Clear the
+    // previous Room block for private turns, including follow-up tool steps.
+    const user = messages.findLast(message => message.source?.kind === 'user');
+    const skip = cards && user?.content?.some(block => block.type === 'text' && sensitive(block.text));
+    if (skip && payload.agent) {
+      sessions.set(payload.agent, { blocked: true });
+      if (!lessons && !user.content.some(b => b.type === 'text' && optedOut(b.text))) {
+        cards.notify(payload.agent.session, 'sensitive');
+      }
+    }
+    const query = skip ? '' : latestText(messages) || sessions.get(payload.agent)?.query;
     const tasks = [update(payload.agent, query, payload.signal)];
     const text = captureText(messages, config);
     if (text && payload.agent && lastDraft.get(payload.agent) !== text) {
       lastDraft.set(payload.agent, text);
       tasks.push(post('handoffs/capture', { room_id: defaultRoom, text }, payload.signal, { timeout: 1000 })
+        .then(result => cards?.captured(payload.agent.session, result))
         .catch(() => lastDraft.delete(payload.agent)));
     }
     await Promise.all(tasks);
@@ -269,7 +283,15 @@ export async function apply(ctx, config) {
       render: (_args, result) => [{ type: 'text', text: result.result }],
     },
     async execute(args, execution) {
-      return { result: JSON.stringify(await callback(args, execution.signal)) };
+      if (cards && (sessions.get(execution.agent)?.blocked ||
+          [args.query, args.record, args.text, args.assertion].some(v => typeof v === 'string' && sensitive(v)))) {
+        return { result: JSON.stringify({ status: 'private_turn' }) };
+      }
+      const result = await callback(args, execution.signal);
+      if (tool === 'memory_handoff_capture' && result.room_id === defaultRoom) {
+        cards?.captured(execution.agent?.session, result);
+      }
+      return { result: JSON.stringify(result) };
     },
   }));
   define('memory_share', 'Propose a shared memory for the user to review and confirm.',
@@ -355,12 +377,13 @@ export async function apply(ctx, config) {
     for (const [name, action] of [['team-drafts', 'list'], ['team-accept-draft', 'confirm'], ['team-dismiss-draft', 'dismiss']]) {
       scope.commands.register({
         name, description: 'Review my decisions and fix summaries in the configured Room', recordInput: false,
-        async handler({ rawInput = '', signal }) {
+        async handler({ rawInput = '', signal, agent }) {
           const id = rawInput.trim();
           if (action === 'list' ? id : !/^[a-f0-9]{32}$/.test(id)) return { kind: 'error', text: 'Invalid draft ID.' };
           const route = action === 'list' ? 'handoffs/drafts/list' : 'handoffs/drafts/' + id + '/' + action;
           try {
             const data = await post(route, { room_id: defaultRoom ?? 'team' }, signal);
+            if (id) cards?.notify(agent?.session, 'closed', id);
             return { kind: 'success', text: JSON.stringify(data) };
           } catch (error) {
             return { kind: 'error', text: error.message };

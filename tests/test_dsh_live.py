@@ -173,7 +173,14 @@ class LiveDshTest(unittest.TestCase):
         self.addCleanup(store.close)
         alice = store.member("demo", "alice", "admin")
         bob = store.member("demo", "bob", "member")
-        _, endpoint = self.start(handler(store))
+        received_paths = []
+
+        class Trace(handler(store)):
+            def do_POST(self):
+                received_paths.append(self.path)
+                super().do_POST()
+
+        _, endpoint = self.start(Trace)
         client = WorkspaceClient(endpoint, "demo", alice)
         client.post("rooms", {"room_id": "backend"})
         client.post("rooms/backend/members", {"principal": "bob", "role": "member"})
@@ -216,6 +223,35 @@ class LiveDshTest(unittest.TestCase):
         self.assertNotIn("Local details omitted", received)
         self.assertNotIn("normalize.test.js", received)
         self.assertNotIn("three short plain lines", received)
+
+        def cards(name):
+            # Check the real host projection sent to the input dock, without
+            # assuming a particular checkpoint wrapper or session identifier.
+            def visit(obj):
+                if isinstance(obj, dict):
+                    if "quoteMemCards" in obj:
+                        yield from obj["quoteMemCards"]["val"]["items"]
+                    else:
+                        for val in obj.values():
+                            yield from visit(val)
+                elif isinstance(obj, list):
+                    for val in obj:
+                        yield from visit(val)
+            cache = folder / name / "home/storages/session_projcache"
+            return [card for path in cache.rglob("*.json") for card in visit(json.loads(path.read_text()))]
+
+        self.assertEqual(cards("alice")[0]["kind"], "shared")
+        self.assertEqual(cards("bob"), [])
+        received_paths.clear()
+        run("sensitive", alice, "Check this api_key=synthetic-example")
+        self.assertEqual(received_paths, [])
+        private, = cards("sensitive")
+        self.assertEqual(private["kind"], "sensitive")
+        self.assertNotIn("synthetic-example", json.dumps(private))
+        run("decision", alice, "【gateway】最终决定周五上线。")
+        draft, = client.post("handoffs/drafts/list", {"room_id": "backend"})["items"]
+        card, = cards("decision")
+        self.assertEqual((card["kind"], card["id"]), ("decision", draft["draft_id"]))
 
     def test_native_bundle_replaces_shared_context_in_the_model_request(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()

@@ -79,3 +79,19 @@ class AutoLessonsTest(HandoffFixture):
         self.error(409, self.capture, room_id="locked")
         self.assertFalse(self.drafts())
         self.assertFalse(self.recall())
+
+    def test_card_edit_is_limited_to_pending_fix_for_the_same_issue(self):
+        draft = self.capture(runner="none")
+        body = {**self.room, "draft_id": draft["draft_id"]}
+        self.assertEqual(self.bob.post("handoffs/drafts/list", body)["items"], [])
+        route = "handoffs/drafts/" + draft["draft_id"] + "/confirm"
+        for invalid in (self.summary.replace("网关", "客户端"), self.summary + " api_key=example"):
+            self.error(422, self.alice.post, route, {**self.room, "lesson_record": invalid})
+        self.assertFalse(self.recall())
+        edited = self.summary.replace("读取时", "读取缓存键之前")
+        self.alice.post(route, {**self.room, "lesson_record": edited})
+        self.error(409, self.alice.post, route, {**self.room, "lesson_record": self.summary})
+        self.assertEqual(self.recall()[0]["assertion"], edited)
+        other = self.alice.post("handoffs/capture", {**self.room, "text": "最终决定周五上线。"})
+        self.error(422, self.alice.post, "handoffs/drafts/" + other["draft_id"] + "/confirm",
+                   {**self.room, "lesson_record": edited})
