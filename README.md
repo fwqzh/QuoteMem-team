@@ -7,6 +7,14 @@ quote. When a decision changes or its evidence is withdrawn, the next read
 reflects that change. QuoteMem supplies evidence binding and the bundled
 HeavenBase runtime stores Room state.
 
+**[执行前检查团队决定 · Decision guard](docs/team-handoff.md#执行前检查团队决定)**
+can catch a proposed implementation that conflicts with a confirmed Room
+decision. Set `TEAM_DECISION_GUARD=1` in an isolated native DSH profile with
+an explicit Room. Review natural-language proposals before they take effect.
+For a recognized conflict, DSH asks whether to follow the decision, keep the
+original request once, or stop. Try the offline two-member walkthrough with
+`python -m quotemem_team.handoff_demo --guard --interactive`.
+
 **[自动积累修复经验 · DSH](docs/team-handoff.md#自动积累修复经验)** lets
 teammates reuse fixes from completed development turns. With an explicit Room
 and `TEAM_AUTO_LESSONS=1`, the native plugin checks edit and test events before

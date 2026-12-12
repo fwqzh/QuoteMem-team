@@ -8,3 +8,5 @@
         TEAM_ROOM_ID: !!js "process.env.TEAM_ROOM_ID ?? ''"
         TEAM_HANDOFF_CAPTURE: !!js "process.env.TEAM_HANDOFF_CAPTURE ?? ''"
         TEAM_AUTO_LESSONS: !!js "process.env.TEAM_AUTO_LESSONS ?? ''"
+        TEAM_DECISION_GUARD: !!js "process.env.TEAM_DECISION_GUARD ?? ''"
+        TEAM_DECISION_SEMANTIC: !!js "process.env.TEAM_DECISION_SEMANTIC ?? ''"

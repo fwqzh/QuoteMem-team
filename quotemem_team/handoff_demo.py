@@ -214,11 +214,56 @@ def lesson_demo(store, url, interactive):
     print("演示撤回回执　", receipt["receipt_id"])
 
 
+def guard_demo(store, url, interactive):
+    alice = Bridge(url, "demo", store.member("demo", "alice", "admin"))
+    bob = Bridge(url, "demo", store.member("demo", "bob", "member"))
+    room = {"room_id": "backend"}
+    alice.post("rooms", room)
+    alice.post("rooms/backend/members", {"principal": "bob", "role": "member"})
+    task = "帮我给订单服务接入 Redis 缓存"
+
+    def propose(statement):
+        draft = alice.post("handoffs/capture", dict(room, natural=True, text=statement))
+        return "handoffs/drafts/" + draft["draft_id"] + "/confirm"
+
+    def check():
+        return bob.post("handoffs/check", dict(room, task=task))["conflict"]
+
+    print("本地双人演示 · 调用真实团队服务，模拟用户对话，不会修改代码。")
+    alice.post(propose("缓存统一用 Redis。"), room)
+    print("\nAlice 已确认团队使用 Redis。")
+    change = propose("缓存统一改用 Caffeine，因为降低运维成本。")
+    draft, = alice.post("handoffs/drafts/list", room)["items"]
+    print("Alice 提出变更，当前版本仍然有效。")
+    print(draft["previous"], "\n↓\n" + draft["record"])
+    if check():
+        raise RuntimeError("A private draft affected a teammate's task")
+    if interactive:
+        input("\n按回车模拟 Alice 确认变更　")
+    alice.post(change, room)
+    conflict = check()
+    if not conflict or conflict["current"] != "Caffeine":
+        raise RuntimeError("Expected a confirmed decision conflict")
+    print("\nBob 的任务　", task)
+    print("执行前提醒　", conflict["decision"], " · ", conflict["reason"])
+    print("1　遵循团队方案\n2　仅本次按原要求\n3　暂停任务")
+    choice = input("以 Bob 的身份选择，回车默认暂停　").strip() if interactive else "1"
+    if choice not in ("1", "2") or check() != conflict:
+        print("任务已暂停。")
+    else:
+        revised = task.replace(conflict["requested"], conflict["current"]) if choice == "1" else task
+        print("将交给开发助手的任务　", revised)
+    view = bob.post("handoffs/read", dict(room, key=conflict["key"]))
+    print("当前团队决定　", view["current"]["decision"])
+    print("上一版　", view["history"][0]["decision"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--discover", action="store_true", help="Generate a draft from a group conversation")
     parser.add_argument("--interactive", action="store_true", help="Accept or dismiss the generated draft yourself")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--guard", action="store_true", help="Try decision updates and a conflicting task before execution")
     mode.add_argument("--lessons", action="store_true", help="Try automatic fix sharing, conflict review and withdrawal")
     mode.add_argument("--semantic", action="store_true", help="Use the configured decision model on two demo messages (paid)")
     mode.add_argument("--changes", action="store_true", help="Trace a disagreement and a revised plan in demo messages (paid)")
@@ -236,6 +281,8 @@ def main():
             thread = Thread(target=server.serve_forever, args=(0.05,), daemon=True)
             thread.start()
             try:
+                if opts.guard:
+                    return guard_demo(store, f"http://127.0.0.1:{server.server_port}", opts.interactive)
                 if opts.lessons:
                     return lesson_demo(store, f"http://127.0.0.1:{server.server_port}", opts.interactive)
                 run(store, f"http://127.0.0.1:{server.server_port}", discover=opts.discover or opts.interactive,

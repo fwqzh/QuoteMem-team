@@ -188,18 +188,44 @@ class LiveDshTest(unittest.TestCase):
         model.tool_prefix = ""
         model.requests = []
 
-        def run(name, token, task):
+        def run(name, token, task, *, guard=False, blocked=False, choice=None):
             root = folder / name
             root.mkdir(exist_ok=True)
             env = {"PATH": os.environ["PATH"], "DSH_HOME": str(root / "home"), "DSH_AGENTS_HOME": str(root / "agents"),
                    "DSH_TELEMETRY_DISABLED": "1", "DEEPSEEK_API_KEY": "fixture-key", "DEEPSEEK_BASE_URL": provider,
                    "TEAM_URL": endpoint, "TEAM_WORKSPACE": "demo", "TEAM_TOKEN": token, "TEAM_ROOM_ID": "backend",
                    "TEAM_AUTO_LESSONS": "1"}
-            for command in (["plugin", "--profile", "headless", "add", "--offline", ROOT / "quotemem_team/dsh_native"],
-                            ["--profile", "headless", "--permission-mode", "workspace-write", "--json", task]):
+            if guard:
+                env["TEAM_DECISION_GUARD"] = "1"
+            bundles = [ROOT / "quotemem_team/dsh_native"]
+            if choice is not None:
+                # Answer the real DSH question waterfall without a desktop.
+                responder = root / "test-responder"
+                responder.mkdir()
+                (responder / "package.json").write_text(json.dumps({
+                    "name": "@local/team-test-responder", "type": "module", "version": "1.0.0",
+                    "exports": {".": "./index.js"}, "dsh": {"bundle": {"patch": "./cordis.patch.yml"}},
+                }))
+                (responder / "cordis.patch.yml").write_text(
+                    "- insert:\n    - id: team-test-responder\n      name: '@local/team-test-responder'\n")
+                (responder / "index.js").write_text("""
+export function apply(ctx) {
+  ctx.on('user-questions/request', async ({ questions: [q] }, next) => {
+    if (q.id !== 'team-decision') return next();
+    return { answers: [{ id: q.id, selected: [q.options[CHOICE].label] }] };
+  });
+}
+""".replace("CHOICE", str(choice)))
+                bundles.append(responder)
+            commands = [["plugin", "--profile", "headless", "add", "--offline", path] for path in bundles]
+            commands.append(["--profile", "headless", "--permission-mode", "workspace-write", "--json", task])
+            for command in commands:
                 result = subprocess.run([os.environ["DSH_BIN"], *command], cwd=root, env=env, text=True,
                                         capture_output=True, timeout=45)
-                self.assertEqual(result.returncode, 0, result.stderr.replace(token, "[redacted]"))
+                if blocked and command[0] == "--profile":
+                    self.assertIn("blocked", result.stdout, result.stderr.replace(token, "[redacted]"))
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr.replace(token, "[redacted]"))
             return result.stdout
 
         model.plain_results = True
@@ -252,6 +278,23 @@ class LiveDshTest(unittest.TestCase):
         draft, = client.post("handoffs/drafts/list", {"room_id": "backend"})["items"]
         card, = cards("decision")
         self.assertEqual((card["kind"], card["id"]), ("decision", draft["draft_id"]))
+        run("policy", alice, "缓存统一改用 Caffeine，因为降低运维成本。", guard=True)
+        notice, = cards("policy")
+        self.assertEqual(notice["kind"], "decision")
+        client.post("handoffs/drafts/" + notice["id"] + "/confirm", {"room_id": "backend"})
+        received_paths.clear()
+        model.requests.clear()
+        run("conflict", bob, "帮我给订单服务接入 Redis 缓存", guard=True, blocked=True)
+        self.assertTrue(any(url.endswith("/handoffs/check") for url in received_paths))
+        self.assertEqual(model.requests, [])
+        run("allowed", bob, "帮我给订单服务接入 Caffeine 缓存", guard=True)
+        self.assertTrue(model.requests)
+        for option, expected in enumerate(("Caffeine", "Redis")):
+            model.requests.clear()
+            received_paths.clear()
+            run(f"choice-{option}", bob, "帮我给订单服务接入 Redis 缓存", guard=True, choice=option)
+            self.assertEqual(sum(url.endswith("/handoffs/check") for url in received_paths), 2)
+            self.assertIn(f"帮我给订单服务接入 {expected} 缓存", json.dumps(model.requests[0]["messages"], ensure_ascii=False))
 
     def test_native_bundle_replaces_shared_context_in_the_model_request(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()

@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { autoLessons, optedOut, sensitive } from './lessons.js';
 import { installCards } from './cards.js';
+import { beforeWork, naturalSignal } from './guard.js';
 
 export const name = 'quotemem-team-native';
 export const inject = ['tools', 'llm', 'sessionProjections'];
@@ -38,6 +39,8 @@ function configuration() {
       TEAM_ROOM_ID: Schema.string().description('Room for automatic recall and write proposals.'),
       TEAM_HANDOFF_CAPTURE: Schema.string().description('Set to 1 to suggest private drafts from short user decisions.'),
       TEAM_AUTO_LESSONS: Schema.string().description('Set to 1 to share tested DSH bug fixes with the configured Room.'),
+      TEAM_DECISION_GUARD: Schema.string().description('Set to 1 to draft team decisions and check tasks for conflicts before work.'),
+      TEAM_DECISION_SEMANTIC: Schema.string().description('Allow optional paid model review of unmatched decision cues in the configured Room.'),
     });
   } catch {
     return undefined;
@@ -119,11 +122,13 @@ function latestText(messages) {
 // Only consider an original user turn, never a recall block, tool output or
 // provider retry. The server rechecks the complete message before saving.
 export function captureText(messages, config) {
-  if ((config.TEAM_HANDOFF_CAPTURE !== '1' && config.TEAM_AUTO_LESSONS !== '1') || !config.TEAM_ROOM_ID) return '';
+  const guard = config.TEAM_DECISION_GUARD === '1';
+  if ((!guard && config.TEAM_HANDOFF_CAPTURE !== '1' && config.TEAM_AUTO_LESSONS !== '1') || !config.TEAM_ROOM_ID) return '';
   const user = messages.findLast(message => message.source?.kind === 'user');
   if (user?.content?.length !== 1 || user.content[0].type !== 'text' || typeof user.content[0].text !== 'string') return '';
   const text = user.content[0].text.trim();
   if (sensitive(text)) return '';
+  if (guard && text.length <= 1000 && naturalSignal(text, config.TEAM_DECISION_SEMANTIC === '1')) return text;
   if (text.length > 1000 || /[?？]|https?:\/\/|密码|密钥|私聊|不要分享|sk-|bearer\s|password|api[_-]?key|secret|token/i.test(text)) return '';
   return /^(?:\[[^\]\n]{1,80}\]|【[^】\n]{1,80}】)?\s*(?:(?:我们|团队|大家)?(?:最终|已经|一致|正式)?决定|最终决策|最终确定|拍板|那就定了|定了|(?:(?:final\s+)?decision|approved|confirmed|locked(?:\s+in)?|final call)\s*:|(?:we|the team)\s+(?:have\s+)?(?:decided|agreed)\s)/i.test(text) ? text : '';
 }
@@ -189,7 +194,14 @@ export async function apply(ctx, config) {
   const lastDraft = new WeakMap();
   const requests = new WeakMap();
   const amended = new WeakSet();
-  const cards = defaultRoom && (config.TEAM_AUTO_LESSONS === '1' || config.TEAM_HANDOFF_CAPTURE === '1')
+  const guard = defaultRoom && config.TEAM_DECISION_GUARD === '1';
+  const semantic = guard && config.TEAM_DECISION_SEMANTIC === '1';
+  let ask;
+  if (guard) ctx.inject(['userQuestions'], scope => {
+    ask = request => scope.userQuestions.ask(request);
+    return () => { ask = undefined; };
+  });
+  const cards = defaultRoom && (guard || config.TEAM_AUTO_LESSONS === '1' || config.TEAM_HANDOFF_CAPTURE === '1')
     ? await installCards(ctx, config, post, hostModule) : null;
   const lessons = cards && config.TEAM_AUTO_LESSONS === '1' ? autoLessons(ctx, defaultRoom, post, cards) : null;
 
@@ -225,7 +237,7 @@ export async function apply(ctx, config) {
   ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next();
     if (decision.kind !== 'enter') return decision;
-    const messages = rewriteMessages(decision.messages, '', createUserMessage);
+    let messages = rewriteMessages(decision.messages, '', createUserMessage);
     // Inspect the full user turn before truncating it for search. Clear the
     // previous Room block for private turns, including follow-up tool steps.
     const user = messages.findLast(message => message.source?.kind === 'user');
@@ -236,13 +248,35 @@ export async function apply(ctx, config) {
         cards.notify(payload.agent.session, 'sensitive');
       }
     }
+    const root = payload.agent && !payload.agent.session?.header?.delegationDepth;
+    let revised = false;
+    if (guard && root && !skip && user?.content?.length === 1 && user.content[0].type === 'text') {
+      const task = user.content[0].text;
+      const nextTask = await beforeWork({ task, room: defaultRoom, agent: payload.agent, signal: payload.signal,
+        post, ask, unavailable: () => cards.notify(payload.agent.session, 'offline'),
+        changed: () => cards.notify(payload.agent.session, 'changed') });
+      if (nextTask === null) return { kind: 'reject' };
+      if (task !== nextTask) {
+        revised = true;
+        messages = messages.map(message => message === user
+          ? createUserMessage({ source: user.source, content: [{ type: 'text', text: nextTask }] }) : message);
+      }
+    }
     const query = skip ? '' : latestText(messages) || sessions.get(payload.agent)?.query;
     const tasks = [update(payload.agent, query, payload.signal)];
-    const text = captureText(messages, config);
+    const text = root && !revised ? captureText(messages, config) : '';
     if (text && payload.agent && lastDraft.get(payload.agent) !== text) {
       lastDraft.set(payload.agent, text);
-      tasks.push(post('handoffs/capture', { room_id: defaultRoom, text }, payload.signal, { timeout: 1000 })
-        .then(result => cards?.captured(payload.agent.session, result))
+      const body = { room_id: defaultRoom, text };
+      tasks.push(post('handoffs/capture', guard ? { ...body, natural: true } : body, payload.signal, { timeout: 1000 })
+        .then(result => {
+          if (semantic && result.state === 'unmatched') {
+            // The optional second pass must not delay the agent's first step.
+            void post('handoffs/interpret', body, payload.signal, { timeout: 195000 })
+              .then(suggestion => cards.captured(payload.agent.session, suggestion))
+              .catch(() => lastDraft.delete(payload.agent));
+          } else cards?.captured(payload.agent.session, result);
+        })
         .catch(() => lastDraft.delete(payload.agent)));
     }
     await Promise.all(tasks);

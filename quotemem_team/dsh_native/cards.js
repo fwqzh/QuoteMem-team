@@ -14,7 +14,7 @@ const hash = value => createHash('sha256').update(JSON.stringify(value)).digest(
 export function cardProjection(z, binding) {
   const card = z.object({
     id: z.string().regex(/^[a-f0-9]{32}$/), room: z.string().max(32),
-    kind: z.enum([...local, ...draftKinds, 'shared', 'offline', 'closed']),
+    kind: z.enum([...local, ...draftKinds, 'shared', 'offline', 'changed', 'closed']),
     binding: z.string().length(64),
   }).strict();
   const viewSchema = z.array(card).max(10);
@@ -28,7 +28,7 @@ export function cardProjection(z, binding) {
       if (!result.success) return state;
       const next = result.data;
       const items = state.items.filter(item => item.binding === next.binding && item.id !== next.id &&
-        !(item.kind === next.kind && ['shared', 'offline'].includes(next.kind)));
+        !(item.kind === next.kind && ['shared', 'offline', 'changed'].includes(next.kind)));
       if (next.kind !== 'closed') items.unshift(next);
       return { ...state, items: items.slice(0, 10) };
     },

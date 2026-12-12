@@ -79,6 +79,13 @@ def handler(store, *, classifier=None, embed=None, compat_workspace=None, decisi
                 authorization = self.headers.get("Authorization")
                 discovery = (decision_room is not None and parts[2] == compat_workspace
                              and body.get("room_id") == decision_room)
+                if route == ["handoffs", "interpret"]:
+                    if not discovery or os.environ.get("TEAM_LIVE_DECISIONS") != "1":
+                        raise Problem(404, "not_found")
+                    from .decision_policy import interpret
+
+                    self.reply(200, interpret(store, parts[2], authorization, body, decision_model))
+                    return
                 if route in (["handoffs", "discover"], ["handoffs", "changes"]):
                     if not discovery:
                         raise Problem(404, "not_found")
@@ -97,7 +104,7 @@ def handler(store, *, classifier=None, embed=None, compat_workspace=None, decisi
                 vector = None
                 if embed is not None and route == ["contexts"] and "room_id" in body and body.get("shared_only") is True:
                     vector = semantic.query_vector(store, parts[2], authorization, body, embed)
-                with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history", "list",
+                with store.transaction(write=route[-1] not in {"validate", "read", "artifacts", "history", "list", "check",
                                                                 "identity", "mine", "readers", "states"}
                                             and route[:1] != ["receipts"]) as db:
                     actor = store.authenticate(db, parts[2], authorization)
@@ -259,6 +266,10 @@ def dispatch(store, db, actor, route, body, *, operation_id=None):
             from .auto_lessons import capture
 
             return capture(store, db, actor, body)
+        case ["handoffs", "check"]:
+            from .decision_policy import check
+
+            return check(db, actor, body)
         case ["handoffs", "capture"]:
             return decision_drafts.capture(store, db, actor, body)
         case ["handoffs", "drafts", "list"]:

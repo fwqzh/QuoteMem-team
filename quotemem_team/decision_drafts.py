@@ -72,9 +72,25 @@ def capture(store, db, actor, body):
     if store.requires_intake(db, actor, "room:" + room):
         raise Problem(409, "room_intake_required")
     message = text(body.get("text"), 1000).strip()
+    if body.get("natural") is True:
+        from .decision_policy import candidate as natural
+
+        return capture_candidate(db, actor, room, message, natural(message), {"kind": "rule"})
     candidate = decision_cues.extract(message)
     draft = _enqueue(db, actor, room, candidate, [], message) if candidate else None
     return {"room_id": room, "draft_id": draft}
+
+
+def capture_candidate(db, actor, room, message, candidate, spec):
+    if not candidate:
+        return {"room_id": room, "draft_id": None, "state": "unmatched"}
+    key, record, _ = candidate
+    head = _head(db, actor, room, key)
+    if head["current"] and db.execute("SELECT 1 FROM versions WHERE id=? AND assertion=? AND kind='decision'",
+                                      (head["current"], record)).fetchone():
+        return {"room_id": room, "draft_id": None, "state": "unchanged"}
+    draft = _enqueue(db, actor, room, candidate, [], message, spec=spec)
+    return {"room_id": room, "draft_id": draft, "state": "pending" if draft else "dismissed"}
 
 
 def _sources(store, db, actor, room, drafts):
@@ -150,6 +166,11 @@ def _preview(db, actor, room, draft, sources):
         from .auto_lessons import candidate as lesson_candidate
 
         candidate = lesson_candidate(draft["private_text"])
+    elif spec and spec["kind"] in ("rule", "live"):
+        from .decision_policy import candidate as natural, model_candidate
+
+        candidate = (natural(draft["private_text"]) if spec["kind"] == "rule"
+                     else model_candidate(draft["private_text"], spec["spans"]))
     elif semantic:
         from .decision_semantics import render
 
@@ -182,6 +203,8 @@ def _preview(db, actor, room, draft, sources):
                 "SELECT 1 FROM lesson_specs WHERE revision_id=?", (head["current"],)).fetchone()):
             raise Problem(409, "replacement_denied")
         details = {"lesson_reason": spec["reason"], "review_only": not can_replace}
+    elif spec and spec["kind"] in ("rule", "live") and head["current"] and head["kind"] == "decision":
+        details = {"review_only": not can_replace}
     elif head["current"] and (head["kind"] != "decision" or not can_replace):
         raise Problem(409, "replacement_denied")
     if spec and spec["kind"] == "transition":

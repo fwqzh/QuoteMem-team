@@ -5,7 +5,9 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const namespace = 'quotemem-team-native';
     const en = {
-      decision: 'Review a team decision', shared: 'Fix shared', offline: 'Could not verify the save. Check Shared memory.',
+      decision: 'Review a team decision', shared: 'Fix shared', offline: 'Team service unavailable. Check Shared memory.',
+      readOnlyDecision: 'Only the original author or an administrator can change this decision.',
+      changed: 'The decision changed during review. Task stopped. Check the new decision and submit again.',
       sensitive: 'Possible sensitive information', uncertain: 'Keep a note about this fix?',
       safeNote: 'Capture skipped. Suspect fields were removed. Check the remaining text before sending.',
       incomplete: 'No complete summary. Add a reusable fix or skip it.', later: 'Later', openCard: 'Review',
@@ -50,7 +52,9 @@ window.__ModuleLoader__.load({
       invalid_quotemem_url: 'The configured QuoteMem address is invalid.',
     };
     const zh = {
-      decision: '有一条团队决策待确认', shared: '已自动共享修复经验', offline: '没能确认写入结果，请查看共享记忆。',
+      decision: '有一条团队决策待确认', shared: '已自动共享修复经验', offline: '团队服务暂不可用，请核对共享记忆。',
+      readOnlyDecision: '只有原作者或管理员可以更改这条决定。',
+      changed: '确认期间团队决定有变，任务已暂停。请核对最新决定后重新提交。',
       sensitive: '可能包含敏感信息', uncertain: '要保留这次修复经验吗？',
       safeNote: '已跳过自动记录，疑似敏感字段已清空。提交前请核对其余内容。',
       incomplete: '没有提取到完整摘要。可以补充可复用的修法，或直接忽略。', later: '稍后', openCard: '核对内容',
@@ -123,7 +127,7 @@ window.__ModuleLoader__.load({
           const [busy, setBusy] = React.useState(false);
           const [error, setError] = React.useState('');
           const local = ['sensitive', 'uncertain'].includes(card.kind);
-          const notice = ['shared', 'offline'].includes(card.kind);
+          const notice = ['shared', 'offline', 'changed'].includes(card.kind);
           const edited = draft && record !== draft.record;
           const perform = async (action, value) => {
             if (busy) return;
@@ -170,7 +174,7 @@ window.__ModuleLoader__.load({
             editing && h('textarea', { rows: 4, value: record, maxLength: 600, disabled: busy,
               'aria-label': t('edit'), style: { ...noteStyle, width: '100%', boxSizing: 'border-box', color: 'inherit' },
               onKeyDown: e => e.stopPropagation(), onChange: e => setRecord(e.target.value) }),
-            draft?.review_only && h('p', null, t('readOnlyFix')),
+            draft?.review_only && h('p', null, t(card.kind === 'decision' ? 'readOnlyDecision' : 'readOnlyFix')),
             draft && h('small', null, t('location')),
             !notice && h('div', { style: { ...flex, marginTop: 6 } },
               !draft && button(card.kind === 'sensitive' ? 'redacted' : local ? 'edit' : 'openCard', open, true),
@@ -281,7 +285,9 @@ window.__ModuleLoader__.load({
               drafts.items.map(row => h('article', { style: rowStyle, key: row.draft_id },
                 row.blocked ? h('p', null, t('blockedDraft')) : h('div', null,
                   h('strong', null, row.key),
-                  row.discovery_kind && !row.lesson_reason && h('small', null, ' · ', t('semantic')),
+                  row.discovery_kind && row.discovery_kind !== 'rule' && !row.lesson_reason && h('small', null, ' · ', t('semantic')),
+                  row.review_only && ['rule', 'live'].includes(row.discovery_kind) && h('p', { style: { whiteSpace: 'pre-wrap' } },
+                    t('readOnlyDecision'), '\n', row.previous),
                   row.previous && (!row.review_only || row.lesson_reason) && h('p', { style: { whiteSpace: 'pre-wrap' } }, t(row.review_only ? 'before' : 'previous'), ' · ', row.previous),
                   row.lesson_reason && row.review_only && h('small', null, t('readOnlyFix')),
                   row.change_status ? h('div', null,
