@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { autoLessons, sensitive } from './lessons.js';
 
 export const name = 'quotemem-team-native';
 export const inject = ['tools', 'llm'];
@@ -35,6 +36,7 @@ function configuration() {
       TEAM_TOKEN: Schema.string().description('Independent device credential.'),
       TEAM_ROOM_ID: Schema.string().description('Room for automatic recall and write proposals.'),
       TEAM_HANDOFF_CAPTURE: Schema.string().description('Set to 1 to suggest private drafts from short user decisions.'),
+      TEAM_AUTO_LESSONS: Schema.string().description('Set to 1 to share tested DSH bug fixes with the configured Room.'),
     });
   } catch {
     return undefined;
@@ -116,10 +118,11 @@ function latestText(messages) {
 // Only consider an original user turn, never a recall block, tool output or
 // provider retry. The server rechecks the complete message before saving.
 export function captureText(messages, config) {
-  if (config.TEAM_HANDOFF_CAPTURE !== '1' || !config.TEAM_ROOM_ID) return '';
+  if ((config.TEAM_HANDOFF_CAPTURE !== '1' && config.TEAM_AUTO_LESSONS !== '1') || !config.TEAM_ROOM_ID) return '';
   const user = messages.findLast(message => message.source?.kind === 'user');
   if (user?.content?.length !== 1 || user.content[0].type !== 'text' || typeof user.content[0].text !== 'string') return '';
   const text = user.content[0].text.trim();
+  if (sensitive(text)) return '';
   if (text.length > 1000 || /[?？]|https?:\/\/|密码|密钥|私聊|不要分享|sk-|bearer\s|password|api[_-]?key|secret|token/i.test(text)) return '';
   return /^(?:\[[^\]\n]{1,80}\]|【[^】\n]{1,80}】)?\s*(?:(?:我们|团队|大家)?(?:最终|已经|一致|正式)?决定|最终决策|最终确定|拍板|那就定了|定了|(?:(?:final\s+)?decision|approved|confirmed|locked(?:\s+in)?|final call)\s*:|(?:we|the team)\s+(?:have\s+)?(?:decided|agreed)\s)/i.test(text) ? text : '';
 }
@@ -185,6 +188,7 @@ export async function apply(ctx, config) {
   const lastDraft = new WeakMap();
   const requests = new WeakMap();
   const amended = new WeakSet();
+  const lessons = defaultRoom && config.TEAM_AUTO_LESSONS === '1' ? autoLessons(ctx, defaultRoom, post) : null;
 
   async function update(agent, query, signal) {
     if (!agent || !query) return;
@@ -245,7 +249,7 @@ export async function apply(ctx, config) {
     const { agent } = pending;
     if (pending.used) await update(agent, sessions.get(agent)?.query, request.signal);
     pending.used = true;
-    const current = sessions.get(agent)?.text;
+    const current = (sessions.get(agent)?.text ?? '') + (lessons?.hint(agent.session) ?? '');
     // The pre-step decision contains pending messages. The provider request
     // also contains derived history, which can contain earlier shared data.
     const messages = rewriteMessages(request.messages, current, createUserMessage);
@@ -325,6 +329,13 @@ export async function apply(ctx, config) {
     ({ room_id, member, ...body }, signal) => post(`${positionRoute(room_id, member)}/propose`, body, signal));
 
   ctx.inject(['commands'], scope => {
+    scope.commands.register({
+      name: 'team-auto-status', description: 'Last automatic fix summary in this session', recordInput: false,
+      handler({ agent }) {
+        return { kind: 'success', text: JSON.stringify({ room_id: defaultRoom,
+          ...(lessons?.status(agent.session) ?? { state: 'disabled' }) }) };
+      },
+    });
     for (const route of ['discover', 'changes']) {
       const name = 'team-' + route;
       scope.commands.register({
@@ -343,7 +354,7 @@ export async function apply(ctx, config) {
     }
     for (const [name, action] of [['team-drafts', 'list'], ['team-accept-draft', 'confirm'], ['team-dismiss-draft', 'dismiss']]) {
       scope.commands.register({
-        name, description: 'Review my decision drafts in the configured Room', recordInput: false,
+        name, description: 'Review my decisions and fix summaries in the configured Room', recordInput: false,
         async handler({ rawInput = '', signal }) {
           const id = rawInput.trim();
           if (action === 'list' ? id : !/^[a-f0-9]{32}$/.test(id)) return { kind: 'error', text: 'Invalid draft ID.' };

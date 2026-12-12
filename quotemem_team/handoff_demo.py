@@ -178,11 +178,48 @@ def run(store, url, *, discover=False, interactive=False, semantic=False, change
     print("撤回    测试依据已撤回，当前无有效决定，旧计划也没有自动恢复。")
 
 
+def lesson_demo(store, url, interactive):
+    alice = Bridge(url, "demo", store.member("demo", "alice", "admin"))
+    bob = Bridge(url, "demo", store.member("demo", "bob", "member"))
+    room = {"room_id": "backend"}
+    alice.post("rooms", room)
+    alice.post("rooms/backend/members", {"principal": "bob", "role": "member"})
+
+    def lookup():
+        return bob.post("contexts", {**room, "query": "网关缓存", "shared_only": True})["items"]
+
+    print("本机演示 · 用模拟的 DSH 修复摘要，实际调用团队服务。退出后清除演示数据。")
+    report = "问题：网关缓存重复命中\n修复：查询前去掉键两端的空格\n验证：回归测试通过"
+    body = {**room, "record": report, "runner": "node"}
+    shared = alice.post("lessons/capture", body)
+    if shared["state"] != "shared" or lookup()[0]["revision_id"] != shared["revision_id"]:
+        raise RuntimeError("Expected a shared fix")
+    print("\nAlice 修复了一个问题。Bob 在同一房间查到\n" + lookup()[0]["assertion"])
+    alternative = report.replace("查询前", "写入前")
+    draft = alice.post("lessons/capture", dict(body, record=alternative))
+    if draft.get("reason") != "conflict" or bob.post("handoffs/drafts/list", room)["items"]:
+        raise RuntimeError("Expected a private conflict")
+    print("\nAlice 又提交了另一种修法。只有她能看到待确认的版本。")
+    print("原方案　", lookup()[0]["assertion"].splitlines()[1])
+    print("新方案　", alternative.splitlines()[1])
+    accept = interactive and input("以 Alice 的身份替换原方案吗？输入 y 确认，回车保留原方案　").strip().lower() == "y"
+    action = "confirm" if accept else "dismiss"
+    alice.post(f"handoffs/drafts/{draft['draft_id']}/{action}", room)
+    current = lookup()[0]
+    print("\nBob 现在看到的方案　", current["assertion"].splitlines()[1])
+    receipt = alice.post(f"memories/{current['revision_id']}/withdraw", {})
+    if lookup() or alice.post("lessons/capture", body)["state"] != "withdrawn":
+        raise RuntimeError("A withdrawn fix returned")
+    print("Alice 撤回后，Bob 已查不到这条经验。重复上报也没有恢复旧记录。")
+    print("演示撤回回执　", receipt["receipt_id"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--discover", action="store_true", help="Generate a draft from a group conversation")
     parser.add_argument("--interactive", action="store_true", help="Accept or dismiss the generated draft yourself")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--lessons", action="store_true", help="Try automatic fix sharing, conflict review and withdrawal")
     mode.add_argument("--semantic", action="store_true", help="Use the configured decision model on two demo messages (paid)")
     mode.add_argument("--changes", action="store_true", help="Trace a disagreement and a revised plan in demo messages (paid)")
     opts = parser.parse_args()
@@ -199,6 +236,8 @@ def main():
             thread = Thread(target=server.serve_forever, args=(0.05,), daemon=True)
             thread.start()
             try:
+                if opts.lessons:
+                    return lesson_demo(store, f"http://127.0.0.1:{server.server_port}", opts.interactive)
                 run(store, f"http://127.0.0.1:{server.server_port}", discover=opts.discover or opts.interactive,
                     interactive=opts.interactive, semantic=opts.semantic, changes=opts.changes)
             finally:

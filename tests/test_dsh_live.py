@@ -45,7 +45,8 @@ class ScriptedDshModel(BaseHTTPRequestHandler):
         plan = self.server.plan
         requested = len(results)
         if (requested < len(plan) and prefix + plan[requested][0] in tools
-                and not any("fixture_tool_error" in result for result in results)):
+                and (getattr(self.server, "plain_results", False)
+                     or not any("fixture_tool_error" in result for result in results))):
             if hasattr(self.server, "before_tool"):
                 self.server.before_tool()
             tool, arguments = plan[requested]
@@ -165,6 +166,56 @@ class LiveDshTest(unittest.TestCase):
         self.assertEqual(set(refreshed["remove"]), shared)
         self.assertEqual(refreshed["order"], [])
         self.assertEqual(private_history, missing)
+
+    def test_automatic_fix_reaches_another_isolated_dsh(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        store = Store(folder / "team-authority")
+        self.addCleanup(store.close)
+        alice = store.member("demo", "alice", "admin")
+        bob = store.member("demo", "bob", "member")
+        _, endpoint = self.start(handler(store))
+        client = WorkspaceClient(endpoint, "demo", alice)
+        client.post("rooms", {"room_id": "backend"})
+        client.post("rooms/backend/members", {"principal": "bob", "role": "member"})
+        model, provider = self.start(ScriptedDshModel)
+        model.tool_prefix = ""
+        model.requests = []
+
+        def run(name, token, task):
+            root = folder / name
+            root.mkdir(exist_ok=True)
+            env = {"PATH": os.environ["PATH"], "DSH_HOME": str(root / "home"), "DSH_AGENTS_HOME": str(root / "agents"),
+                   "DSH_TELEMETRY_DISABLED": "1", "DEEPSEEK_API_KEY": "fixture-key", "DEEPSEEK_BASE_URL": provider,
+                   "TEAM_URL": endpoint, "TEAM_WORKSPACE": "demo", "TEAM_TOKEN": token, "TEAM_ROOM_ID": "backend",
+                   "TEAM_AUTO_LESSONS": "1"}
+            for command in (["plugin", "--profile", "headless", "add", "--offline", ROOT / "quotemem_team/dsh_native"],
+                            ["--profile", "headless", "--permission-mode", "workspace-write", "--json", task]):
+                result = subprocess.run([os.environ["DSH_BIN"], *command], cwd=root, env=env, text=True,
+                                        capture_output=True, timeout=45)
+                self.assertEqual(result.returncode, 0, result.stderr.replace(token, "[redacted]"))
+            return result.stdout
+
+        model.plain_results = True
+        model.plan = (("write", {"file_path": "normalize.js", "content": "module.exports = s => s.trim()\n"}),
+                      ("bash", {"command": "node --test normalize.test.js", "description": "Test whitespace handling"}))
+        model.answer = lambda body: "Local details omitted.\nIssue: whitespace mismatch\nFix: trim before lookup\nVerification: tests passed"
+        test = "require('node:test')('trim', () => require('node:assert').equal(require('./normalize')(' a '), 'a'))"
+        # The test exists before the agent writes the implementation.
+        (folder / "alice").mkdir()
+        (folder / "alice/normalize.test.js").write_text(test)
+        output = run("alice", alice, "Fix the whitespace mismatch in normalize.js and run the tests.")
+        self.assertIn("three short plain lines", json.dumps(model.requests[-1]["messages"]), output)
+        items = client.post("memories/mine", {})["items"]
+        self.assertEqual(len(items), 1, output)
+        model.requests.clear()
+        model.plan = ()
+        model.answer = lambda body: "Done"
+        run("bob", bob, "whitespace mismatch")
+        received = json.dumps(model.requests[0]["messages"])
+        self.assertIn("trim before lookup", received)
+        self.assertNotIn("Local details omitted", received)
+        self.assertNotIn("normalize.test.js", received)
+        self.assertNotIn("three short plain lines", received)
 
     def test_native_bundle_replaces_shared_context_in_the_model_request(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()

@@ -10,7 +10,9 @@ window.__ModuleLoader__.load({
       adopted: 'Potential replacement', noApproval: 'For review only. This cannot update the current decision.',
       discover: 'Find decisions', modelNote: 'Sends up to 12 of your imported messages plus preceding turns to the configured model. Charges may apply.',
       scanned: 'Scanned', evaluated: 'Sent', drafted: 'New drafts', more: 'More messages remain.', semantic: 'Model suggestion',
-      drafts: 'My decision drafts', approveDraft: 'Confirm and share', dismissDraft: 'Dismiss',
+      drafts: 'My drafts', approveDraft: 'Confirm and share', dismissDraft: 'Dismiss',
+      conflict: 'Different fix for the same issue', unverified: 'Tests not verified', review: 'Check this fix before sharing',
+      readOnlyFix: 'Only the author or an administrator can replace this fix.', sharedFix: 'Fix shared.',
       preview: 'Quoted messages', previous: 'Replaces', newDecision: 'New decision', approved: 'Decision shared.',
       blockedDraft: 'The source, decision or access changed. Dismiss this draft and check the latest record.',
       draftOutage: 'Drafts unavailable. Refresh to retry.', reviewOnly: 'Only you see this draft. Check the room and wording.',
@@ -41,7 +43,9 @@ window.__ModuleLoader__.load({
       adopted: '待核实的定案', noApproval: '仅供核对，不能用这条记录更新当前决定。',
       discover: '查找决策', modelNote: '每次最多把你导入的 12 条候选消息和各自的上一条对话发给已配置的模型，可能产生费用。',
       scanned: '已扫描', evaluated: '送审', drafted: '新草稿', more: '还有未扫描的消息。', semantic: '模型建议',
-      drafts: '待确认的决策', approveDraft: '确认并共享', dismissDraft: '忽略',
+      drafts: '待确认的决策和修复经验', approveDraft: '确认并共享', dismissDraft: '忽略',
+      conflict: '同一问题有不同修法', unverified: '未能核实测试结果', review: '这条修复经验需要核对',
+      readOnlyFix: '仅原作者或管理员可替换这条经验。', sharedFix: '已共享修复经验。',
       preview: '查看原话', previous: '将替换', newDecision: '新增决策', approved: '已共享到当前房间。',
       blockedDraft: '原话、版本或权限已变化。请忽略这条草稿，重新核对最新记录。',
       draftOutage: '暂时无法读取交接草稿，请刷新重试。', reviewOnly: '草稿仅自己可见。请核对房间、原话和分工。',
@@ -127,8 +131,8 @@ window.__ModuleLoader__.load({
                 const command = approve ? 'team-accept-draft' : 'team-dismiss-draft';
                 await operation(sessionId, `/${command} ${row.draft_id}`);
                 if (approve) {
-                  setKey(row.key);
-                  setNotice(t('approved'));
+                  if (!row.lesson_reason) setKey(row.key);
+                  setNotice(t(row.lesson_reason ? 'sharedFix' : 'approved'));
                 }
               } finally {
                 await refresh();
@@ -153,15 +157,16 @@ window.__ModuleLoader__.load({
               drafts.items.map(row => h('article', { style: rowStyle, key: row.draft_id },
                 row.blocked ? h('p', null, t('blockedDraft')) : h('div', null,
                   h('strong', null, row.key),
-                  row.discovery_kind && h('small', null, ' · ', t('semantic')),
-                  row.previous && !row.review_only && h('p', { style: { whiteSpace: 'pre-wrap' } }, t('previous'), ' · ', row.previous),
+                  row.discovery_kind && !row.lesson_reason && h('small', null, ' · ', t('semantic')),
+                  row.previous && (!row.review_only || row.lesson_reason) && h('p', { style: { whiteSpace: 'pre-wrap' } }, t(row.review_only ? 'before' : 'previous'), ' · ', row.previous),
+                  row.lesson_reason && row.review_only && h('small', null, t('readOnlyFix')),
                   row.change_status ? h('div', null,
                     h('b', null, t(row.change_status === 'proposed' ? 'proposedChange' : row.change_status)),
                     h('p', null, t('before'), ' · ', row.sources[1].speaker || '', '　', row.before),
                     row.objections?.map(s => h('p', { key: s.revision_id }, t('objected'), ' · ', s.speaker || '', '　', s.quote)),
                     h('p', null, t('after'), ' · ', row.sources[0].speaker || '', '　', row.after),
                     row.review_only ? h('small', null, t('noApproval')) : h('p', { style: { whiteSpace: 'pre-wrap' } }, row.record))
-                    : h('p', { style: { whiteSpace: 'pre-wrap' } }, t('newDecision'), '\n', row.record),
+                    : h('p', { style: { whiteSpace: 'pre-wrap' } }, t(row.lesson_reason || 'newDecision'), '\n', row.record),
                   h('details', null, h('summary', null, t('preview'), ' · ', row.sources.length),
                     row.sources.map((source, i) => h('p', { key: i, style: { whiteSpace: 'pre-wrap' } },
                       [source.session_id, source.speaker, source.quote].filter(Boolean).join(' · '))))),

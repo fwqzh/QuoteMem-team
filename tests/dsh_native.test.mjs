@@ -118,6 +118,9 @@ test('open a fresh shared panel and download its persisted withdrawal receipt', 
         const items = pending ? [{ draft_id: draftId, key: 'rollout', previous: '周二上线',
           record: '决定：周三上线', sources: [{ speaker: '小李', quote: '我们决定周三上线' }] }] : [];
         if (callLog.includes('/team-changes')) items.push({
+          draft_id: 'b'.repeat(32), key: 'fix-example', discovery_kind: 'lesson', lesson_reason: 'conflict',
+          review_only: true, previous: '修复：清除缓存', record: '修复：跳过缓存', sources: [{quote: '修复：跳过缓存'}],
+        }, {
           draft_id: 'a'.repeat(32), key: 'handoff', change_status: 'objected', review_only: true,
           before: '周五上线', after: '反对周五上线', sources: [{speaker: '小王'}, {speaker: '小李'}],
         });
@@ -184,6 +187,9 @@ test('open a fresh shared panel and download its persisted withdrawal receipt', 
   await button(render(), '追踪变更')();
   assert.equal(callLog.filter(c => c === '/team-changes').length, 1);
   assert.match(JSON.stringify(render()), /反对周五上线/);
+  assert.match(JSON.stringify(render()), /同一问题有不同修法/);
+  assert.match(JSON.stringify(render()), /仅原作者或管理员/);
+  assert.match(JSON.stringify(render()), /清除缓存/);
   assert.match(JSON.stringify(render()), /仅供核对/);
   assert.doesNotMatch(JSON.stringify(render()), /确认并共享/);
   await button(render(), '最近决策')();

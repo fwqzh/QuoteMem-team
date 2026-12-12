@@ -255,6 +255,10 @@ def dispatch(store, db, actor, route, body, *, operation_id=None):
             return handoff.read(store, db, actor, body)
         case ["handoffs", "propose"]:
             return handoff.propose(store, db, actor, body)
+        case ["lessons", "capture"]:
+            from .auto_lessons import capture
+
+            return capture(store, db, actor, body)
         case ["handoffs", "capture"]:
             return decision_drafts.capture(store, db, actor, body)
         case ["handoffs", "drafts", "list"]:

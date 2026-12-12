@@ -144,11 +144,15 @@ def _preview(db, actor, room, draft, sources):
     else:
         support = [{"quote": draft["private_text"]}]
     semantic = db.execute("SELECT spec FROM handoff_semantics WHERE draft_id=?", (draft["id"],)).fetchone()
-    spec = None
-    if semantic:
+    spec = json.loads(semantic[0]) if semantic else None
+    lesson = bool(spec and spec["kind"] == "lesson")
+    if lesson:
+        from .auto_lessons import candidate as lesson_candidate
+
+        candidate = lesson_candidate(draft["private_text"])
+    elif semantic:
         from .decision_semantics import render
 
-        spec = json.loads(semantic[0])
         quotes = [s["quote"] for s in support]
         if not refs or digest(quotes) != spec["source_digest"]:
             raise Problem(409, "draft_evidence_changed")
@@ -171,10 +175,15 @@ def _preview(db, actor, room, draft, sources):
     head = _head(db, actor, room, key)
     if head["head_epoch"] != draft["base_epoch"]:
         raise Problem(409, "revision_conflict")
-    if head["current"] and (head["kind"] != "decision" or
-                            (head["author"] != actor["principal"] and actor["role"] != "admin")):
-        raise Problem(409, "replacement_denied")
     details = {}
+    can_replace = not head["current"] or head["author"] == actor["principal"] or actor["role"] == "admin"
+    if lesson:
+        if head["current"] and (head["kind"] != "observation" or not db.execute(
+                "SELECT 1 FROM lesson_specs WHERE revision_id=?", (head["current"],)).fetchone()):
+            raise Problem(409, "replacement_denied")
+        details = {"lesson_reason": spec["reason"], "review_only": not can_replace}
+    elif head["current"] and (head["kind"] != "decision" or not can_replace):
+        raise Problem(409, "replacement_denied")
     if spec and spec["kind"] == "transition":
         details = {"change_status": spec["status"], "before": quotes[1][slice(*spec["before"])],
                    "after": quotes[0][slice(*spec["decision"])],
@@ -234,18 +243,24 @@ def decide(store, db, actor, body, draft_id, action):
             refs = json.loads(row["sources"])
             # Keep the literal original as evidence. The structured assertion
             # is a member-reviewed interpretation, never a fabricated quote.
-            if refs:
-                evidence = sources[refs[0]]["evidence_id"]
+            if draft.get("discovery_kind") == "lesson":
+                from .auto_lessons import publish
+
+                revision = publish(store, db, actor, room, draft["key"], draft["record"],
+                                   draft["expected_revision_id"], "dsh-reviewed")
             else:
-                evidence = store.evidence(db, actor, {"quote": row["private_text"], "source": "member-review",
-                                                       "scope": scope, "evidence_mode": "quote"})["evidence_id"]
-            proposed = store.publish(db, actor, {
-                "scope": scope, "kind": "decision", "key": draft["key"], "assertion": draft["record"],
-                "evidence_id": evidence, "expected_revision_id": draft["expected_revision_id"],
-                "depends_on": refs, "allow_declared": True,
-            }, propose_shared=True)
-            revision = proposed["revision_id"]
-            store.manage_version(db, actor, revision, confirm=True)
+                if refs:
+                    evidence = sources[refs[0]]["evidence_id"]
+                else:
+                    evidence = store.evidence(db, actor, {"quote": row["private_text"], "source": "member-review",
+                                                           "scope": scope, "evidence_mode": "quote"})["evidence_id"]
+                proposed = store.publish(db, actor, {
+                    "scope": scope, "kind": "decision", "key": draft["key"], "assertion": draft["record"],
+                    "evidence_id": evidence, "expected_revision_id": draft["expected_revision_id"],
+                    "depends_on": refs, "allow_declared": True,
+                }, propose_shared=True)
+                revision = proposed["revision_id"]
+                store.manage_version(db, actor, revision, confirm=True)
         db.execute("UPDATE handoff_drafts SET state=?,revision_id=?,private_text=NULL WHERE id=?",
                    (state, revision, draft_id))
     return {"draft_id": draft_id, "state": state, "revision_id": revision}

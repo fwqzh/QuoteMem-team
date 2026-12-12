@@ -7,6 +7,13 @@ quote. When a decision changes or its evidence is withdrawn, the next read
 reflects that change. QuoteMem supplies evidence binding and the bundled
 HeavenBase runtime stores Room state.
 
+**[自动积累修复经验 · DSH](docs/team-handoff.md#自动积累修复经验)** lets
+teammates reuse fixes from completed development turns. With an explicit Room
+and `TEAM_AUTO_LESSONS=1`, the native plugin checks edit and test events before
+sharing a short summary. Conflicting fixes and uncertain results stay in the
+author's review queue. Try the offline service demo with
+`python -m quotemem_team.handoff_demo --lessons --interactive`.
+
 **[团队交接 · Team handoff](docs/team-handoff.md)** finds explicit decisions
 in imported Room conversations and prepares a private draft for the importer.
 Review the original messages and the previous plan, then confirm or dismiss
